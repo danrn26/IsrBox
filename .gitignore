@@ -4,5 +4,6 @@ tmp/
 __pycache__/
 *.pyc
 .env
-*.key
-*.pem
+config/mariadb.cnf
+config/ssl/
+ssl/

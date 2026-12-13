@@ -82,7 +82,7 @@ if (empty($_SESSION['smb_user'])) {
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Login / Connexion — <?= htmlspecialchars($hostname) ?></title>
-<link rel="stylesheet" href="/css/desktop.css?v=3.3.6">
+<link rel="stylesheet" href="/css/desktop.css?v=<?= htmlspecialchars($app_version) ?>">
 </head>
 <body>
   <div class="win-login">
@@ -827,9 +827,9 @@ updateClock();
 setInterval(updateClock, 15000);
 </script>
 <script src="/js/i18n.js?v=<?= htmlspecialchars($app_version) ?>"></script>
-<script src="/js/desktop-core.js?v=3.3.6"></script>
-<script src="/notepad-pro.js?v=3.3.6"></script>
-<script src="/js/admin-panel.js?v=3.3.6"></script>
+<script src="/js/desktop-core.js?v=<?= htmlspecialchars($app_version) ?>"></script>
+<script src="/notepad-pro.js?v=<?= htmlspecialchars($app_version) ?>"></script>
+<script src="/js/admin-panel.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script>
 applyTranslations(document);
 renderDesktopShortcuts();
