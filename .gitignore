@@ -1,6 +1,8 @@
+*.bak.*
 *.bak
+tmp/
 __pycache__/
-*.py[cod]
-*.log
+*.pyc
 .env
-config/
+*.key
+*.pem

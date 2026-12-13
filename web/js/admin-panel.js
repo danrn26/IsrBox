@@ -1,3 +1,8 @@
+function formatBytes(b) {
+  if (typeof window.formatBytes === 'function') return window.formatBytes(b);
+  return smFmtNetBytes(b);
+}
+
 function smFmtNetBytes(b) {
   const n = Number(b || 0);
   if (!n) return '0 B';
@@ -738,7 +743,7 @@ function fwSaveEditRow(btn, num) {
     fw_rule_num: String(num),
     fw_proto: proto,
     fw_port: String(port),
-    fw_src: srcIp,
+    fw_source: srcIp,
     fw_iface: iface
   };
   for (const [k, v] of Object.entries(payload)) {
@@ -804,7 +809,7 @@ function renderFirewallTab(d) {
       </select>
       <input type="number" name="fw_port" min="1" max="65535" placeholder="Port (ex: 8088)" required style="width:145px">
       <select name="fw_iface" style="width:175px">${ifaceOptions}</select>
-      <input type="text" name="fw_src" placeholder="Source CIDR optionnel (ex: 10.66.66.0/24)" style="flex:1;min-width:190px">
+      <input type="text" name="fw_source" placeholder="Source CIDR optionnel (ex: 10.66.66.0/24)" style="flex:1;min-width:190px">
       <button type="submit" class="btn-win">Ajouter &amp; Sauvegarder</button>
     </form>
     <table class="win-table">
