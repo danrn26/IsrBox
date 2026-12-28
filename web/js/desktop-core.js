@@ -281,7 +281,9 @@ function renderDesktopShortcuts() {
     el.onclick = () => {
       if (sc.is_dir) {
         openExplorerWindow(sc.share, sc.rel, sc.name);
-      } else if (isTxtFile(sc.name) || (window.isEpubFile && window.isEpubFile(sc.name))) {
+      } else if (window.isEpubFile && window.isEpubFile(sc.name)) {
+        openEpubEditor(sc.share, sc.rel, sc.name);
+      } else if (isTxtFile(sc.name)) {
         openNotepadWithFile(sc.share, sc.rel, sc.name);
       } else if (isPreviewable(sc.name)) {
         openViewerWindow(sc.share, sc.rel, sc.name);
@@ -632,6 +634,15 @@ function triggerOpenNotepadSelected() {
   if (selList.length !== 1 || selList[0].is_dir) return;
   hideContextMenus();
   openNotepadWithFile(meta.explorerState.data.current_share || 'home', selList[0].rel, selList[0].name);
+}
+
+function triggerOpenEpubSelected() {
+  const meta = getActiveExplorerMeta();
+  if (!meta) return;
+  const selList = getWindowSelectedList(meta);
+  if (selList.length !== 1 || selList[0].is_dir) return;
+  hideContextMenus();
+  openEpubEditor(meta.explorerState.data.current_share || 'home', selList[0].rel, selList[0].name);
 }
 
 function showWgConfigModal(wgData) {
@@ -1228,7 +1239,8 @@ function bindItemRowEvents(meta, el, ent, idx) {
 
   const openAction = () => {
     if (ent.is_dir) navigateExplorerWindowTab(meta, st.activeTabId, curShare, ent.rel);
-    else if (isTxtFile(ent.name) || (window.isEpubFile && window.isEpubFile(ent.name))) openNotepadWithFile(curShare, ent.rel, ent.name);
+    else if (window.isEpubFile && window.isEpubFile(ent.name)) openEpubEditor(curShare, ent.rel, ent.name);
+    else if (isTxtFile(ent.name)) openNotepadWithFile(curShare, ent.rel, ent.name);
     else if (isPreviewable(ent.name)) openViewerWindow(curShare, ent.rel, ent.name);
     else window.location.href = `/?share=${encodeURIComponent(curShare)}&download_file=${encodeURIComponent(ent.rel)}`;
   };
@@ -1547,6 +1559,8 @@ function showItemContextMenu(x, y, meta) {
 
   document.getElementById('ctx-open').style.display = selList.length === 1 ? 'flex' : 'none';
   document.getElementById('ctx-notepad').style.display = (selList.length === 1 && !selList[0].is_dir && isTextEditable(selList[0].name)) ? 'flex' : 'none';
+  const ctxEpub = document.getElementById('ctx-epub');
+  if (ctxEpub) ctxEpub.style.display = (selList.length === 1 && !selList[0].is_dir && window.isEpubFile && window.isEpubFile(selList[0].name)) ? 'flex' : 'none';
   document.getElementById('ctx-newtab').style.display = singleDir ? 'flex' : 'none';
   document.getElementById('ctx-newwin').style.display = singleDir ? 'flex' : 'none';
   document.getElementById('ctx-pin').style.display = selList.some(i => i.is_dir) ? 'flex' : 'none';
@@ -1574,7 +1588,8 @@ function triggerOpenSelected() {
   const curShare = meta.explorerState.data.current_share || 'home';
   hideContextMenus();
   if (item.is_dir) navigateExplorerWindowTab(meta, meta.explorerState.activeTabId, curShare, item.rel);
-  else if (isTxtFile(item.name) || (window.isEpubFile && window.isEpubFile(item.name))) openNotepadWithFile(curShare, item.rel, item.name);
+  else if (window.isEpubFile && window.isEpubFile(item.name)) openEpubEditor(curShare, item.rel, item.name);
+  else if (isTxtFile(item.name)) openNotepadWithFile(curShare, item.rel, item.name);
   else if (isPreviewable(item.name)) openViewerWindow(curShare, item.rel, item.name);
   else window.location.href = `/?share=${encodeURIComponent(curShare)}&download_file=${encodeURIComponent(item.rel)}`;
 }
@@ -1867,6 +1882,7 @@ function getFileIcon(name, isDir) {
   if (['mp3','wav','flac','ogg'].includes(ext)) return '🎵';
   if (['zip','tar','gz','7z','rar'].includes(ext)) return '📦';
   if (['pdf'].includes(ext)) return '📕';
+  if (ext === 'epub') return '📖';
   if (['doc','docx','odt','txt','md'].includes(ext)) return '📝';
   if (['xls','xlsx','csv','ods'].includes(ext)) return '📊';
   return '📄';

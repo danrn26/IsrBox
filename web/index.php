@@ -323,7 +323,12 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
 
   <div class="desktop-icon" onclick="openNotepadWindow()">
     <span class="d-ico">📝</span>
-    <span class="d-lbl" data-i18n="desk_notepad">Bloc-notes</span>
+    <span class="d-lbl" data-i18n="desk_notepad">Bloc-notes Pro</span>
+  </div>
+
+  <div class="desktop-icon" onclick="openEpubEditor()">
+    <span class="d-ico">📖</span>
+    <span class="d-lbl" data-i18n="desk_epub">Éditeur EPUB</span>
   </div>
 
   <div class="desktop-icon" onclick="openCalculatorWindow()">
@@ -360,7 +365,8 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
   </div>
   <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openExplorerWindow('home', '', null)">📁 <span data-i18n="sm_new_exp">Nouvelle fenêtre Explorateur</span></button>
   <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openExplorerWindow('public', '', 'Public')">🌐 <span data-i18n="sm_public">Partage Public</span></button>
-  <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openNotepadWindow()">📝 <span data-i18n="desk_notepad">Bloc-notes</span></button>
+  <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openNotepadWindow()">📝 <span data-i18n="desk_notepad">Bloc-notes Pro</span></button>
+  <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openEpubEditor()">📖 <span data-i18n="desk_epub">Éditeur EPUB</span></button>
   <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openCalculatorWindow()">🧮 <span data-i18n="desk_calc">Calculatrice</span></button>
   <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openSettingsWindow()">⚙️ <span data-i18n="sm_settings">Paramètres, Langue &amp; Quotas</span></button>
   <?php if ($is_admin): ?>
@@ -635,6 +641,7 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
 <div id="win-ctx-menu" class="ctx-menu">
   <button type="button" id="ctx-open" class="ctx-item" onclick="triggerOpenSelected()">📂 <span data-i18n="ctx_open">Ouvrir / Télécharger</span></button>
   <button type="button" id="ctx-notepad" class="ctx-item" onclick="triggerOpenNotepadSelected()" style="display:none">📝 <span data-i18n="ctx_notepad">Ouvrir dans le Bloc-notes</span></button>
+  <button type="button" id="ctx-epub" class="ctx-item" onclick="triggerOpenEpubSelected()" style="display:none">📖 <span data-i18n="ctx_epub">Ouvrir dans l'Éditeur EPUB</span></button>
   <button type="button" id="ctx-newtab" class="ctx-item" onclick="triggerOpenNewTabSelected()">🗂️ <span data-i18n="ctx_newtab">Ouvrir dans un nouvel onglet</span></button>
   <button type="button" id="ctx-newwin" class="ctx-item" onclick="triggerOpenNewWindowSelected()">🪟 <span data-i18n="ctx_newwin">Ouvrir dans une nouvelle fenêtre</span></button>
   <button type="button" id="ctx-desktop-sc" class="ctx-item" onclick="triggerCreateDesktopShortcutSelected()">🔗 <span data-i18n="ctx_shortcut">Envoyer sur le Bureau (raccourci)</span></button>
@@ -730,7 +737,9 @@ function updateClock() {
 </script>
 <script src="/js/i18n.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/desktop-core.js?v=<?= htmlspecialchars($app_version) ?>"></script>
-<script src="/notepad-pro.js?v=<?= htmlspecialchars($app_version) ?>"></script>
+<script src="/js/editor-shared.js?v=<?= htmlspecialchars($app_version) ?>"></script>
+<script src="/js/notepad-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
+<script src="/js/epub-studio.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <?php if ($is_admin): ?>
 <script src="/js/admin-panel.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <?php endif; ?>

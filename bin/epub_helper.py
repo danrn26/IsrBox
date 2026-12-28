@@ -1,19 +1,100 @@
 import os, re, json, uuid, pwd, zipfile, base64, posixpath, datetime, html as html_lib
 import xml.etree.ElementTree as ET
 
+
+_ALLOWED_IMG_MIMES = {
+    "image/jpeg": "jpg",
+    "image/jpg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+    "image/gif": "gif",
+}
+
+
+def _inline_chapter_images(body_html, ch_href, zf, names):
+    """Inline relative image src references from the EPUB archive as safe data URIs."""
+    ch_dir = posixpath.dirname(ch_href)
+
+    def _repl(m):
+        prefix, raw_src, suffix = m.group(1), m.group(2), m.group(3)
+        src = raw_src.strip()
+        if not src or src.startswith(("data:", "http://", "https://", "#")):
+            return m.group(0)
+        resolved = posixpath.normpath(posixpath.join(ch_dir, src)) if ch_dir else posixpath.normpath(src)
+        resolved = resolved.lstrip("/")
+        if resolved not in names:
+            return m.group(0)
+        ext = posixpath.splitext(resolved)[1].lower().lstrip(".")
+        mime_map = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp", "gif": "image/gif"}
+        mime = mime_map.get(ext)
+        if not mime:
+            return m.group(0)
+        try:
+            raw = zf.read(resolved)
+            if len(raw) > 8 * 1024 * 1024:
+                return m.group(0)
+            b64 = base64.b64encode(raw).decode("ascii")
+            return f'{prefix}data:{mime};base64,{b64}{suffix}'
+        except Exception:
+            return m.group(0)
+
+    return re.sub(r'(<img\b[^>]*?\bsrc=["\'])([^"\']+)(["\'])', _repl, body_html, flags=re.I)
+
+
+def _extract_chapter_images(body_html, img_store):
+    """Extract base64 data:image/* URIs from chapter HTML into OEBPS/images/ entries."""
+    def _repl(m):
+        prefix, raw_mime, b64_data, suffix = m.group(1), m.group(2).lower(), m.group(3), m.group(4)
+        norm_mime = "image/jpeg" if raw_mime == "image/jpg" else raw_mime
+        ext = _ALLOWED_IMG_MIMES.get(norm_mime)
+        if not ext:
+            return m.group(0)
+        try:
+            raw = base64.b64decode(re.sub(r"\s+", "", b64_data))
+        except Exception:
+            return m.group(0)
+        idx = len(img_store) + 1
+        fname = f"images/img_{idx}.{ext}"
+        img_store.append({"id": f"img_{idx}", "href": fname, "mime": norm_mime, "data": raw})
+        return f"{prefix}{fname}{suffix}"
+
+    return re.sub(
+        r'(<img\b[^>]*?\bsrc=["\'])data:(image/(?:jpeg|jpg|png|webp|gif));base64,([A-Za-z0-9+/=\s]+)(["\'])',
+        _repl,
+        body_html,
+        flags=re.I,
+    )
+
+
+def _xhtml_safe_body(raw_html):
+    """Normalize common HTML5 void tags so chapter XHTML parses cleanly on strict e-readers."""
+    s = str(raw_html or "")
+    s = re.sub(r"<(br|hr)(\s[^>]*)?(?<!/)>", r"<\1\2/>", s, flags=re.I)
+    s = re.sub(r"<(img)(\s[^>]*?)(?<!/)>", r"<\1\2/>", s, flags=re.I)
+    s = s.replace("&nbsp;", "&#160;")
+    return s
+
+
 def read_epub_file(target_path, base_real):
     if target_path == base_real or not os.path.isfile(target_path):
         raise RuntimeError("EPUB file not found.")
 
     meta = {
         "title": os.path.splitext(os.path.basename(target_path))[0],
+        "subtitle": "",
         "author": "",
         "language": "en",
         "publisher": "",
-        "description": ""
+        "description": "",
+        "isbn": "",
+        "rights": "",
+        "subjects": "",
+        "pubdate": "",
+        "series": "",
+        "series_index": "",
     }
     chapters = []
-    css_text = ""
+    css_parts = []
     cover_b64 = ""
 
     with zipfile.ZipFile(target_path, "r") as zf:
@@ -37,23 +118,48 @@ def read_epub_file(target_path, base_real):
         manifest = {}
         spine_ids = []
         cover_id = ""
+        subjects = []
 
         if opf_path and opf_path in names:
             try:
                 oroot = ET.fromstring(zf.read(opf_path))
+
                 def _txt(tag):
                     el = oroot.find(f".//{{http://purl.org/dc/elements/1.1/}}{tag}")
                     return (el.text or "").strip() if el is not None else ""
+
                 meta["title"] = _txt("title") or meta["title"]
                 meta["author"] = _txt("creator")
                 meta["language"] = _txt("language") or "en"
                 meta["publisher"] = _txt("publisher")
                 meta["description"] = _txt("description")
+                meta["rights"] = _txt("rights")
+                meta["pubdate"] = _txt("date")
+
+                ident = _txt("identifier")
+                if ident and not ident.lower().startswith("urn:uuid:"):
+                    meta["isbn"] = ident
+
+                for subj in oroot.findall(".//{http://purl.org/dc/elements/1.1/}subject"):
+                    val = (subj.text or "").strip()
+                    if val:
+                        subjects.append(val)
+                meta["subjects"] = ", ".join(subjects)
 
                 for m_el in oroot.iter():
                     t_low = m_el.tag.split("}")[-1].lower()
-                    if t_low == "meta" and m_el.attrib.get("name") == "cover":
-                        cover_id = m_el.attrib.get("content", "")
+                    if t_low == "meta":
+                        m_name = m_el.attrib.get("name", "")
+                        m_prop = m_el.attrib.get("property", "")
+                        if m_name == "cover":
+                            cover_id = m_el.attrib.get("content", "")
+                        elif m_name == "calibre:series" or m_prop == "belongs-to-collection":
+                            meta["series"] = (m_el.attrib.get("content") or m_el.text or "").strip()
+                        elif m_name == "calibre:series_index" or m_prop == "group-position":
+                            meta["series_index"] = (m_el.attrib.get("content") or m_el.text or "").strip()
+                        elif m_name == "isrbox:subtitle" or m_prop == "title-type":
+                            if m_name == "isrbox:subtitle":
+                                meta["subtitle"] = (m_el.attrib.get("content") or "").strip()
                     elif t_low == "item":
                         iid = m_el.attrib.get("id", "")
                         href = m_el.attrib.get("href", "")
@@ -74,8 +180,9 @@ def read_epub_file(target_path, base_real):
         for item in manifest.values():
             if "css" in item["type"] and item["href"] in names:
                 try:
-                    css_text = zf.read(item["href"]).decode("utf-8", errors="replace")
-                    break
+                    part = zf.read(item["href"]).decode("utf-8", errors="replace").strip()
+                    if part:
+                        css_parts.append(part)
                 except Exception:
                     pass
 
@@ -94,23 +201,27 @@ def read_epub_file(target_path, base_real):
             item = manifest.get(sid)
             if not item or item["href"] not in names or "nav" in item.get("props", ""):
                 continue
+            if sid.lower() == "cover" and cover_b64:
+                continue
             raw_html = zf.read(item["href"]).decode("utf-8", errors="replace")
             m_h1 = re.search(r"<h[12][^>]*>(.*?)</h[12]>", raw_html, re.I | re.S)
             m_title = re.search(r"<title[^>]*>(.*?)</title>", raw_html, re.I | re.S)
             ch_title = ""
             if m_h1:
-                ch_title = re.sub(r"<[^>]+>", "", m_h1.group(1)).strip()
+                ch_title = html_lib.unescape(re.sub(r"<[^>]+>", "", m_h1.group(1)).strip())
             if not ch_title and m_title:
-                ch_title = re.sub(r"<[^>]+>", "", m_title.group(1)).strip()
+                ch_title = html_lib.unescape(re.sub(r"<[^>]+>", "", m_title.group(1)).strip())
             if not ch_title:
                 ch_title = f"Chapter {idx}"
             m_body = re.search(r"<body[^>]*>(.*?)</body>", raw_html, re.I | re.S)
             body_html = m_body.group(1).strip() if m_body else raw_html.strip()
+            body_html = _inline_chapter_images(body_html, item["href"], zf, names)
             chapters.append({"id": f"chap_{idx}", "title": ch_title, "html": body_html})
             idx += 1
 
     if not chapters:
         chapters = [{"id": "chap_1", "title": "Chapter 1", "html": "<h1>Chapter 1</h1><p></p>"}]
+    css_text = "\n\n".join(css_parts).strip()
     if not css_text:
         css_text = "body { font-family: Georgia, serif; line-height: 1.65; margin: 1.2em; }\nh1, h2, h3 { font-family: sans-serif; }\np { text-indent: 1.2em; margin: 0.4em 0; }\n"
 
@@ -120,8 +231,9 @@ def read_epub_file(target_path, base_real):
         "metadata": meta,
         "chapters": chapters,
         "css": css_text,
-        "cover_b64": cover_b64
+        "cover_b64": cover_b64,
     }
+
 
 def save_epub_file(username, target_path, base_real, payload_json):
     os.makedirs(os.path.dirname(target_path), exist_ok=True)
@@ -131,12 +243,24 @@ def save_epub_file(username, target_path, base_real, payload_json):
     css_text = data.get("css") or "body { font-family: Georgia, serif; line-height: 1.6; }"
     cover_b64 = data.get("cover_b64") or ""
 
-    book_uid = "urn:uuid:" + str(uuid.uuid4())
+    isbn_raw = str(meta.get("isbn") or "").strip()
+    book_uid = html_lib.escape(isbn_raw) if isbn_raw else ("urn:uuid:" + str(uuid.uuid4()))
     title = html_lib.escape(str(meta.get("title") or "Untitled"))
+    subtitle = html_lib.escape(str(meta.get("subtitle") or "").strip())
     author = html_lib.escape(str(meta.get("author") or username))
     lang = html_lib.escape(str(meta.get("language") or "en"))
-    publisher = html_lib.escape(str(meta.get("publisher") or ""))
-    desc = html_lib.escape(str(meta.get("description") or ""))
+    publisher = html_lib.escape(str(meta.get("publisher") or "").strip())
+    desc = html_lib.escape(str(meta.get("description") or "").strip())
+    rights = html_lib.escape(str(meta.get("rights") or "").strip())
+    pubdate = html_lib.escape(str(meta.get("pubdate") or "").strip())
+    series = html_lib.escape(str(meta.get("series") or "").strip())
+    series_index = html_lib.escape(str(meta.get("series_index") or "").strip())
+    subjects_raw = str(meta.get("subjects") or "").strip()
+    subject_tags = [
+        f"<dc:subject>{html_lib.escape(s.strip())}</dc:subject>"
+        for s in re.split(r"[,;]", subjects_raw)
+        if s.strip()
+    ]
     now_iso = datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
 
     cover_bytes = None
@@ -147,7 +271,7 @@ def save_epub_file(username, target_path, base_real, payload_json):
         if m:
             raw_mime = m.group(1).lower()
             cover_mime = "image/jpeg" if raw_mime == "image/jpg" else raw_mime
-            cover_ext = "png" if "png" in cover_mime else ("webp" if "webp" in cover_mime else ("gif" if "gif" in cover_mime else "jpg"))
+            cover_ext = _ALLOWED_IMG_MIMES.get(cover_mime, "jpg")
             cover_bytes = base64.b64decode(m.group(2))
 
     tmp_epub = target_path + ".tmp_" + os.urandom(6).hex()
@@ -165,7 +289,7 @@ def save_epub_file(username, target_path, base_real, payload_json):
             manifest_items = [
                 '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>',
                 '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>',
-                '<item id="css" href="style.css" media-type="text/css"/>'
+                '<item id="css" href="style.css" media-type="text/css"/>',
             ]
             spine_items, nav_lis, ncx_points = [], [], []
             meta_cover_tag = ""
@@ -180,19 +304,21 @@ def save_epub_file(username, target_path, base_real, payload_json):
                 cover_html = (
                     f'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n'
                     f'<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="{lang}">\n'
-                    f'<head><title>Cover</title><style>body{{margin:0;text-align:center}}img{{max-width:100%;max-height:100vh}}</style></head>\n'
+                    f'<head><meta charset="UTF-8"/><title>Cover</title><style>body{{margin:0;text-align:center}}img{{max-width:100%;max-height:100vh}}</style></head>\n'
                     f'<body><img src="{cover_fname}" alt="Cover"/></body></html>'
                 )
                 zf.writestr("OEBPS/cover.xhtml", cover_html.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
 
+            img_store = []
             for idx, ch in enumerate(chapters, 1):
                 cid = f"chap_{idx}"
                 cfname = f"{cid}.xhtml"
                 ctitle = html_lib.escape(str(ch.get("title") or f"Chapter {idx}"))
-                cbody = str(ch.get("html") or "")
+                cbody = _extract_chapter_images(str(ch.get("html") or ""), img_store)
+                cbody = _xhtml_safe_body(cbody)
                 ch_xhtml = (
                     f'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n'
-                    f'<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="{lang}">\n'
+                    f'<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="{lang}">\n'
                     f'<head><meta charset="UTF-8"/><title>{ctitle}</title><link rel="stylesheet" type="text/css" href="style.css"/></head>\n'
                     f'<body>{cbody}</body></html>'
                 )
@@ -204,6 +330,10 @@ def save_epub_file(username, target_path, base_real, payload_json):
                     f'    <navPoint id="navPoint-{idx}" playOrder="{idx}">'
                     f'<navLabel><text>{ctitle}</text></navLabel><content src="{cfname}"/></navPoint>'
                 )
+
+            for img in img_store:
+                zf.writestr(f"OEBPS/{img['href']}", img["data"], compress_type=zipfile.ZIP_DEFLATED)
+                manifest_items.append(f'<item id="{img["id"]}" href="{img["href"]}" media-type="{img["mime"]}"/>')
 
             nav_xhtml = (
                 f'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n'
@@ -222,8 +352,28 @@ def save_epub_file(username, target_path, base_real, payload_json):
             )
             zf.writestr("OEBPS/toc.ncx", toc_ncx.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
 
-            pub_tag = f"<dc:publisher>{publisher}</dc:publisher>" if publisher else ""
-            desc_tag = f"<dc:description>{desc}</dc:description>" if desc else ""
+            extra_meta = []
+            if publisher:
+                extra_meta.append(f"<dc:publisher>{publisher}</dc:publisher>")
+            if desc:
+                extra_meta.append(f"<dc:description>{desc}</dc:description>")
+            if rights:
+                extra_meta.append(f"<dc:rights>{rights}</dc:rights>")
+            if pubdate:
+                extra_meta.append(f"<dc:date>{pubdate}</dc:date>")
+            extra_meta.extend(subject_tags)
+            if subtitle:
+                extra_meta.append(f'<meta name="isrbox:subtitle" content="{subtitle}"/>')
+            if series:
+                extra_meta.append(f'<meta name="calibre:series" content="{series}"/>')
+                extra_meta.append(f'<meta property="belongs-to-collection" id="c01">{series}</meta>')
+            if series_index:
+                extra_meta.append(f'<meta name="calibre:series_index" content="{series_index}"/>')
+                if series:
+                    extra_meta.append(f'<meta refines="#c01" property="group-position">{series_index}</meta>')
+            if meta_cover_tag:
+                extra_meta.append(meta_cover_tag)
+
             opf_xml = (
                 f'<?xml version="1.0" encoding="UTF-8"?>\n'
                 f'<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="BookId">\n'
@@ -232,13 +382,12 @@ def save_epub_file(username, target_path, base_real, payload_json):
                 f'    <dc:title>{title}</dc:title>\n'
                 f'    <dc:creator>{author}</dc:creator>\n'
                 f'    <dc:language>{lang}</dc:language>\n'
-                f'    {pub_tag}{desc_tag}\n'
                 f'    <meta property="dcterms:modified">{now_iso}</meta>\n'
-                f'    {meta_cover_tag}\n'
-                f'  </metadata>\n'
-                f'  <manifest>\n    ' + "\n    ".join(manifest_items) + '\n  </manifest>\n'
-                f'  <spine toc="ncx">\n    ' + "\n    ".join(spine_items) + '\n  </spine>\n'
-                f'</package>'
+                + ("\n".join("    " + tag for tag in extra_meta) + "\n" if extra_meta else "")
+                + '  </metadata>\n'
+                + '  <manifest>\n    ' + "\n    ".join(manifest_items) + '\n  </manifest>\n'
+                + '  <spine toc="ncx">\n    ' + "\n    ".join(spine_items) + '\n  </spine>\n'
+                + '</package>'
             )
             zf.writestr("OEBPS/content.opf", opf_xml.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
 
@@ -255,6 +404,7 @@ def save_epub_file(username, target_path, base_real, payload_json):
 
     norm_rel = os.path.relpath(target_path, base_real).replace(os.sep, "/")
     return {"ok": True, "rel": norm_rel, "name": os.path.basename(target_path)}
+
 
 def _run_calibre_unprivileged(ebook_bin, in_path, out_path, tmpd):
     import subprocess
@@ -277,6 +427,7 @@ def _run_calibre_unprivileged(ebook_bin, in_path, out_path, tmpd):
     except Exception:
         pass
     return subprocess.run([ebook_bin, in_path, out_path], **run_kw)
+
 
 def convert_epub_format(username, target_dir, base_name, out_fmt, payload_json, base_real):
     import shutil, tempfile
@@ -319,6 +470,7 @@ def convert_epub_format(username, target_dir, base_name, out_fmt, payload_json, 
 
     norm_rel = os.path.relpath(out_path, base_real).replace(os.sep, "/")
     return {"ok": True, "rel": norm_rel, "name": out_name, "format": fmt}
+
 
 def import_file_as_epub(staged_path, orig_filename):
     import shutil, tempfile
