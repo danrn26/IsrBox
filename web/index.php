@@ -346,6 +346,7 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
 })();
 </script>
 <link rel="stylesheet" href="/css/desktop.css?v=<?= htmlspecialchars($app_version) ?>">
+<link rel="stylesheet" href="/css/photo-studio.css?v=<?= htmlspecialchars($app_version) ?>">
 </head>
 <body>
 
@@ -370,6 +371,11 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
   <div class="desktop-icon" onclick="openEpubEditor()">
     <span class="d-ico">📖</span>
     <span class="d-lbl" data-i18n="desk_epub">Éditeur EPUB</span>
+  </div>
+
+  <div class="desktop-icon" onclick="openPhotoEditorWindow()">
+    <span class="d-ico">🎨</span>
+    <span class="d-lbl" data-i18n="desk_photo">Éditeur Photo</span>
   </div>
 
   <div class="desktop-icon" onclick="openMailWindow()">
@@ -419,6 +425,7 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
   <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openExplorerWindow('public', '', 'Public')">🌐 <span data-i18n="sm_public">Partage Public</span></button>
   <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openNotepadWindow()">📝 <span data-i18n="desk_notepad">Bloc-notes Pro</span></button>
   <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openEpubEditor()">📖 <span data-i18n="desk_epub">Éditeur EPUB</span></button>
+  <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openPhotoEditorWindow()">🎨 <span data-i18n="desk_photo">Éditeur Photo</span></button>
   <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openMailWindow()">📧 <span data-i18n="desk_mail">Messagerie</span></button>
   <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openFirefoxWindow()">🦊 <span data-i18n="desk_firefox">Firefox</span></button>
   <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openCalculatorWindow()">🧮 <span data-i18n="desk_calc">Calculatrice</span></button>
@@ -784,6 +791,7 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
   <button type="button" id="ctx-open" class="ctx-item" onclick="triggerOpenSelected()">📂 <span data-i18n="ctx_open">Ouvrir / Télécharger</span></button>
   <button type="button" id="ctx-notepad" class="ctx-item" onclick="triggerOpenNotepadSelected()" style="display:none">📝 <span data-i18n="ctx_notepad">Ouvrir dans le Bloc-notes</span></button>
   <button type="button" id="ctx-epub" class="ctx-item" onclick="triggerOpenEpubSelected()" style="display:none">📖 <span data-i18n="ctx_epub">Ouvrir dans l'Éditeur EPUB</span></button>
+  <button type="button" id="ctx-photo" class="ctx-item" onclick="triggerEditPhotoSelected()" style="display:none">🎨 <span data-i18n="ctx_photo">Modifier dans l'Éditeur Photo</span></button>
   <button type="button" id="ctx-set-wp" class="ctx-item" onclick="triggerSetWallpaperSelected()" style="display:none">🖼️ <span data-i18n="ctx_set_wp">Définir comme fond d'écran</span></button>
   <button type="button" id="ctx-newtab" class="ctx-item" onclick="triggerOpenNewTabSelected()">🗂️ <span data-i18n="ctx_newtab">Ouvrir dans un nouvel onglet</span></button>
   <button type="button" id="ctx-newwin" class="ctx-item" onclick="triggerOpenNewWindowSelected()">🪟 <span data-i18n="ctx_newwin">Ouvrir dans une nouvelle fenêtre</span></button>
@@ -893,6 +901,7 @@ function updateClock() {
 <script src="/js/editor-shared.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/notepad-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/epub-studio.js?v=<?= htmlspecialchars($app_version) ?>"></script>
+<script src="/js/photo-studio.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/mail-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/firefox-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <?php if ($is_admin): ?>

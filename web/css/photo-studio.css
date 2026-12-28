@@ -1,0 +1,233 @@
+/* IsrPhoto Studio — Complete Theme-Aware Photo Editor Styles */
+.ps-app {
+  display:flex; flex-direction:column; height:100%; min-height:0;
+  background:var(--win-bg); color:var(--win-text); font-size:.82rem;
+}
+.ps-topbar {
+  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px;
+  padding:6px 10px; background:var(--win-mica); border-bottom:1px solid var(--win-border);
+}
+.ps-topgroup { display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
+.ps-optbar {
+  display:flex; align-items:center; flex-wrap:wrap; gap:10px;
+  padding:5px 10px; background:var(--win-layer); border-bottom:1px solid var(--win-border);
+  min-height:34px; font-size:.78rem;
+}
+.ps-optbar label {
+  display:inline-flex; align-items:center; gap:5px; color:var(--win-muted); font-weight:600;
+}
+.ps-optbar input[type="range"] { width:84px; accent-color:var(--win-accent); cursor:pointer; }
+.ps-optbar select, .ps-optbar input[type="text"], .ps-optbar input[type="number"] {
+  width:auto !important; padding:3px 7px !important; font-size:.77rem !important;
+  border-radius:5px;
+}
+.ps-optbar input[type="color"] {
+  width:24px; height:24px; padding:0; border:1px solid var(--win-border);
+  border-radius:4px; background:transparent; cursor:pointer;
+}
+
+.ps-workspace {
+  display:grid; grid-template-columns:46px 1fr 278px;
+  flex:1; min-height:0; overflow:hidden;
+}
+
+/* Left Tools Rail */
+.ps-tools {
+  background:var(--win-mica); border-right:1px solid var(--win-border);
+  padding:6px 4px; display:flex; flex-direction:column; align-items:center; gap:3px;
+  overflow-y:auto;
+}
+.ps-tool-btn {
+  width:36px; height:32px; border-radius:7px; border:1px solid transparent;
+  background:transparent; color:var(--win-text); font-size:1rem; cursor:pointer;
+  display:flex; align-items:center; justify-content:center; transition:all .12s;
+  position:relative;
+}
+.ps-tool-btn:hover { background:var(--win-hover); border-color:var(--win-border); }
+.ps-tool-btn.active {
+  background:var(--win-sel); border-color:var(--win-accent); color:var(--win-accent);
+  box-shadow:inset 0 0 0 1px var(--win-accent);
+}
+.ps-tool-sep { width:26px; height:1px; background:var(--win-border); margin:4px 0; flex-shrink:0; }
+
+.ps-swatches {
+  position:relative; width:34px; height:34px; margin-top:4px; flex-shrink:0;
+}
+.ps-sw-fg, .ps-sw-bg {
+  position:absolute; width:22px; height:22px; border-radius:5px;
+  border:2px solid var(--win-bg); box-shadow:0 0 0 1px var(--win-border); cursor:pointer;
+  padding:0; overflow:hidden;
+}
+.ps-sw-fg { top:0; left:0; z-index:2; }
+.ps-sw-bg { bottom:0; right:0; z-index:1; }
+.ps-sw-swap {
+  position:absolute; top:-2px; right:-2px; z-index:3; width:14px; height:14px;
+  border-radius:50%; border:1px solid var(--win-border); background:var(--win-menu);
+  color:var(--win-text); font-size:.58rem; padding:0; cursor:pointer;
+  display:flex; align-items:center; justify-content:center;
+}
+
+/* Center Canvas Viewport */
+.ps-viewport {
+  position:relative; flex:1; min-width:0; min-height:0; overflow:auto;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(128,128,128,0.06), transparent 70%),
+    var(--input-bg);
+  display:flex; align-items:center; justify-content:center; padding:24px;
+}
+.ps-viewport.drag-over { outline:2px dashed var(--win-accent); outline-offset:-6px; background:var(--win-sel); }
+.ps-stage-wrap {
+  position:relative; display:inline-block; box-shadow:0 12px 42px rgba(0,0,0,0.45);
+  border:1px solid var(--win-border); line-height:0; flex-shrink:0;
+  background-image:
+    linear-gradient(45deg, rgba(128,128,128,0.22) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(128,128,128,0.22) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(128,128,128,0.22) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(128,128,128,0.22) 75%);
+  background-size:16px 16px;
+  background-position:0 0, 0 8px, 8px -8px, -8px 0;
+  background-color:#ffffff;
+}
+.ps-canvas-main { display:block; cursor:crosshair; }
+.ps-canvas-overlay {
+  position:absolute; inset:0; pointer-events:none; display:block;
+}
+.ps-empty-prompt {
+  position:absolute; inset:0; display:flex; flex-direction:column;
+  align-items:center; justify-content:center; gap:10px; text-align:center;
+  padding:24px; color:var(--win-muted); pointer-events:auto;
+}
+
+/* Right Inspector Panel */
+.ps-inspector {
+  background:var(--win-mica); border-left:1px solid var(--win-border);
+  display:flex; flex-direction:column; min-height:0; overflow:hidden;
+}
+.ps-insp-tabs {
+  display:grid; grid-template-columns:repeat(4, 1fr); gap:2px;
+  padding:5px; border-bottom:1px solid var(--win-border); background:var(--win-layer);
+}
+.ps-insp-tab {
+  padding:5px 4px; border-radius:6px; border:1px solid transparent;
+  background:transparent; color:var(--win-muted); font-size:.73rem; font-weight:600;
+  cursor:pointer; text-align:center; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.ps-insp-tab:hover { background:var(--win-hover); color:var(--win-text); }
+.ps-insp-tab.active {
+  background:var(--win-sel); border-color:var(--win-accent); color:var(--win-accent);
+}
+.ps-insp-body {
+  flex:1; min-height:0; overflow-y:auto; padding:10px;
+}
+.ps-pane { display:none; flex-direction:column; gap:9px; }
+.ps-pane.active { display:flex; }
+
+/* Histogram */
+.ps-hist-box {
+  background:var(--input-bg); border:1px solid var(--win-border);
+  border-radius:8px; padding:6px;
+}
+.ps-hist-canvas { width:100%; height:64px; display:block; border-radius:4px; }
+
+/* Sliders */
+.ps-slider-row {
+  display:flex; flex-direction:column; gap:3px;
+}
+.ps-slider-head {
+  display:flex; justify-content:space-between; align-items:center;
+  font-size:.76rem; color:var(--win-text);
+}
+.ps-slider-head span:last-child { color:var(--win-accent); font-variant-numeric:tabular-nums; font-weight:600; }
+.ps-slider-row input[type="range"] { width:100%; accent-color:var(--win-accent); cursor:pointer; }
+
+/* Filters Grid */
+.ps-filter-grid {
+  display:grid; grid-template-columns:repeat(2, 1fr); gap:6px;
+}
+.ps-filter-btn {
+  padding:7px 6px; border-radius:7px; border:1px solid var(--win-border);
+  background:var(--win-layer); color:var(--win-text); font-size:.75rem; font-weight:600;
+  cursor:pointer; text-align:center; transition:all .12s;
+}
+.ps-filter-btn:hover { border-color:var(--win-accent); background:var(--win-hover); }
+.ps-filter-btn.active { border-color:var(--win-accent); background:var(--win-sel); color:var(--win-accent); }
+
+/* Layers List */
+.ps-layer-controls {
+  display:flex; flex-wrap:wrap; gap:4px;
+}
+.ps-layer-controls .cmd-btn { padding:4px 7px; font-size:.74rem; }
+.ps-layer-list {
+  display:flex; flex-direction:column; gap:4px;
+}
+.ps-layer-item {
+  display:flex; align-items:center; gap:6px; padding:5px 7px;
+  border-radius:7px; border:1px solid var(--win-border); background:var(--win-layer);
+  cursor:pointer; transition:border-color .12s, background .12s;
+}
+.ps-layer-item:hover { background:var(--win-hover); }
+.ps-layer-item.active { border-color:var(--win-accent); background:var(--win-sel); }
+.ps-layer-thumb {
+  width:34px; height:26px; border-radius:4px; border:1px solid var(--win-border);
+  object-fit:contain; flex-shrink:0;
+  background-image:linear-gradient(45deg,#ccc 25%,transparent 25%),linear-gradient(-45deg,#ccc 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#ccc 75%),linear-gradient(-45deg,transparent 75%,#ccc 75%);
+  background-size:8px 8px; background-position:0 0,0 4px,4px -4px,-4px 0; background-color:#fff;
+}
+.ps-layer-meta { flex:1; min-width:0; }
+.ps-layer-name { font-size:.78rem; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ps-layer-sub { font-size:.69rem; color:var(--win-muted); }
+.ps-layer-eye {
+  background:transparent; border:none; cursor:pointer; font-size:.86rem; padding:2px 4px;
+  border-radius:4px; color:var(--win-text);
+}
+.ps-layer-eye.off { opacity:.35; }
+
+/* Transform & Export controls */
+.ps-btn-grid { display:grid; grid-template-columns:repeat(2, 1fr); gap:6px; }
+.ps-section-card {
+  background:var(--win-layer); border:1px solid var(--win-border);
+  border-radius:8px; padding:9px; display:flex; flex-direction:column; gap:8px;
+}
+.ps-section-title {
+  font-size:.73rem; font-weight:700; text-transform:uppercase; letter-spacing:.04em;
+  color:var(--win-muted);
+}
+.ps-inline-pair { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+.ps-inline-pair label { font-size:.72rem; color:var(--win-muted); display:flex; flex-direction:column; gap:3px; }
+
+/* Statusbar */
+.ps-statusbar {
+  display:flex; align-items:center; justify-content:space-between; gap:10px;
+  padding:4px 10px; background:var(--win-mica); border-top:1px solid var(--win-border);
+  font-size:.74rem; color:var(--win-muted);
+}
+.ps-status-group { display:flex; align-items:center; gap:10px; }
+.ps-zoom-btns { display:inline-flex; align-items:center; gap:4px; }
+.ps-zoom-btns button {
+  padding:2px 7px; border-radius:5px; border:1px solid var(--win-border);
+  background:var(--win-layer); color:var(--win-text); font-size:.73rem; cursor:pointer;
+}
+.ps-zoom-btns button:hover { border-color:var(--win-accent); }
+
+/* Sub-modals inside Photo Studio */
+.ps-modal-backdrop {
+  position:absolute; inset:0; background:rgba(0,0,0,0.52); z-index:40;
+  display:none; align-items:center; justify-content:center; padding:16px;
+}
+.ps-modal-backdrop.open { display:flex; }
+.ps-modal-card {
+  width:100%; max-width:410px; background:var(--win-menu); border:1px solid var(--win-border);
+  border-radius:12px; padding:16px; box-shadow:var(--shadow);
+  display:flex; flex-direction:column; gap:10px;
+}
+.ps-modal-card h4 { margin:0; font-size:.96rem; }
+.ps-preset-chips { display:flex; flex-wrap:wrap; gap:5px; }
+.ps-chip {
+  padding:4px 8px; border-radius:6px; border:1px solid var(--win-border);
+  background:var(--win-layer); color:var(--win-text); font-size:.74rem; cursor:pointer;
+}
+.ps-chip:hover { border-color:var(--win-accent); color:var(--win-accent); }
+
+@media (max-width: 900px) {
+  .ps-workspace { grid-template-columns:42px 1fr 230px; }
+}

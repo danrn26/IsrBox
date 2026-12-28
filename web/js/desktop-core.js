@@ -610,6 +610,7 @@ function openViewerWindow(share, rel, name) {
           <button type="button" class="cmd-btn vw-zin">➕</button>
           <button type="button" class="cmd-btn vw-zfit">1:1</button>
           <div class="cmd-sep"></div>
+          <button type="button" class="cmd-btn primary vw-edit-photo">🎨 ${escHtml(t('ctx_photo'))}</button>
           <button type="button" class="cmd-btn vw-set-wp">🖼️ ${escHtml(t('ctx_set_wp'))}</button>
           <div class="cmd-sep"></div>
         `}
@@ -635,6 +636,8 @@ function openViewerWindow(share, rel, name) {
     meta.bodyEl.querySelector('.vw-zin').onclick = () => { zoom = Math.min(400, zoom + 25); applyZoom(); };
     meta.bodyEl.querySelector('.vw-zout').onclick = () => { zoom = Math.max(25, zoom - 25); applyZoom(); };
     meta.bodyEl.querySelector('.vw-zfit').onclick = () => { zoom = 100; applyZoom(); };
+    const editBtn = meta.bodyEl.querySelector('.vw-edit-photo');
+    if (editBtn) editBtn.onclick = () => { if (typeof openPhotoEditorWindow === 'function') openPhotoEditorWindow(share, rel, name); };
     const wpBtn = meta.bodyEl.querySelector('.vw-set-wp');
     if (wpBtn) wpBtn.onclick = () => setDesktopWallpaper('custom', urlInline, name);
   }
@@ -1756,6 +1759,8 @@ function showItemContextMenu(x, y, meta) {
   document.getElementById('ctx-notepad').style.display = (selList.length === 1 && !selList[0].is_dir && isTextEditable(selList[0].name)) ? 'flex' : 'none';
   const ctxEpub = document.getElementById('ctx-epub');
   if (ctxEpub) ctxEpub.style.display = (selList.length === 1 && !selList[0].is_dir && window.isEpubFile && window.isEpubFile(selList[0].name)) ? 'flex' : 'none';
+  const ctxPhoto = document.getElementById('ctx-photo');
+  if (ctxPhoto) ctxPhoto.style.display = (selList.length === 1 && !selList[0].is_dir && isImageFile(selList[0].name)) ? 'flex' : 'none';
   const ctxWp = document.getElementById('ctx-set-wp');
   if (ctxWp) ctxWp.style.display = (selList.length === 1 && !selList[0].is_dir && isImageFile(selList[0].name)) ? 'flex' : 'none';
   document.getElementById('ctx-newtab').style.display = singleDir ? 'flex' : 'none';
@@ -1789,6 +1794,18 @@ function hideContextMenus() {
   if (m3) m3.style.display = 'none';
 }
 document.addEventListener('click', (e) => { if (!e.target.closest('.ctx-menu')) hideContextMenus(); });
+
+function triggerEditPhotoSelected() {
+  const meta = getActiveExplorerMeta();
+  if (!meta) return;
+  const selList = getWindowSelectedList(meta);
+  if (selList.length !== 1 || selList[0].is_dir || !isImageFile(selList[0].name)) return;
+  const curShare = meta.explorerState.data.current_share || 'home';
+  hideContextMenus();
+  if (typeof openPhotoEditorWindow === 'function') {
+    openPhotoEditorWindow(curShare, selList[0].rel, selList[0].name);
+  }
+}
 
 function triggerSetWallpaperSelected() {
   const meta = getActiveExplorerMeta();
@@ -2331,6 +2348,7 @@ if (typeof getClipboard === 'function') window.getClipboard = getClipboard;
 if (typeof setClipboard === 'function') window.setClipboard = setClipboard;
 if (typeof triggerClipboard === 'function') window.triggerClipboard = triggerClipboard;
 if (typeof triggerOpenNewWindowSelected === 'function') window.triggerOpenNewWindowSelected = triggerOpenNewWindowSelected;
+if (typeof triggerEditPhotoSelected === 'function') window.triggerEditPhotoSelected = triggerEditPhotoSelected;
 if (typeof triggerSetWallpaperSelected === 'function') window.triggerSetWallpaperSelected = triggerSetWallpaperSelected;
 if (typeof postExplorerAction === 'function') window.postExplorerAction = postExplorerAction;
 if (typeof handlePickerFiles === 'function') window.handlePickerFiles = handlePickerFiles;

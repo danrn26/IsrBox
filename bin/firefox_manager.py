@@ -39,7 +39,7 @@ OPENBOX_RC_XML = """<?xml version="1.0" encoding="UTF-8"?>
     <popupTime>0</popupTime>
   </desktops>
   <applications>
-    <application class="*">
+    <application type="normal">
       <decor>no</decor>
       <maximized>yes</maximized>
       <position force="yes"><x>0</x><y>0</y></position>
@@ -419,8 +419,10 @@ def _ensure_websockify_running():
 def _cleanup_user_session_unlocked(username):
     sess = _read_session(username)
     if sess:
-        for key in ("firefox_pid", "vnc_pid", "wm_pid", "xvfb_pid"):
-            _kill_pid(sess.get(key))
+        # Give Firefox up to 3s to shut down cleanly while Xvfb is still alive
+        _kill_pid(sess.get("firefox_pid"), wait_sec=3.0)
+        for key in ("vnc_pid", "wm_pid", "xvfb_pid"):
+            _kill_pid(sess.get(key), wait_sec=1.0)
         prof_dir = os.path.join(PROFILE_BASE_DIR, username, "profile")
         if shutil.which("pkill"):
             try:
@@ -480,6 +482,28 @@ def _prepare_user_env(username, lang, data_dir):
         os.chown(d, uid, smb_gid)
         os.chmod(d, 0o700)
 
+    # Clear stale Firefox profile locks & crash counter so Safe Mode dialog never blocks startup
+    for stale_lock in ("lock", ".parentlock", "parent.lock"):
+        lp = os.path.join(prof_dir, stale_lock)
+        try:
+            if os.path.lexists(lp):
+                os.unlink(lp)
+        except OSError:
+            pass
+    prefs_js_path = os.path.join(prof_dir, "prefs.js")
+    if os.path.isfile(prefs_js_path):
+        try:
+            with open(prefs_js_path, "r", encoding="utf-8", errors="ignore") as f:
+                lines = f.readlines()
+            filtered = [ln for ln in lines if "toolkit.startup.recent_crashes" not in ln]
+            if len(filtered) != len(lines):
+                with open(prefs_js_path, "w", encoding="utf-8") as f:
+                    f.writelines(filtered)
+                os.chown(prefs_js_path, uid, smb_gid)
+                os.chmod(prefs_js_path, 0o600)
+        except OSError:
+            pass
+
     os.makedirs(downloads_dir, exist_ok=True)
     try:
         os.chown(downloads_dir, uid, smb_gid)
@@ -510,6 +534,12 @@ user_pref("browser.startup.homepage_override.mstone", "ignore");
 user_pref("datareporting.policy.firstRunURL", "");
 user_pref("datareporting.healthreport.uploadEnabled", false);
 user_pref("toolkit.telemetry.enabled", false);
+user_pref("toolkit.crashreporter.enabled", false);
+user_pref("toolkit.startup.max_resumed_crashes", -1);
+user_pref("toolkit.startup.recent_crashes", 0);
+user_pref("browser.sessionstore.resume_from_crash", false);
+user_pref("browser.sessionstore.max_resumed_crashes", 0);
+user_pref("browser.startup.couldRestoreSession.count", 0);
 user_pref("intl.accept_languages", {json.dumps(accept_lang)});
 user_pref("dom.ipc.processCount", 2);
 user_pref("browser.aboutwelcome.enabled", false);
@@ -665,6 +695,8 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
             "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             "LANG": "fr_FR.UTF-8" if lang == "fr" else ("es_ES.UTF-8" if lang == "es" else "en_US.UTF-8"),
             "MOZ_ENABLE_WAYLAND": "0",
+            "MOZ_DISABLE_SAFE_MODE_KEY": "1",
+            "MOZ_CRASHREPORTER_DISABLE": "1",
             "GTK_THEME": "Adwaita",
         }
         groups = list({env_info["gid"], env_info["smb_gid"]})
