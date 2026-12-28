@@ -67,9 +67,28 @@ def api_do_update(conn):
     repo = find_git_repo(conn)
     if not repo:
         raise RuntimeError("Dépôt Git local introuvable (/opt/samba-manager ou /root/samba-manager).")
-    p_res = run(["git", "-c", "safe.directory=*", "-C", repo, "pull", "origin", "main"])
-    if p_res.returncode != 0:
-        raise RuntimeError(f"Erreur git pull : {(p_res.stderr or p_res.stdout).strip()}")
+
+    # Preserve mariadb.cnf and configured DEFAULT_UI_LANG before syncing with origin/main
+    saved_cfg = None
+    if os.path.isfile(CFG_FILE):
+        with open(CFG_FILE, "rb") as f:
+            saved_cfg = f.read()
+    saved_lang = None
+    idx_php = os.path.join(APP_DIR, "web", "index.php")
+    if os.path.isfile(idx_php):
+        try:
+            m_lang = re.search(r"const DEFAULT_UI_LANG\s*=\s*'([^']+)'", open(idx_php, encoding="utf-8", errors="ignore").read())
+            if m_lang:
+                saved_lang = m_lang.group(1)
+        except Exception:
+            pass
+
+    f_res = run(["git", "-c", "safe.directory=*", "-C", repo, "fetch", "origin", "main"])
+    if f_res.returncode != 0:
+        raise RuntimeError(f"Erreur git fetch : {(f_res.stderr or f_res.stdout).strip()}")
+    r_res = run(["git", "-c", "safe.directory=*", "-C", repo, "reset", "--hard", "origin/main"])
+    if r_res.returncode != 0:
+        raise RuntimeError(f"Erreur git reset : {(r_res.stderr or r_res.stdout).strip()}")
 
     same_dir = os.path.realpath(repo) == os.path.realpath(APP_DIR)
     if not same_dir:
@@ -85,15 +104,44 @@ def api_do_update(conn):
         src_web = os.path.join(repo, "web")
         if os.path.isdir(src_web):
             shutil.copytree(src_web, f"{APP_DIR}/web", dirs_exist_ok=True)
+            old_np = os.path.join(APP_DIR, "web", "notepad-pro.js")
+            if not os.path.exists(os.path.join(src_web, "notepad-pro.js")) and os.path.exists(old_np):
+                try:
+                    os.unlink(old_np)
+                except OSError:
+                    pass
+
+    if saved_cfg is not None:
+        os.makedirs(os.path.dirname(CFG_FILE), exist_ok=True)
+        with open(CFG_FILE, "wb") as f:
+            f.write(saved_cfg)
+        try:
+            os.chown(CFG_FILE, 0, 0)
+            os.chmod(CFG_FILE, 0o600)
+        except OSError:
+            pass
+
+    if saved_lang in ("fr", "en") and os.path.isfile(idx_php):
+        try:
+            txt = open(idx_php, encoding="utf-8").read()
+            new_txt = re.sub(r"const DEFAULT_UI_LANG\s*=\s*'[^']*';", f"const DEFAULT_UI_LANG = '{saved_lang}';", txt, count=1)
+            if new_txt != txt:
+                with open(idx_php, "w", encoding="utf-8") as f:
+                    f.write(new_txt)
+        except Exception:
+            pass
 
     run(["chown", "-R", "www-data:www-data", f"{APP_DIR}/web"])
+    if os.path.isdir(UPLOAD_TMP_DIR):
+        run(["chown", "-R", "www-data:www-data", UPLOAD_TMP_DIR])
     for pyf in ("samba-manager-db.py", "samba-manager-socketd.py"):
         fp = os.path.join(BIN_DIR, pyf)
         if os.path.isfile(fp):
             os.chmod(fp, 0o750)
-    dfree = os.path.join(BIN_DIR, "smb-dfree.sh")
-    if os.path.isfile(dfree):
-        os.chmod(dfree, 0o755)
+    for shf in ("smb-dfree.sh", "samba-manager", "publish-release.sh"):
+        fp = os.path.join(BIN_DIR, shf)
+        if os.path.isfile(fp):
+            os.chmod(fp, 0o755)
 
     new_v = get_local_version()
     log_audit(conn, "UPDATE", f"v{new_v}", f"Updated from {repo}")
@@ -1402,10 +1450,9 @@ def api_files_paste(conn, username, mode, src_share, src_rel, dst_share, dst_rel
                 with open(src_path, "rb"):
                     pass
         run_as_user_task(username, src_info["group"], _chk_src_readable)
-        os.makedirs(UPLOAD_TMP_DIR, exist_ok=True)
-        os.chmod(UPLOAD_TMP_DIR, 0o775)
-        bridge = os.path.join(UPLOAD_TMP_DIR, "cb_" + os.urandom(12).hex())
-        try:
+        with tempfile.TemporaryDirectory(prefix="cb_") as bridge_root:
+            os.chmod(bridge_root, 0o711)
+            bridge = os.path.join(bridge_root, "item")
             if os.path.isdir(src_path):
                 shutil.copytree(src_path, bridge, symlinks=True)
             else:
@@ -1426,11 +1473,6 @@ def api_files_paste(conn, username, mode, src_share, src_rel, dst_share, dst_rel
                 _fix_perms_recursive(dest_path)
 
             run_as_user_task(username, dst_info["group"], _do_from_bridge)
-        finally:
-            if os.path.isdir(bridge):
-                shutil.rmtree(bridge, ignore_errors=True)
-            elif os.path.exists(bridge):
-                os.unlink(bridge)
     else:
         run_as_user_task(username, dst_info["group"], _do_copy)
 
@@ -1475,29 +1517,28 @@ def api_files_upload(conn, username, share_key, rel_path, orig_rel_path, tmp_sta
 
         if not os.path.isfile(safe_staged):
             raise RuntimeError(f"Temp file not found: {safe_staged}")
-        pw = pwd.getpwnam(username)
-        os.chown(safe_staged, pw.pw_uid, pw.pw_gid)
-        os.chmod(safe_staged, 0o600)
 
-        def _do():
-            if sub_dirs:
-                cur_d = base_dest_dir
-                for sd in sub_dirs:
-                    cur_d = os.path.join(cur_d, sd)
-                    if not os.path.exists(cur_d):
-                        os.makedirs(cur_d, exist_ok=True)
-                        if info["group"]:
-                            os.chmod(cur_d, 0o2775 if info["group"] == "smbusers" else 0o2770)
-                        else:
-                            os.chmod(cur_d, 0o700)
-            with open(safe_staged, "rb") as fsrc, open(dest_file, "wb") as fdst:
-                shutil.copyfileobj(fsrc, fdst, length=1024 * 1024)
-            if info["group"]:
-                os.chmod(dest_file, 0o664 if info["group"] == "smbusers" else 0o660)
-            else:
-                os.chmod(dest_file, 0o600)
+        # Open staged file as root before dropping privileges so 0770 UPLOAD_TMP_DIR never blocks traversal
+        with open(safe_staged, "rb") as fsrc:
+            def _do():
+                if sub_dirs:
+                    cur_d = base_dest_dir
+                    for sd in sub_dirs:
+                        cur_d = os.path.join(cur_d, sd)
+                        if not os.path.exists(cur_d):
+                            os.makedirs(cur_d, exist_ok=True)
+                            if info["group"]:
+                                os.chmod(cur_d, 0o2775 if info["group"] == "smbusers" else 0o2770)
+                            else:
+                                os.chmod(cur_d, 0o700)
+                with open(dest_file, "wb") as fdst:
+                    shutil.copyfileobj(fsrc, fdst, length=1024 * 1024)
+                if info["group"]:
+                    os.chmod(dest_file, 0o664 if info["group"] == "smbusers" else 0o660)
+                else:
+                    os.chmod(dest_file, 0o600)
 
-        run_as_user_task(username, info["group"], _do)
+            run_as_user_task(username, info["group"], _do)
         log_audit(conn, "WEB_UPLOAD", f"{info['label']}/{'/'.join(parts)}", f"By {username}")
     finally:
         if safe_staged and os.path.exists(safe_staged):
@@ -1567,31 +1608,29 @@ def api_epub_read(conn, username, share_key, rel_path):
     return read_epub_file(target_path, base_real)
 
 def _write_staged_file_as_user(username, info, base_real, src_tmp_file, target_path):
-    pw = pwd.getpwnam(username)
-    os.chown(src_tmp_file, pw.pw_uid, pw.pw_gid)
-    os.chmod(src_tmp_file, 0o600)
     rel_parent = os.path.relpath(os.path.dirname(target_path), base_real)
     sub_dirs = [] if rel_parent in (".", "") else rel_parent.split(os.sep)
 
-    def _do():
-        if sub_dirs:
-            cur_d = base_real
-            for sd in sub_dirs:
-                cur_d = os.path.join(cur_d, sd)
-                if not os.path.exists(cur_d):
-                    os.makedirs(cur_d, exist_ok=True)
-                    if info["group"]:
-                        os.chmod(cur_d, 0o2775 if info["group"] == "smbusers" else 0o2770)
-                    else:
-                        os.chmod(cur_d, 0o700)
-        with open(src_tmp_file, "rb") as fsrc, open(target_path, "wb") as fdst:
-            shutil.copyfileobj(fsrc, fdst, length=1024 * 1024)
-        if info["group"]:
-            os.chmod(target_path, 0o664 if info["group"] == "smbusers" else 0o660)
-        else:
-            os.chmod(target_path, 0o600)
+    with open(src_tmp_file, "rb") as fsrc:
+        def _do():
+            if sub_dirs:
+                cur_d = base_real
+                for sd in sub_dirs:
+                    cur_d = os.path.join(cur_d, sd)
+                    if not os.path.exists(cur_d):
+                        os.makedirs(cur_d, exist_ok=True)
+                        if info["group"]:
+                            os.chmod(cur_d, 0o2775 if info["group"] == "smbusers" else 0o2770)
+                        else:
+                            os.chmod(cur_d, 0o700)
+            with open(target_path, "wb") as fdst:
+                shutil.copyfileobj(fsrc, fdst, length=1024 * 1024)
+            if info["group"]:
+                os.chmod(target_path, 0o664 if info["group"] == "smbusers" else 0o660)
+            else:
+                os.chmod(target_path, 0o600)
 
-    run_as_user_task(username, info["group"], _do)
+        run_as_user_task(username, info["group"], _do)
 
 def api_epub_convert(conn, username, share_key, rel_dir, base_name, out_fmt, payload_json):
     from epub_helper import convert_epub_format

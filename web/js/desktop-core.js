@@ -1862,10 +1862,7 @@ function setSiblingInputVal(btn, val) {
   btn.closest('.drawer').querySelector('input[type="number"]').value = val;
 }
 function showAjaxError(msg) {
-  const el = document.getElementById('ajax-flash');
-  el.textContent = '❌ ' + msg;
-  el.style.display = 'block';
-  setTimeout(() => { el.style.display = 'none'; }, 5000);
+  showToast(msg, 'err');
 }
 function formatBytes(bytes) {
   if (!bytes || bytes <= 0) return '0 o';
