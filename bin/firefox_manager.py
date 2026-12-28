@@ -15,6 +15,8 @@ import signal
 import shutil
 import socket
 import secrets
+import datetime
+import resource
 import threading
 import subprocess
 
@@ -22,6 +24,9 @@ RUN_DIR = "/run/samba-manager-firefox"
 TOKENS_FILE = os.path.join(RUN_DIR, "tokens.cfg")
 WEBSOCKIFY_PID_FILE = os.path.join(RUN_DIR, "websockify.pid")
 PROFILE_BASE_DIR = "/var/lib/isrbox-firefox"
+LIMITS_FILE = os.path.join(PROFILE_BASE_DIR, "limits.json")
+NO_DL_DIR = os.path.join(PROFILE_BASE_DIR, ".no-downloads")
+POLICIES_PATH = "/etc/firefox/policies/policies.json"
 APACHE_SITE_CONF = "/etc/apache2/sites-available/samba-manager.conf"
 NOVNC_WEB_DIR = "/usr/share/novnc"
 WEBSOCKIFY_PORT = 6080
@@ -30,6 +35,362 @@ DISPLAY_MAX = 99
 
 _LOCK = threading.Lock()
 _SAFE_USER_RE = re.compile(r"^[a-zA-Z0-9._-]{1,64}$")
+_DOMAIN_RE = re.compile(r"^[a-zA-Z0-9.-]{1,253}$")
+_LAST_STOP_REASONS = {}
+_WATCHDOG_STARTED = False
+
+DEFAULT_LIMITS = {
+    "enabled": True,
+    "max_concurrent": 5,
+    "max_ram_mb": 1536,
+    "max_cpu_pct": 100,
+    "max_tasks": 256,
+    "max_content_procs": 4,
+    "idle_timeout_min": 20,
+    "max_session_min": 120,
+    "daily_quota_min": 0,
+    "filter_mode": "off",
+    "blocked_domains": [],
+    "allowed_domains": [],
+    "disable_addons": False,
+    "disable_private": False,
+    "disable_downloads": False,
+    "disable_about_config": False,
+    "disabled_users": [],
+    "user_daily_quotas": {},
+}
+
+
+def _clean_domains(raw_list):
+    if isinstance(raw_list, str):
+        items = re.split(r"[\s,;]+", raw_list)
+    elif isinstance(raw_list, list):
+        items = raw_list
+    else:
+        items = []
+    out = []
+    seen = set()
+    for item in items:
+        d = str(item or "").strip().lower()
+        d = re.sub(r"^https?://", "", d)
+        d = d.split("/", 1)[0].split(":", 1)[0].lstrip("*.")
+        if d and "." in d and _DOMAIN_RE.match(d) and d not in seen:
+            seen.add(d)
+            out.append(d)
+    return out[:200]
+
+
+def sanitize_limits(raw):
+    src = raw if isinstance(raw, dict) else {}
+    cfg = dict(DEFAULT_LIMITS)
+
+    def _b(k):
+        v = src.get(k, cfg[k])
+        if isinstance(v, bool):
+            return v
+        return str(v).strip().lower() in ("1", "true", "yes", "on")
+
+    def _i(k, lo, hi):
+        try:
+            v = int(src.get(k, cfg[k]))
+        except (ValueError, TypeError):
+            v = int(cfg[k])
+        return max(lo, min(hi, v))
+
+    cfg["enabled"] = _b("enabled")
+    cfg["max_concurrent"] = _i("max_concurrent", 0, 50)
+    cfg["max_ram_mb"] = _i("max_ram_mb", 0, 32768)
+    if 0 < cfg["max_ram_mb"] < 384:
+        cfg["max_ram_mb"] = 384
+    cfg["max_cpu_pct"] = _i("max_cpu_pct", 0, 1600)
+    if 0 < cfg["max_cpu_pct"] < 25:
+        cfg["max_cpu_pct"] = 25
+    cfg["max_tasks"] = _i("max_tasks", 0, 4096)
+    if 0 < cfg["max_tasks"] < 64:
+        cfg["max_tasks"] = 64
+    cfg["max_content_procs"] = _i("max_content_procs", 1, 8)
+    cfg["idle_timeout_min"] = _i("idle_timeout_min", 0, 1440)
+    cfg["max_session_min"] = _i("max_session_min", 0, 1440)
+    cfg["daily_quota_min"] = _i("daily_quota_min", 0, 1440)
+
+    fm = str(src.get("filter_mode", cfg["filter_mode"]) or "off").strip().lower()
+    cfg["filter_mode"] = fm if fm in ("off", "blacklist", "whitelist") else "off"
+    cfg["blocked_domains"] = _clean_domains(src.get("blocked_domains", []))
+    cfg["allowed_domains"] = _clean_domains(src.get("allowed_domains", []))
+
+    cfg["disable_addons"] = _b("disable_addons")
+    cfg["disable_private"] = _b("disable_private")
+    cfg["disable_downloads"] = _b("disable_downloads")
+    cfg["disable_about_config"] = _b("disable_about_config")
+
+    raw_dis = src.get("disabled_users", [])
+    if isinstance(raw_dis, str):
+        raw_dis = [x.strip() for x in raw_dis.split(",") if x.strip()]
+    dis_clean = []
+    for u in (raw_dis if isinstance(raw_dis, list) else []):
+        us = str(u or "").strip()
+        if _SAFE_USER_RE.match(us) and us not in dis_clean:
+            dis_clean.append(us)
+    cfg["disabled_users"] = dis_clean
+
+    raw_uq = src.get("user_daily_quotas", {})
+    uq_clean = {}
+    if isinstance(raw_uq, dict):
+        for k, v in raw_uq.items():
+            ks = str(k or "").strip()
+            if not _SAFE_USER_RE.match(ks):
+                continue
+            if v is None or str(v).strip() == "":
+                continue
+            try:
+                mins = int(v)
+                if 0 <= mins <= 1440:
+                    uq_clean[ks] = mins
+            except (ValueError, TypeError):
+                pass
+    cfg["user_daily_quotas"] = uq_clean
+    return cfg
+
+
+def get_firefox_limits():
+    try:
+        if os.path.isfile(LIMITS_FILE):
+            with open(LIMITS_FILE, "r", encoding="utf-8") as f:
+                return sanitize_limits(json.load(f))
+    except Exception:
+        pass
+    return dict(DEFAULT_LIMITS)
+
+
+def _domain_to_patterns(domains):
+    pats = []
+    for d in domains:
+        pats.append(f"*://{d}/*")
+        pats.append(f"*://*.{d}/*")
+    return pats
+
+
+def apply_firefox_policies(limits=None):
+    """Write official Mozilla Enterprise policies.json (root-owned, unbypassable by users)."""
+    cfg = sanitize_limits(limits if limits is not None else get_firefox_limits())
+    pol = {}
+
+    if cfg["filter_mode"] == "blacklist" and cfg["blocked_domains"]:
+        pol["WebsiteFilter"] = {
+            "Block": _domain_to_patterns(cfg["blocked_domains"]),
+        }
+    elif cfg["filter_mode"] == "whitelist" and cfg["allowed_domains"]:
+        pol["WebsiteFilter"] = {
+            "Block": ["<all_urls>"],
+            "Exceptions": _domain_to_patterns(cfg["allowed_domains"]),
+        }
+
+    if cfg["disable_addons"]:
+        pol["BlockAboutAddons"] = True
+        pol["InstallAddonsPermission"] = {"Default": False}
+
+    if cfg["disable_private"]:
+        pol["DisablePrivateBrowsing"] = True
+
+    if cfg["disable_about_config"]:
+        pol["BlockAboutConfig"] = True
+        pol["DisableDeveloperTools"] = True
+
+    if cfg["disable_downloads"]:
+        try:
+            os.makedirs(NO_DL_DIR, mode=0o555, exist_ok=True)
+            os.chmod(NO_DL_DIR, 0o555)
+        except OSError:
+            pass
+        pol["BlockAboutDownloads"] = True
+        pol["PromptForDownload"] = False
+        pol["DownloadDirectory"] = NO_DL_DIR
+        pol["Preferences"] = {
+            "browser.download.folderList": {"Value": 2, "Status": "locked"},
+            "browser.download.dir": {"Value": NO_DL_DIR, "Status": "locked"},
+            "browser.download.useDownloadDir": {"Value": True, "Status": "locked"},
+        }
+
+    payload = json.dumps({"policies": pol}, indent=2, ensure_ascii=False) + "\n"
+    written = []
+    for target in (POLICIES_PATH, "/usr/lib/firefox/distribution/policies.json"):
+        parent = os.path.dirname(target)
+        if target != POLICIES_PATH and not os.path.isdir("/usr/lib/firefox"):
+            continue
+        try:
+            os.makedirs(parent, mode=0o755, exist_ok=True)
+            tmp_p = target + ".tmp"
+            with open(tmp_p, "w", encoding="utf-8") as f:
+                f.write(payload)
+            os.chmod(tmp_p, 0o644)
+            os.replace(tmp_p, target)
+            written.append(target)
+        except OSError:
+            pass
+    return {"written": written, "policies": pol}
+
+
+def save_firefox_limits(raw_cfg):
+    cfg = sanitize_limits(raw_cfg)
+    os.makedirs(PROFILE_BASE_DIR, mode=0o755, exist_ok=True)
+    tmp_p = LIMITS_FILE + ".tmp"
+    with open(tmp_p, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=2, ensure_ascii=False)
+    os.chmod(tmp_p, 0o600)
+    os.replace(tmp_p, LIMITS_FILE)
+    pol_res = apply_firefox_policies(cfg)
+    # Immediately enforce disable on currently running sessions
+    with _LOCK:
+        for u, sess in list(_list_all_sessions().items()):
+            if not _is_session_alive(sess):
+                continue
+            if (not cfg["enabled"]) or (u in cfg["disabled_users"]):
+                _LAST_STOP_REASONS[u] = {"reason": "admin_disabled", "at": int(time.time())}
+                _cleanup_user_session_unlocked(u)
+    return {"ok": True, "limits": cfg, "policies_written": pol_res["written"]}
+
+
+def _today_str():
+    return datetime.date.today().isoformat()
+
+
+def _usage_file_for_date(day_str=None):
+    return os.path.join(PROFILE_BASE_DIR, f"usage_{day_str or _today_str()}.json")
+
+
+def _load_usage_today():
+    fp = _usage_file_for_date()
+    try:
+        if os.path.isfile(fp):
+            with open(fp, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            if isinstance(d, dict):
+                return {str(k): max(0, int(v)) for k, v in d.items()}
+    except Exception:
+        pass
+    return {}
+
+
+def _save_usage_today(data):
+    try:
+        os.makedirs(PROFILE_BASE_DIR, mode=0o755, exist_ok=True)
+        fp = _usage_file_for_date()
+        tmp_p = fp + ".tmp"
+        with open(tmp_p, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        os.chmod(tmp_p, 0o600)
+        os.replace(tmp_p, fp)
+        # Prune usage files older than 14 days
+        cutoff = (datetime.date.today() - datetime.timedelta(days=14)).isoformat()
+        for fn in os.listdir(PROFILE_BASE_DIR):
+            if fn.startswith("usage_") and fn.endswith(".json"):
+                dpart = fn[6:-5]
+                if len(dpart) == 10 and dpart < cutoff:
+                    try:
+                        os.unlink(os.path.join(PROFILE_BASE_DIR, fn))
+                    except OSError:
+                        pass
+    except Exception:
+        pass
+
+
+def _account_session_usage_unlocked(username, sess, now=None):
+    if not sess:
+        return 0
+    ts = int(now if now is not None else time.time())
+    last_acc = int(sess.get("last_accounted_at") or sess.get("started_at") or ts)
+    delta = max(0, min(3600, ts - last_acc))
+    usage = _load_usage_today()
+    if delta > 0:
+        usage[username] = int(usage.get(username, 0)) + delta
+        _save_usage_today(usage)
+        sess["last_accounted_at"] = ts
+        _write_session(username, sess)
+    return int(usage.get(username, 0))
+
+
+def get_effective_daily_quota_min(limits, username):
+    uq = limits.get("user_daily_quotas") or {}
+    if username in uq:
+        return int(uq[username])
+    return int(limits.get("daily_quota_min") or 0)
+
+
+def is_user_allowed(username, limits=None):
+    u = _validate_user(username)
+    cfg = limits if limits is not None else get_firefox_limits()
+    if not cfg.get("enabled", True):
+        return False
+    if u in (cfg.get("disabled_users") or []):
+        return False
+    return True
+
+
+def _compute_session_remaining_sec(limits, username, sess, used_today_sec, now=None):
+    ts = int(now if now is not None else time.time())
+    rems = []
+    max_sess_m = int(limits.get("max_session_min") or 0)
+    if max_sess_m > 0 and sess:
+        elapsed = max(0, ts - int(sess.get("started_at") or ts))
+        rems.append(max(0, max_sess_m * 60 - elapsed))
+    daily_m = get_effective_daily_quota_min(limits, username)
+    if daily_m > 0:
+        rems.append(max(0, daily_m * 60 - int(used_today_sec)))
+    if not rems:
+        return None
+    return min(rems)
+
+
+def _read_session_resource_usage(username, sess):
+    """Returns (ram_mb, proc_count) for a user's Firefox session."""
+    ram_bytes = 0
+    procs = 0
+    unit = (sess or {}).get("cgroup_unit") or ""
+    if unit:
+        for cg_path in (
+            f"/sys/fs/cgroup/isrbox-firefox.slice/{unit}/memory.current",
+            f"/sys/fs/cgroup/system.slice/{unit}/memory.current",
+        ):
+            if os.path.isfile(cg_path):
+                try:
+                    ram_bytes = int(open(cg_path, "r", encoding="utf-8").read().strip())
+                except Exception:
+                    pass
+                procs_p = os.path.join(os.path.dirname(cg_path), "cgroup.procs")
+                if os.path.isfile(procs_p):
+                    try:
+                        procs = len([ln for ln in open(procs_p, "r", encoding="utf-8").read().splitlines() if ln.strip()])
+                    except Exception:
+                        pass
+                if ram_bytes > 0:
+                    return round(ram_bytes / (1024 * 1024), 1), max(1, procs)
+    # Fallback: scan /proc for processes owned by this user matching firefox/Xvfb/openbox/x11vnc
+    try:
+        uid = pwd.getpwnam(username).pw_uid
+        rss_kb = 0
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit():
+                continue
+            st_p = f"/proc/{entry}/status"
+            try:
+                with open(st_p, "r", encoding="utf-8", errors="ignore") as f:
+                    txt = f.read()
+                m_uid = re.search(r"^Uid:\s+(\d+)", txt, re.M)
+                if not m_uid or int(m_uid.group(1)) != uid:
+                    continue
+                m_name = re.search(r"^Name:\s+(\S+)", txt, re.M)
+                pname = (m_name.group(1) if m_name else "").lower()
+                if not any(k in pname for k in ("firefox", "web content", "isolated web", "rdd", "utility", "socket process", "xvfb", "openbox", "x11vnc", "gecko")):
+                    continue
+                procs += 1
+                m_rss = re.search(r"^VmRSS:\s+(\d+)", txt, re.M)
+                if m_rss:
+                    rss_kb += int(m_rss.group(1))
+            except OSError:
+                continue
+        return round(rss_kb / 1024.0, 1), procs
+    except Exception:
+        return 0.0, 0
 
 OPENBOX_RC_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <openbox_config xmlns="http://openbox.org/3.4/rc">
@@ -419,8 +780,18 @@ def _ensure_websockify_running():
 def _cleanup_user_session_unlocked(username):
     sess = _read_session(username)
     if sess:
+        try:
+            _account_session_usage_unlocked(username, sess)
+        except Exception:
+            pass
         # Give Firefox up to 3s to shut down cleanly while Xvfb is still alive
         _kill_pid(sess.get("firefox_pid"), wait_sec=3.0)
+        cg_unit = sess.get("cgroup_unit")
+        if cg_unit and shutil.which("systemctl") and os.path.isdir("/run/systemd/system"):
+            try:
+                subprocess.run(["systemctl", "stop", cg_unit], capture_output=True, timeout=5)
+            except Exception:
+                pass
         for key in ("vnc_pid", "wm_pid", "xvfb_pid"):
             _kill_pid(sess.get(key), wait_sec=1.0)
         prof_dir = os.path.join(PROFILE_BASE_DIR, username, "profile")
@@ -522,8 +893,18 @@ def _prepare_user_env(username, lang, data_dir):
         "es": "es-ES, es, en-US, en",
     }.get(str(lang or "en").lower(), "en-US, en")
 
+    limits = get_firefox_limits()
+    dl_target = NO_DL_DIR if limits.get("disable_downloads") else downloads_dir
+    if limits.get("disable_downloads"):
+        try:
+            os.makedirs(NO_DL_DIR, mode=0o555, exist_ok=True)
+            os.chmod(NO_DL_DIR, 0o555)
+        except OSError:
+            pass
+    max_ipc = max(1, min(8, int(limits.get("max_content_procs") or 4)))
+
     user_js_path = os.path.join(prof_dir, "user.js")
-    dl_escaped = json.dumps(downloads_dir)
+    dl_escaped = json.dumps(dl_target)
     user_js = f"""// Managed by IsrBox Firefox Manager
 user_pref("browser.download.folderList", 2);
 user_pref("browser.download.dir", {dl_escaped});
@@ -541,7 +922,7 @@ user_pref("browser.sessionstore.resume_from_crash", false);
 user_pref("browser.sessionstore.max_resumed_crashes", 0);
 user_pref("browser.startup.couldRestoreSession.count", 0);
 user_pref("intl.accept_languages", {json.dumps(accept_lang)});
-user_pref("dom.ipc.processCount", 2);
+user_pref("dom.ipc.processCount", {max_ipc});
 user_pref("browser.aboutwelcome.enabled", false);
 user_pref("trailhead.firstrun.didSeeAboutWelcome", true);
 user_pref("browser.tabs.inTitlebar", 0);
@@ -582,9 +963,31 @@ def _build_novnc_url(token, vnc_password):
     return f"/firefox-vnc/vnc.html?autoconnect=1&resize=remote&reconnect=1&reconnect_delay=2000&show_dot=true&path={ws_path}&password={pw}"
 
 
+def _build_user_limits_meta(limits, username, sess=None, used_today_sec=None):
+    if used_today_sec is None:
+        usage = _load_usage_today()
+        used_today_sec = int(usage.get(username, 0))
+    daily_m = get_effective_daily_quota_min(limits, username)
+    rem_sec = _compute_session_remaining_sec(limits, username, sess, used_today_sec) if sess else (
+        max(0, daily_m * 60 - used_today_sec) if daily_m > 0 else None
+    )
+    return {
+        "allowed": is_user_allowed(username, limits),
+        "max_ram_mb": int(limits.get("max_ram_mb") or 0),
+        "max_cpu_pct": int(limits.get("max_cpu_pct") or 0),
+        "idle_timeout_min": int(limits.get("idle_timeout_min") or 0),
+        "max_session_min": int(limits.get("max_session_min") or 0),
+        "daily_quota_min": daily_m,
+        "daily_used_sec": int(used_today_sec),
+        "remaining_sec": rem_sec,
+        "downloads_disabled": bool(limits.get("disable_downloads", False)),
+    }
+
+
 def firefox_status(username):
     u = _validate_user(username)
     with _LOCK:
+        limits = get_firefox_limits()
         stack = check_stack_installed()
         if stack["installed"] and not stack["apache_proxy_ok"]:
             try:
@@ -597,6 +1000,7 @@ def firefox_status(username):
             _cleanup_user_session_unlocked(u)
             sess = None
         if sess:
+            used_sec = _account_session_usage_unlocked(u, sess)
             try:
                 _sync_tokens_file()
                 _ensure_websockify_running()
@@ -612,23 +1016,85 @@ def firefox_status(username):
                 "started_at": sess.get("started_at", 0),
                 "downloads_rel": "Downloads",
                 "url": _build_novnc_url(sess["token"], sess["vnc_password"]),
+                "limits": _build_user_limits_meta(limits, u, sess, used_sec),
             }
+        stop_info = _LAST_STOP_REASONS.get(u)
         return {
             "ok": True,
             **stack,
             "running": False,
+            "stop_reason": stop_info["reason"] if stop_info else "",
+            "limits": _build_user_limits_meta(limits, u, None),
         }
+
+
+def _build_cgroup_firefox_cmd(username, env_info, limits, ff_cmd):
+    """Wrap Firefox command in a systemd cgroups v2 transient scope when available."""
+    max_ram = int(limits.get("max_ram_mb") or 0)
+    max_cpu = int(limits.get("max_cpu_pct") or 0)
+    max_tasks = int(limits.get("max_tasks") or 0)
+    if not (max_ram > 0 or max_cpu > 0 or max_tasks > 0):
+        return None, ff_cmd
+    if not (os.path.isdir("/run/systemd/system") and shutil.which("systemd-run")):
+        return None, ff_cmd
+    safe_u = re.sub(r"[^a-zA-Z0-9_-]", "_", username)
+    unit = f"isrbox-ff-{safe_u}-{int(time.time())}.scope"
+    cmd = [
+        "systemd-run",
+        "--scope",
+        "--quiet",
+        f"--unit={unit}",
+        "--slice=isrbox-firefox.slice",
+        f"--uid={env_info['uid']}",
+        f"--gid={env_info['gid']}",
+        "-p", "MemoryAccounting=yes",
+        "-p", "CPUAccounting=yes",
+        "-p", "TasksAccounting=yes",
+    ]
+    if env_info.get("smb_gid") and env_info["smb_gid"] != env_info["gid"]:
+        try:
+            gname = grp.getgrgid(env_info["smb_gid"]).gr_name
+            cmd += ["-p", f"SupplementaryGroups={gname}"]
+        except KeyError:
+            pass
+    if max_ram > 0:
+        cmd += ["-p", f"MemoryMax={max_ram}M", "-p", "MemorySwapMax=256M"]
+    if max_cpu > 0:
+        cmd += ["-p", f"CPUQuota={max_cpu}%"]
+    if max_tasks > 0:
+        cmd += ["-p", f"TasksMax={max_tasks}"]
+    cmd += ["--"] + ff_cmd
+    return unit, cmd
 
 
 def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data"):
     u = _validate_user(username)
     w = max(640, min(2560, int(width or 1280)))
     h = max(480, min(1600, int(height or 800)))
+    limits = get_firefox_limits()
+    if not limits.get("enabled", True):
+        return {
+            "ok": False,
+            "code": "FIREFOX_DISABLED",
+            "error": "Firefox has been disabled by the administrator.",
+        }
+    if u in (limits.get("disabled_users") or []):
+        return {
+            "ok": False,
+            "code": "FIREFOX_USER_FORBIDDEN",
+            "error": "Your account does not have permission to use Firefox.",
+        }
+
     stack = check_stack_installed()
     if not stack["installed"]:
         firefox_install()
         stack = check_stack_installed()
     with _LOCK:
+        limits = get_firefox_limits()
+        if not limits.get("enabled", True):
+            return {"ok": False, "code": "FIREFOX_DISABLED", "error": "Firefox has been disabled by the administrator."}
+        if u in (limits.get("disabled_users") or []):
+            return {"ok": False, "code": "FIREFOX_USER_FORBIDDEN", "error": "Your account does not have permission to use Firefox."}
         if not stack["installed"]:
             return {
                 "ok": False,
@@ -640,9 +1106,26 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
         if not stack["apache_proxy_ok"]:
             ensure_apache_proxy()
 
+        # Check daily quota before starting/reusing
+        usage_today = _load_usage_today()
+        used_sec = int(usage_today.get(u, 0))
+        daily_m = get_effective_daily_quota_min(limits, u)
+        if daily_m > 0 and used_sec >= daily_m * 60:
+            _cleanup_user_session_unlocked(u)
+            return {
+                "ok": False,
+                "code": "FIREFOX_DAILY_QUOTA_REACHED",
+                "error": f"Daily Firefox quota reached ({daily_m} min/day).",
+                "limits": _build_user_limits_meta(limits, u, None, used_sec),
+            }
+
         # STRICT SINGLETON PER USER: reuse existing live session instead of starting a 2nd Firefox
         existing = _read_session(u)
         if existing and _is_session_alive(existing):
+            now_ts = int(time.time())
+            existing["last_activity"] = now_ts
+            used_sec = _account_session_usage_unlocked(u, existing, now_ts)
+            _write_session(u, existing)
             _sync_tokens_file()
             _ensure_websockify_running()
             return {
@@ -656,7 +1139,24 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
                 "started_at": existing.get("started_at", 0),
                 "downloads_rel": "Downloads",
                 "url": _build_novnc_url(existing["token"], existing["vnc_password"]),
+                "limits": _build_user_limits_meta(limits, u, existing, used_sec),
             }
+
+        # Enforce global max concurrent sessions
+        max_conc = int(limits.get("max_concurrent") or 0)
+        if max_conc > 0:
+            live_others = [
+                usr for usr, s in _list_all_sessions().items()
+                if usr != u and _is_session_alive(s)
+            ]
+            if len(live_others) >= max_conc:
+                return {
+                    "ok": False,
+                    "code": "FIREFOX_MAX_SESSIONS_REACHED",
+                    "error": f"Maximum simultaneous Firefox sessions reached ({len(live_others)}/{max_conc}). Please try again later.",
+                }
+
+        _LAST_STOP_REASONS.pop(u, None)
 
         # Clean any stale remnants before launching fresh single session
         _cleanup_user_session_unlocked(u)
@@ -703,6 +1203,7 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
         preexec = _drop_privs_fn(env_info["uid"], env_info["gid"], groups)
 
         xvfb_proc = wm_proc = ff_proc = vnc_proc = None
+        cgroup_unit = None
         try:
             xvfb_log = open(xvfb_log_path, "ab")
             xvfb_proc = subprocess.Popen(
@@ -747,14 +1248,25 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
                 "--height", str(h),
                 "about:newtab",
             ]
-            ff_proc = subprocess.Popen(
-                ff_cmd,
-                stdin=subprocess.DEVNULL,
-                stdout=ff_log,
-                stderr=ff_log,
-                env=base_env,
-                preexec_fn=preexec,
-            )
+            cgroup_unit, launch_cmd = _build_cgroup_firefox_cmd(u, env_info, limits, ff_cmd)
+            if cgroup_unit:
+                ff_proc = subprocess.Popen(
+                    launch_cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=ff_log,
+                    stderr=ff_log,
+                    env=base_env,
+                    start_new_session=True,
+                )
+            else:
+                ff_proc = subprocess.Popen(
+                    ff_cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=ff_log,
+                    stderr=ff_log,
+                    env=base_env,
+                    preexec_fn=preexec,
+                )
             ff_log.close()
 
             vnc_log = open(vnc_log_path, "ab")
@@ -792,6 +1304,7 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
                 detail = _tail_file(vnc_log_path)
                 raise RuntimeError(f"Timed out waiting for x11vnc port. {detail}".strip())
 
+            now_ts = int(time.time())
             sess = {
                 "username": u,
                 "display": disp,
@@ -800,7 +1313,10 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
                 "vnc_password": vnc_pass,
                 "width": w,
                 "height": h,
-                "started_at": int(time.time()),
+                "started_at": now_ts,
+                "last_activity": now_ts,
+                "last_accounted_at": now_ts,
+                "cgroup_unit": cgroup_unit or "",
                 "xvfb_pid": xvfb_proc.pid,
                 "wm_pid": wm_proc.pid,
                 "firefox_pid": ff_proc.pid,
@@ -818,14 +1334,20 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
                 "display": disp,
                 "width": w,
                 "height": h,
-                "started_at": sess["started_at"],
+                "started_at": now_ts,
                 "downloads_rel": "Downloads",
                 "url": _build_novnc_url(token, vnc_pass),
+                "limits": _build_user_limits_meta(limits, u, sess, used_sec),
             }
         except Exception:
             for p in (ff_proc, vnc_proc, wm_proc, xvfb_proc):
                 if p and p.pid:
                     _kill_pid(p.pid)
+            if cgroup_unit and shutil.which("systemctl"):
+                try:
+                    subprocess.run(["systemctl", "stop", cgroup_unit], capture_output=True, timeout=4)
+                except Exception:
+                    pass
             _cleanup_user_session_unlocked(u)
             raise
 
@@ -833,8 +1355,189 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
 def firefox_stop(username):
     u = _validate_user(username)
     with _LOCK:
+        _LAST_STOP_REASONS.pop(u, None)
         _cleanup_user_session_unlocked(u)
         return {"ok": True, "running": False}
+
+
+def firefox_kill(username, reason="admin_killed"):
+    u = _validate_user(username)
+    with _LOCK:
+        _LAST_STOP_REASONS[u] = {"reason": reason, "at": int(time.time())}
+        _cleanup_user_session_unlocked(u)
+        return {"ok": True, "running": False, "killed": u}
+
+
+def firefox_kill_all(reason="admin_killed"):
+    killed = []
+    with _LOCK:
+        for u in list(_list_all_sessions().keys()):
+            _LAST_STOP_REASONS[u] = {"reason": reason, "at": int(time.time())}
+            _cleanup_user_session_unlocked(u)
+            killed.append(u)
+    return {"ok": True, "killed": killed, "count": len(killed)}
+
+
+def firefox_reset_usage(username):
+    u = _validate_user(username)
+    with _LOCK:
+        usage = _load_usage_today()
+        usage[u] = 0
+        _save_usage_today(usage)
+        sess = _read_session(u)
+        if sess:
+            sess["last_accounted_at"] = int(time.time())
+            _write_session(u, sess)
+        if _LAST_STOP_REASONS.get(u, {}).get("reason") == "daily_quota":
+            _LAST_STOP_REASONS.pop(u, None)
+    return {"ok": True, "username": u, "used_sec": 0}
+
+
+def _check_session_limits_unlocked(limits, username, sess, now_ts):
+    """Returns stop reason string if session must be terminated, else ''."""
+    if not limits.get("enabled", True) or username in (limits.get("disabled_users") or []):
+        return "admin_disabled"
+    used_sec = _account_session_usage_unlocked(username, sess, now_ts)
+    idle_m = int(limits.get("idle_timeout_min") or 0)
+    if idle_m > 0:
+        last_act = int(sess.get("last_activity") or sess.get("started_at") or now_ts)
+        if (now_ts - last_act) >= idle_m * 60:
+            return "idle_timeout"
+    max_sess_m = int(limits.get("max_session_min") or 0)
+    if max_sess_m > 0:
+        if (now_ts - int(sess.get("started_at") or now_ts)) >= max_sess_m * 60:
+            return "max_session"
+    daily_m = get_effective_daily_quota_min(limits, username)
+    if daily_m > 0 and used_sec >= daily_m * 60:
+        return "daily_quota"
+    return ""
+
+
+def firefox_heartbeat(username, active=True):
+    u = _validate_user(username)
+    with _LOCK:
+        limits = get_firefox_limits()
+        sess = _read_session(u)
+        if not sess or not _is_session_alive(sess):
+            if sess:
+                _cleanup_user_session_unlocked(u)
+            stop_info = _LAST_STOP_REASONS.get(u)
+            return {
+                "ok": True,
+                "running": False,
+                "stop_reason": stop_info["reason"] if stop_info else "stopped",
+                "limits": _build_user_limits_meta(limits, u, None),
+            }
+        now_ts = int(time.time())
+        if active:
+            sess["last_activity"] = now_ts
+            _write_session(u, sess)
+        reason = _check_session_limits_unlocked(limits, u, sess, now_ts)
+        if reason:
+            _LAST_STOP_REASONS[u] = {"reason": reason, "at": now_ts}
+            _cleanup_user_session_unlocked(u)
+            return {
+                "ok": True,
+                "running": False,
+                "stop_reason": reason,
+                "limits": _build_user_limits_meta(limits, u, None),
+            }
+        used_sec = int(_load_usage_today().get(u, 0))
+        return {
+            "ok": True,
+            "running": True,
+            "elapsed_sec": max(0, now_ts - int(sess.get("started_at") or now_ts)),
+            "limits": _build_user_limits_meta(limits, u, sess, used_sec),
+        }
+
+
+def firefox_admin_overview(all_users=None):
+    with _LOCK:
+        limits = get_firefox_limits()
+        stack = check_stack_installed()
+        now_ts = int(time.time())
+        usage = _load_usage_today()
+        active_sessions = []
+        total_ram_mb = 0.0
+        for u, sess in list(_list_all_sessions().items()):
+            if not _is_session_alive(sess):
+                _cleanup_user_session_unlocked(u)
+                continue
+            used_sec = _account_session_usage_unlocked(u, sess, now_ts)
+            usage[u] = used_sec
+            ram_mb, procs = _read_session_resource_usage(u, sess)
+            total_ram_mb += ram_mb
+            elapsed = max(0, now_ts - int(sess.get("started_at") or now_ts))
+            idle_sec = max(0, now_ts - int(sess.get("last_activity") or sess.get("started_at") or now_ts))
+            rem_sec = _compute_session_remaining_sec(limits, u, sess, used_sec, now_ts)
+            active_sessions.append({
+                "username": u,
+                "display": sess.get("display"),
+                "started_at": sess.get("started_at", 0),
+                "elapsed_sec": elapsed,
+                "idle_sec": idle_sec,
+                "ram_mb": ram_mb,
+                "procs": procs,
+                "cgroup_unit": sess.get("cgroup_unit") or "",
+                "daily_used_sec": used_sec,
+                "daily_quota_min": get_effective_daily_quota_min(limits, u),
+                "remaining_sec": rem_sec,
+            })
+        active_sessions.sort(key=lambda x: x["username"])
+        user_list = sorted(set((all_users or []) + list(usage.keys()) + [s["username"] for s in active_sessions]))
+        users_meta = []
+        for u in user_list:
+            users_meta.append({
+                "username": u,
+                "allowed": u not in (limits.get("disabled_users") or []),
+                "daily_used_sec": int(usage.get(u, 0)),
+                "custom_quota_min": (limits.get("user_daily_quotas") or {}).get(u, None),
+                "effective_quota_min": get_effective_daily_quota_min(limits, u),
+                "running": any(s["username"] == u for s in active_sessions),
+            })
+        return {
+            "ok": True,
+            "installed": stack["installed"],
+            "cgroups_available": bool(os.path.isdir("/run/systemd/system") and shutil.which("systemd-run")),
+            "policies_path": POLICIES_PATH,
+            "policies_active": os.path.isfile(POLICIES_PATH),
+            "limits": limits,
+            "active_sessions": active_sessions,
+            "active_count": len(active_sessions),
+            "total_ram_mb": round(total_ram_mb, 1),
+            "users": users_meta,
+        }
+
+
+def watchdog_tick():
+    with _LOCK:
+        limits = get_firefox_limits()
+        now_ts = int(time.time())
+        for u, sess in list(_list_all_sessions().items()):
+            if not _is_session_alive(sess):
+                _cleanup_user_session_unlocked(u)
+                continue
+            reason = _check_session_limits_unlocked(limits, u, sess, now_ts)
+            if reason:
+                _LAST_STOP_REASONS[u] = {"reason": reason, "at": now_ts}
+                _cleanup_user_session_unlocked(u)
+
+
+def start_watchdog():
+    global _WATCHDOG_STARTED
+    if _WATCHDOG_STARTED:
+        return
+    _WATCHDOG_STARTED = True
+
+    def _loop():
+        while True:
+            time.sleep(15)
+            try:
+                watchdog_tick()
+            except Exception:
+                pass
+
+    threading.Thread(target=_loop, daemon=True, name="firefox-watchdog").start()
 
 
 def firefox_resize(username, width, height):

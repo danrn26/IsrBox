@@ -143,6 +143,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['ajax_admin_monitoring']
     ]);
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['ajax_admin_firefox'])) {
+    [$fRc, $fJson] = call_mgr(['--api-firefox-admin-status'], 20);
+    if ($fRc !== 0) {
+        api_json(['ok' => false, 'error' => $fJson]);
+    }
+    $decoded = json_decode($fJson, true) ?: [];
+    api_json(['ok' => true, 'firefox' => $decoded]);
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['ajax_admin_status'])) {
     [$stRc, $rawJson] = call_mgr(['--api-status']);
     if ($stRc !== 0) {
@@ -457,6 +466,65 @@ if ($sub === 'add_user') {
     } else {
         [$rc, $msg] = call_mgr(['--api-set-schedule', $days, $schedTime]);
         $okMsg = 'Schedule saved / Planification enregistrée.';
+    }
+} elseif ($sub === 'firefox_set_limits') {
+    $payload = [
+        'enabled' => !empty($_POST['ff_enabled']),
+        'max_concurrent' => max(0, min(50, (int)($_POST['ff_max_concurrent'] ?? 5))),
+        'max_ram_mb' => max(0, min(32768, (int)($_POST['ff_max_ram_mb'] ?? 1536))),
+        'max_cpu_pct' => max(0, min(1600, (int)($_POST['ff_max_cpu_pct'] ?? 100))),
+        'max_tasks' => max(0, min(4096, (int)($_POST['ff_max_tasks'] ?? 256))),
+        'max_content_procs' => max(1, min(8, (int)($_POST['ff_max_content_procs'] ?? 4))),
+        'idle_timeout_min' => max(0, min(1440, (int)($_POST['ff_idle_timeout_min'] ?? 20))),
+        'max_session_min' => max(0, min(1440, (int)($_POST['ff_max_session_min'] ?? 120))),
+        'daily_quota_min' => max(0, min(1440, (int)($_POST['ff_daily_quota_min'] ?? 0))),
+        'filter_mode' => (string)($_POST['ff_filter_mode'] ?? 'off'),
+        'blocked_domains' => (string)($_POST['ff_blocked_domains'] ?? ''),
+        'allowed_domains' => (string)($_POST['ff_allowed_domains'] ?? ''),
+        'disable_addons' => !empty($_POST['ff_disable_addons']),
+        'disable_private' => !empty($_POST['ff_disable_private']),
+        'disable_downloads' => !empty($_POST['ff_disable_downloads']),
+        'disable_about_config' => !empty($_POST['ff_disable_about_config']),
+    ];
+    [$rc, $msg] = call_mgr(['--api-firefox-set-limits', json_encode($payload, JSON_UNESCAPED_UNICODE)]);
+    $okMsg = 'Firefox limits & policies saved / Limites et règles Firefox enregistrées.';
+} elseif ($sub === 'firefox_kill') {
+    $u = sanitize_username((string)($_POST['user'] ?? ''));
+    if ($u === '') {
+        $msg = 'Invalid username.';
+    } else {
+        [$rc, $msg] = call_mgr(['--api-firefox-kill', $u]);
+        $okMsg = 'Firefox session stopped / Session Firefox coupée.';
+    }
+} elseif ($sub === 'firefox_kill_all') {
+    [$rc, $msg] = call_mgr(['--api-firefox-kill-all']);
+    $okMsg = 'All Firefox sessions stopped / Toutes les sessions Firefox coupées.';
+} elseif ($sub === 'firefox_toggle_user') {
+    $u = sanitize_username((string)($_POST['user'] ?? ''));
+    $allow = validate_bool_flag($_POST['allow'] ?? '1');
+    if ($u === '' || $allow === null) {
+        $msg = 'Invalid parameters.';
+    } else {
+        [$rc, $msg] = call_mgr(['--api-firefox-toggle-user', $u, $allow]);
+        $okMsg = 'Firefox access updated / Accès Firefox mis à jour.';
+    }
+} elseif ($sub === 'firefox_user_quota') {
+    $u = sanitize_username((string)($_POST['user'] ?? ''));
+    $rawQ = trim((string)($_POST['quota_min'] ?? ''));
+    if ($u === '') {
+        $msg = 'Invalid username.';
+    } else {
+        $val = ($rawQ === '') ? '' : (string)max(0, min(1440, (int)$rawQ));
+        [$rc, $msg] = call_mgr(['--api-firefox-user-quota', $u, $val]);
+        $okMsg = 'User Firefox quota updated / Quota Firefox utilisateur mis à jour.';
+    }
+} elseif ($sub === 'firefox_reset_usage') {
+    $u = sanitize_username((string)($_POST['user'] ?? ''));
+    if ($u === '') {
+        $msg = 'Invalid username.';
+    } else {
+        [$rc, $msg] = call_mgr(['--api-firefox-reset-usage', $u]);
+        $okMsg = 'Daily Firefox usage reset / Compteur journalier Firefox réinitialisé.';
     }
 }
 

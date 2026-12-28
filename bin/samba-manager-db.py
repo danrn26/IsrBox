@@ -2607,6 +2607,30 @@ def api_backup_resolve_download(conn, backup_id):
     os.chmod(staged, 0o640)
     return {"path": staged, "name": fname, "size": os.path.getsize(staged)}
 
+def _sync_firefox_limits_from_db(conn, fm):
+    if not os.path.isfile(fm.LIMITS_FILE):
+        try:
+            st = get_settings(conn)
+            raw = st.get("firefox_limits", "")
+            if raw:
+                fm.save_firefox_limits(json.loads(raw))
+        except Exception:
+            pass
+
+def _get_firefox_admin_overview(conn, user_names=None):
+    try:
+        if BIN_DIR not in sys.path:
+            sys.path.insert(0, BIN_DIR)
+        import firefox_manager as fm
+        _sync_firefox_limits_from_db(conn, fm)
+        if user_names is None:
+            with conn.cursor() as cur:
+                cur.execute("SELECT name FROM smb_users ORDER BY name")
+                user_names = [r["name"] for r in cur.fetchall()]
+        return fm.firefox_admin_overview(user_names)
+    except Exception as e:
+        return {"ok": False, "error": str(e), "active_sessions": [], "users": [], "limits": {}}
+
 def api_status(conn):
     u_used, g_used = sync_system_to_db(conn)
     st = get_settings(conn)
@@ -2728,7 +2752,8 @@ def api_status(conn):
         "backups": backups,
         "logs": db_logs,
         "monitoring": get_system_monitoring(conn=conn),
-        "firewall": _fw_list_rules(conn)
+        "firewall": _fw_list_rules(conn),
+        "firefox": _get_firefox_admin_overview(conn, [u["name"] for u in users])
     }
 
 def dispatch_command(argv, conn):
@@ -2970,8 +2995,21 @@ def dispatch_command(argv, conn):
         if BIN_DIR not in sys.path:
             sys.path.insert(0, BIN_DIR)
         import firefox_manager as fm
+        _sync_firefox_limits_from_db(conn, fm)
+
+        def _persist_ff_limits(cfg_dict):
+            res = fm.save_firefox_limits(cfg_dict)
+            with conn.cursor() as cur:
+                cur.execute(
+                    "REPLACE INTO settings (k, v) VALUES ('firefox_limits', %s)",
+                    (json.dumps(res["limits"], ensure_ascii=False),)
+                )
+            return res
+
         if cmd == "--api-firefox-status":
             return json.dumps(fm.firefox_status(argv[2]))
+        elif cmd == "--api-firefox-allowed":
+            return json.dumps({"ok": True, "allowed": fm.is_user_allowed(argv[2])})
         elif cmd == "--api-firefox-start":
             u = argv[2]
             w = int(argv[3]) if len(argv) > 3 else 1280
@@ -2980,11 +3018,71 @@ def dispatch_command(argv, conn):
             return json.dumps(fm.firefox_start(u, width=w, height=h, lang=lang, data_dir=get_data_dir(conn)))
         elif cmd == "--api-firefox-stop":
             return json.dumps(fm.firefox_stop(argv[2]))
+        elif cmd == "--api-firefox-heartbeat":
+            active_flag = (argv[3] != "0") if len(argv) > 3 else True
+            return json.dumps(fm.firefox_heartbeat(argv[2], active=active_flag))
         elif cmd == "--api-firefox-resize":
             return json.dumps(fm.firefox_resize(argv[2], int(argv[3]), int(argv[4])))
         elif cmd == "--api-firefox-install":
             res = fm.firefox_install()
             log_audit(conn, "FIREFOX_INSTALL", "system", "Installed native Firefox + noVNC stack")
+            return json.dumps(res)
+        elif cmd == "--api-firefox-admin-status":
+            return json.dumps(_get_firefox_admin_overview(conn))
+        elif cmd == "--api-firefox-set-limits":
+            incoming = json.loads(argv[2]) if len(argv) > 2 else {}
+            cur_cfg = fm.get_firefox_limits()
+            # Preserve per-user lists unless explicitly supplied
+            if "disabled_users" not in incoming:
+                incoming["disabled_users"] = cur_cfg.get("disabled_users", [])
+            if "user_daily_quotas" not in incoming:
+                incoming["user_daily_quotas"] = cur_cfg.get("user_daily_quotas", {})
+            res = _persist_ff_limits(incoming)
+            lim = res["limits"]
+            log_audit(
+                conn, "FIREFOX_LIMITS", "system",
+                f"enabled={lim['enabled']} max={lim['max_concurrent']} ram={lim['max_ram_mb']}MB cpu={lim['max_cpu_pct']}% idle={lim['idle_timeout_min']}m sess={lim['max_session_min']}m daily={lim['daily_quota_min']}m filter={lim['filter_mode']}"
+            )
+            return json.dumps(res)
+        elif cmd == "--api-firefox-toggle-user":
+            u = argv[2]
+            allow = (argv[3] == "1") if len(argv) > 3 else True
+            cur_cfg = fm.get_firefox_limits()
+            dis = list(cur_cfg.get("disabled_users") or [])
+            if allow:
+                dis = [x for x in dis if x != u]
+            elif u not in dis:
+                dis.append(u)
+            cur_cfg["disabled_users"] = dis
+            res = _persist_ff_limits(cur_cfg)
+            log_audit(conn, "FIREFOX_ACCESS", u, "Allowed" if allow else "Blocked")
+            return json.dumps(res)
+        elif cmd == "--api-firefox-user-quota":
+            u = argv[2]
+            raw_q = argv[3].strip() if len(argv) > 3 else ""
+            cur_cfg = fm.get_firefox_limits()
+            uq = dict(cur_cfg.get("user_daily_quotas") or {})
+            if raw_q == "":
+                uq.pop(u, None)
+            else:
+                uq[u] = max(0, min(1440, int(raw_q)))
+            cur_cfg["user_daily_quotas"] = uq
+            res = _persist_ff_limits(cur_cfg)
+            log_audit(conn, "FIREFOX_QUOTA", u, f"Daily quota: {raw_q or 'default'} min")
+            return json.dumps(res)
+        elif cmd == "--api-firefox-kill":
+            u = argv[2]
+            res = fm.firefox_kill(u, reason="admin_killed")
+            log_audit(conn, "FIREFOX_KILL", u, "Session terminated by administrator")
+            return json.dumps(res)
+        elif cmd == "--api-firefox-kill-all":
+            res = fm.firefox_kill_all(reason="admin_killed")
+            log_audit(conn, "FIREFOX_KILL_ALL", "system", f"Terminated {res['count']} active session(s)")
+            return json.dumps(res)
+        elif cmd == "--api-firefox-reset-usage":
+            u = argv[2]
+            res = fm.firefox_reset_usage(u)
+            log_audit(conn, "FIREFOX_RESET_USAGE", u, "Daily usage counter reset to 0")
             return json.dumps(res)
         raise RuntimeError(f"Unknown firefox command: {cmd}")
     elif cmd.startswith("--api-pdf-"):

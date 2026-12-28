@@ -323,6 +323,19 @@ if ($is_admin) {
     if ($stRc !== 0 && !$flash) $flash = ['err', $rawJson];
     $data = json_decode($rawJson, true) ?: [];
 }
+$firefox_allowed = true;
+if ($is_admin && isset($data['firefox']['limits'])) {
+    $ffLim = $data['firefox']['limits'];
+    $firefox_allowed = !empty($ffLim['enabled']) && !in_array($cur_user, (array)($ffLim['disabled_users'] ?? []), true);
+} else {
+    [$ffaRc, $ffaJson] = call_mgr(['--api-firefox-allowed', $cur_user], 10);
+    if ($ffaRc === 0) {
+        $ffa = json_decode($ffaJson, true);
+        if (is_array($ffa) && array_key_exists('allowed', $ffa)) {
+            $firefox_allowed = (bool)$ffa['allowed'];
+        }
+    }
+}
 $ip_addr = (string)($data['ip'] ?? '') ?: trim(shell_exec("hostname -I | awk '{print \$1}'") ?: '');
 
 $week_days = ['Mon'=>'Lun / Mon', 'Tue'=>'Mar / Tue', 'Wed'=>'Mer / Wed', 'Thu'=>'Jeu / Thu', 'Fri'=>'Ven / Fri', 'Sat'=>'Sam / Sat', 'Sun'=>'Dim / Sun'];
@@ -389,10 +402,12 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
     <span class="d-lbl" data-i18n="desk_mail">Messagerie</span>
   </div>
 
+  <?php if ($firefox_allowed): ?>
   <div class="desktop-icon" onclick="openFirefoxWindow()">
     <span class="d-ico">🦊</span>
     <span class="d-lbl" data-i18n="desk_firefox">Firefox</span>
   </div>
+  <?php endif; ?>
 
   <div class="desktop-icon" onclick="openCalculatorWindow()">
     <span class="d-ico">🧮</span>
@@ -434,7 +449,9 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
   <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openPhotoEditorWindow()">🎨 <span data-i18n="desk_photo">Éditeur Photo</span></button>
   <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openPdfEditorWindow()">📕 <span data-i18n="desk_pdf">Éditeur PDF</span></button>
   <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openMailWindow()">📧 <span data-i18n="desk_mail">Messagerie</span></button>
+  <?php if ($firefox_allowed): ?>
   <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openFirefoxWindow()">🦊 <span data-i18n="desk_firefox">Firefox</span></button>
+  <?php endif; ?>
   <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openCalculatorWindow()">🧮 <span data-i18n="desk_calc">Calculatrice</span></button>
   <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openSettingsWindow()">⚙️ <span data-i18n="sm_settings">Paramètres, Langue &amp; Quotas</span></button>
   <?php if ($is_admin): ?>
@@ -779,6 +796,7 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
     <button type="button" class="admin-tab-btn" data-atab="vpn">🔒 <span data-i18n="tab_vpn">VPN</span></button>
     <button type="button" class="admin-tab-btn" data-atab="monitoring">📊 <span data-i18n="tab_monitoring">Monitoring</span></button>
     <button type="button" class="admin-tab-btn" data-atab="firewall">🔥 <span data-i18n="tab_firewall">Firewall</span></button>
+    <button type="button" class="admin-tab-btn" data-atab="firefox">🦊 <span data-i18n="tab_firefox">Firefox</span></button>
     <div style="margin-left:auto;display:flex;align-items:center;gap:6px">
       <span class="tag admin-ver-badge" style="margin:0">v<?= htmlspecialchars($app_version) ?></span>
       <button type="button" class="cmd-btn admin-chk-upd-btn" title="Check for updates">☁️ <span data-i18n="adm_upd_btn">MAJ</span></button>

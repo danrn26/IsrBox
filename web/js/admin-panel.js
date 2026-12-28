@@ -77,6 +77,18 @@ function renderAdminHub(meta) {
         meta._monPollBusy = false;
       });
     }, 3000);
+  } else if (tab === 'firefox') {
+    meta._monPollTimer = setInterval(() => {
+      if (!meta.el || !meta.el.isConnected || meta.adminActiveTab !== 'firefox') {
+        if (typeof meta._stopMonPoll === 'function') meta._stopMonPoll();
+        return;
+      }
+      if (meta._monPollBusy) return;
+      meta._monPollBusy = true;
+      refreshAdminFirefoxLive(meta).finally(() => {
+        meta._monPollBusy = false;
+      });
+    }, 4000);
   }
   meta.titleEl.textContent = `${t('desk_admin')} — ${t('tab_' + tab)}`;
   meta.taskLabelEl.textContent = t('desk_admin');
@@ -96,6 +108,7 @@ function renderAdminHub(meta) {
   const logs = d.logs || [];
   const mounts = d.mounts || [];
   const wg = d.wireguard || {};
+  const ffDisabledSet = new Set((d.firefox?.limits?.disabled_users) || []);
 
   const kpiHtml = `
     <div class="kpi-grid">
@@ -117,6 +130,7 @@ function renderAdminHub(meta) {
       const pct = u.hard_kb > 0 ? Math.min(100, Math.round((u.used_kb / u.hard_kb) * 100)) : 0;
       const gTags = (u.groups || []).length ? u.groups.map(g => `<span class="tag">${escHtml(g)}</span>`).join('') : '-';
       const presetsHtml = QUOTA_PRESETS.map(([v, l]) => `<button type="button" class="preset-btn" onclick="setSiblingInputVal(this, ${v})">${l}</button>`).join('');
+      const ffOk = !ffDisabledSet.has(u.name);
       return `<tr>
         <td><strong>${escHtml(u.name)}</strong></td>
         <td>
@@ -129,6 +143,7 @@ function renderAdminHub(meta) {
             <button type="button" class="btn-win sec" onclick="toggleDrawer(this, 'u-quota-${slug}')">Quota</button>
             <button type="button" class="btn-win sec" onclick="toggleDrawer(this, 'u-pass-${slug}')">Password</button>
             <button type="button" class="btn-win sec" onclick="openAdminPeerQr(${escHtml(JSON.stringify(u.name))})">🔒 VPN</button>
+            <button type="button" class="btn-win ${ffOk ? 'sec' : 'danger'}" title="${escHtml(fwTri('Toggle Firefox access for this user', 'Autoriser/Bloquer Firefox pour cet utilisateur', 'Permitir/Bloquear Firefox para este usuario'))}" onclick="ffAdmToggleUser(${escHtml(JSON.stringify(u.name))}, ${ffOk ? 0 : 1})">🦊 ${ffOk ? 'ON' : 'OFF'}</button>
             <button type="button" class="btn-win danger" onclick="toggleDrawer(this, 'u-del-${slug}')">${escHtml(t('cmd_del'))}</button>
           </div>
           <div class="drawer drawer-u-quota-${slug}">
@@ -511,6 +526,12 @@ function renderAdminHub(meta) {
       refreshAdminStatus(meta, { silent: true });
     }
     if (box) box.innerHTML = renderFirewallTab(d);
+  } else if (tab === 'firefox') {
+    if (!d.firefox && typeof refreshAdminStatus === 'function' && !meta._ffFetchedOnce) {
+      meta._ffFetchedOnce = true;
+      refreshAdminStatus(meta, { silent: true });
+    }
+    if (box) box.innerHTML = renderFirefoxAdminTab(d);
   } else if (tab === 'monitoring') {
     const logRows = logs.map(l => `<tr>
       <td><small style="color:var(--win-muted)">${escHtml(l.dt)}</small></td>
@@ -1119,3 +1140,301 @@ function renderFirewallTab(d) {
     </table>
   </div>`;
 }
+
+function ffAdmFmtDur(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  if (s < 60) return s + 's';
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${String(s % 60).padStart(2, '0')}s`;
+  const h = Math.floor(m / 60);
+  return `${h}h ${String(m % 60).padStart(2, '0')}m`;
+}
+
+function ffAdmToggleUser(username, allow) {
+  fwSubmitQuick({ sub_action: 'firefox_toggle_user', user: username, allow: allow ? '1' : '0' });
+}
+
+function ffAdmKillUser(username) {
+  fwSubmitQuick({ sub_action: 'firefox_kill', user: username });
+}
+
+function ffAdmKillAll() {
+  if (!confirm(fwTri('Terminate all active Firefox sessions immediately?', 'Couper immédiatement toutes les sessions Firefox actives ?', '¿Cerrar todas las sesiones activas de Firefox ahora?'))) return;
+  fwSubmitQuick({ sub_action: 'firefox_kill_all' });
+}
+
+function ffAdmResetUsage(username) {
+  fwSubmitQuick({ sub_action: 'firefox_reset_usage', user: username });
+}
+
+function ffAdmOnFilterChange(sel) {
+  const box = sel.closest('form');
+  if (!box) return;
+  const v = sel.value;
+  const bWrap = box.querySelector('.ff-blk-wrap');
+  const aWrap = box.querySelector('.ff-alw-wrap');
+  if (bWrap) bWrap.style.display = v === 'blacklist' ? '' : 'none';
+  if (aWrap) aWrap.style.display = v === 'whitelist' ? '' : 'none';
+}
+
+function renderFirefoxLiveKpiHtml(ff) {
+  const lim = ff.limits || {};
+  const activeCnt = Number(ff.active_count || 0);
+  const maxConc = Number(lim.max_concurrent || 0);
+  const totalRam = Number(ff.total_ram_mb || 0);
+  const enabled = lim.enabled !== false;
+  return `
+    <div class="kpi">
+      <span>🦊 ${escHtml(fwTri('Active Sessions', 'Sessions actives', 'Sesiones activas'))}</span>
+      <strong>${activeCnt}${maxConc > 0 ? ' / ' + maxConc : ' / ∞'}</strong>
+      <small style="color:${enabled ? 'var(--ok)' : 'var(--danger)'}">${enabled ? '● ' + escHtml(fwTri('Service Enabled', 'Service activé', 'Servicio activo')) : '● ' + escHtml(fwTri('Service Disabled', 'Service désactivé', 'Servicio desactivado'))}</small>
+    </div>
+    <div class="kpi">
+      <span>🧠 ${escHtml(fwTri('Total Firefox RAM', 'RAM totale Firefox', 'RAM total Firefox'))}</span>
+      <strong>${totalRam.toFixed(1)} MB</strong>
+      <small style="color:var(--win-muted)">${lim.max_ram_mb > 0 ? escHtml(fwTri('Limit:', 'Plafond :', 'Límite:')) + ' ' + lim.max_ram_mb + ' MB / user' : escHtml(fwTri('No RAM cap', 'Sans plafond RAM', 'Sin límite RAM'))}</small>
+    </div>
+    <div class="kpi">
+      <span>⚙️ ${escHtml(fwTri('Isolation (cgroups v2)', 'Isolation (cgroups v2)', 'Aislamiento (cgroups v2)'))}</span>
+      <strong>${ff.cgroups_available ? '✅ Active' : '⚠️ Fallback'}</strong>
+      <small style="color:var(--win-muted)">CPU: ${lim.max_cpu_pct > 0 ? lim.max_cpu_pct + '%' : '∞'} • Tasks: ${lim.max_tasks > 0 ? lim.max_tasks : '∞'}</small>
+    </div>
+    <div class="kpi">
+      <span>🛡️ ${escHtml(fwTri('Mozilla Policies', 'Règles Mozilla', 'Políticas Mozilla'))}</span>
+      <strong>${ff.policies_active ? '✅ policies.json' : '—'}</strong>
+      <small style="color:var(--win-muted)">${escHtml(fwTri('Filter:', 'Filtre :', 'Filtro:'))} ${escHtml(lim.filter_mode || 'off')}</small>
+    </div>`;
+}
+
+function renderFirefoxLiveSessionsRowsHtml(ff) {
+  const lim = ff.limits || {};
+  const maxRam = Number(lim.max_ram_mb || 0);
+  const sessions = ff.active_sessions || [];
+  if (!sessions.length) {
+    return `<tr><td colspan="7" style="text-align:center;color:var(--win-muted)">${escHtml(fwTri('No active Firefox sessions right now (0 MB used).', 'Aucune session Firefox active pour le moment (0 Mo utilisé).', 'No hay sesiones activas de Firefox ahora (0 MB usados).'))}</td></tr>`;
+  }
+  return sessions.map(s => {
+    const ramPct = maxRam > 0 ? Math.min(100, Math.round((s.ram_mb / maxRam) * 100)) : 0;
+    const remTxt = s.remaining_sec === null || s.remaining_sec === undefined
+      ? '∞'
+      : ffAdmFmtDur(s.remaining_sec);
+    const remColor = (s.remaining_sec !== null && s.remaining_sec !== undefined && s.remaining_sec < 300) ? 'var(--danger)' : 'var(--win-text)';
+    return `<tr>
+      <td><strong>👤 ${escHtml(s.username)}</strong><br><small style="color:var(--win-muted)">Display :${escHtml(String(s.display ?? '?'))}</small></td>
+      <td>${escHtml(ffAdmFmtDur(s.elapsed_sec))}</td>
+      <td>${escHtml(ffAdmFmtDur(s.idle_sec))}</td>
+      <td>
+        <strong>${Number(s.ram_mb || 0).toFixed(1)} MB</strong>${maxRam > 0 ? ` <small style="color:var(--win-muted)">/ ${maxRam} MB (${ramPct}%)</small>` : ''}
+        ${maxRam > 0 ? `<div class="bar ${ramPct >= 90 ? 'crit' : (ramPct >= 75 ? 'warn' : '')}"><div style="width:${ramPct}%"></div></div>` : ''}
+      </td>
+      <td><span class="tag">${Number(s.procs || 0)}</span></td>
+      <td style="color:${remColor};font-weight:700">${escHtml(remTxt)}</td>
+      <td>
+        <button type="button" class="btn-win danger" style="padding:4px 9px;font-size:.76rem" onclick="ffAdmKillUser(${escHtml(JSON.stringify(s.username))})">⏹️ ${escHtml(fwTri('Stop', 'Couper', 'Cortar'))}</button>
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+async function refreshAdminFirefoxLive(meta) {
+  try {
+    const r = await fetch('/api/admin.php?ajax_admin_firefox=1');
+    const j = await r.json();
+    if (j.ok && j.firefox) {
+      if (!adminStatusData || typeof adminStatusData !== 'object') adminStatusData = {};
+      adminStatusData.firefox = j.firefox;
+      if (meta && meta.adminActiveTab === 'firefox' && meta.bodyEl) {
+        const kpiEl = meta.bodyEl.querySelector('.ff-live-kpi');
+        const tbodyEl = meta.bodyEl.querySelector('.ff-live-sessions-body');
+        if (kpiEl) kpiEl.innerHTML = renderFirefoxLiveKpiHtml(j.firefox);
+        if (tbodyEl) tbodyEl.innerHTML = renderFirefoxLiveSessionsRowsHtml(j.firefox);
+      }
+    }
+  } catch (e) {}
+}
+
+function renderFirefoxAdminTab(d) {
+  const ff = d.firefox || {};
+  const lim = ff.limits || {
+    enabled: true, max_concurrent: 5, max_ram_mb: 1536, max_cpu_pct: 100,
+    max_tasks: 256, max_content_procs: 4, idle_timeout_min: 20,
+    max_session_min: 120, daily_quota_min: 0, filter_mode: 'off',
+    blocked_domains: [], allowed_domains: [],
+    disable_addons: false, disable_private: false, disable_downloads: false, disable_about_config: false,
+  };
+  const usersMeta = ff.users || (d.users || []).map(u => ({
+    username: u.name, allowed: true, daily_used_sec: 0, custom_quota_min: null, effective_quota_min: lim.daily_quota_min || 0, running: false
+  }));
+
+  const userRows = usersMeta.map(u => {
+    const usedMin = Math.floor((u.daily_used_sec || 0) / 60);
+    const effQ = Number(u.effective_quota_min || 0);
+    const qPct = effQ > 0 ? Math.min(100, Math.round(((u.daily_used_sec || 0) / (effQ * 60)) * 100)) : 0;
+    return `<tr>
+      <td>
+        <strong>${escHtml(u.username)}</strong>
+        ${u.running ? `<span class="tag" style="background:rgba(22,163,74,0.2);color:#16a34a;margin-left:6px">● ${escHtml(fwTri('Active', 'Actif', 'Activo'))}</span>` : ''}
+      </td>
+      <td>
+        <button type="button" class="btn-win ${u.allowed ? '' : 'danger'}" style="padding:4px 10px;font-size:.76rem" onclick="ffAdmToggleUser(${escHtml(JSON.stringify(u.username))}, ${u.allowed ? 0 : 1})">
+          ${u.allowed ? '✅ ' + escHtml(fwTri('Allowed', 'Autorisé', 'Permitido')) : '🚫 ' + escHtml(fwTri('Blocked', 'Bloqué', 'Bloqueado'))}
+        </button>
+      </td>
+      <td>
+        <small>${usedMin} min ${effQ > 0 ? `/ ${effQ} min (${qPct}%)` : '/ ∞'}</small>
+        ${effQ > 0 ? `<div class="bar ${qPct >= 95 ? 'crit' : (qPct >= 80 ? 'warn' : '')}"><div style="width:${qPct}%"></div></div>` : ''}
+      </td>
+      <td>
+        <form onsubmit="handleAdminForm(event, this)" class="act-row" style="gap:5px">
+          <input type="hidden" name="sub_action" value="firefox_user_quota">
+          <input type="hidden" name="user" value="${escHtml(u.username)}">
+          <input type="number" name="quota_min" min="0" max="1440" value="${u.custom_quota_min !== null && u.custom_quota_min !== undefined ? u.custom_quota_min : ''}" placeholder="${escHtml(fwTri('Default', 'Défaut', 'Defecto'))}" style="width:92px">
+          <button type="submit" class="btn-win sec" style="padding:4px 8px;font-size:.75rem">💾</button>
+          <button type="button" class="btn-win sec" style="padding:4px 8px;font-size:.75rem" title="${escHtml(fwTri('Reset today\'s usage counter', 'Réinitialiser le compteur du jour', 'Reiniciar uso de hoy'))}" onclick="ffAdmResetUsage(${escHtml(JSON.stringify(u.username))})">🔄 0</button>
+        </form>
+      </td>
+    </tr>`;
+  }).join('') || `<tr><td colspan="4" style="text-align:center;color:var(--win-muted)">—</td></tr>`;
+
+  const fMode = lim.filter_mode || 'off';
+  const blkText = (lim.blocked_domains || []).join('\n');
+  const alwText = (lim.allowed_domains || []).join('\n');
+
+  return `
+    <div class="kpi-grid ff-live-kpi">${renderFirefoxLiveKpiHtml(ff)}</div>
+
+    <div class="card">
+      <div class="card-header" style="flex-wrap:wrap;gap:8px">
+        <h2>🟢 ${escHtml(fwTri('Live Firefox Sessions', 'Sessions Firefox en direct', 'Sesiones activas de Firefox'))}</h2>
+        <div class="act-row" style="gap:6px">
+          <button type="button" class="btn-win danger" style="padding:5px 10px;font-size:.78rem" onclick="ffAdmKillAll()">⏹️ ${escHtml(fwTri('Stop All Sessions', 'Tout couper', 'Cerrar todas'))}</button>
+        </div>
+      </div>
+      <table class="win-table">
+        <thead>
+          <tr>
+            <th>${escHtml(fwTri('User', 'Utilisateur', 'Usuario'))}</th>
+            <th>${escHtml(fwTri('Session Time', 'Durée', 'Duración'))}</th>
+            <th>${escHtml(fwTri('Idle', 'Inactivité', 'Inactividad'))}</th>
+            <th>RAM (Live)</th>
+            <th>Procs</th>
+            <th>${escHtml(fwTri('Remaining', 'Temps restant', 'Restante'))}</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody class="ff-live-sessions-body">${renderFirefoxLiveSessionsRowsHtml(ff)}</tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2>⚙️ ${escHtml(fwTri('Resource Limits, Quotas & Mozilla Policies', 'Limites serveur, Quotas & Règles Mozilla', 'Límites, Cuotas y Políticas Mozilla'))}</h2>
+      </div>
+      <form onsubmit="handleAdminForm(event, this)" class="act-stack" style="gap:12px">
+        <input type="hidden" name="sub_action" value="firefox_set_limits">
+
+        <label style="display:flex;align-items:center;gap:8px;font-weight:700;cursor:pointer">
+          <input type="checkbox" name="ff_enabled" value="1" ${lim.enabled !== false ? 'checked' : ''}>
+          🦊 ${escHtml(fwTri('Enable Firefox on this server (global switch)', 'Activer Firefox sur ce serveur (interrupteur global)', 'Activar Firefox en este servidor (global)'))}
+        </label>
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px">
+          <label class="act-stack" style="gap:3px;font-size:.78rem;color:var(--win-muted)">
+            ${escHtml(fwTri('Max Concurrent Sessions (0 = ∞)', 'Sessions simultanées max (0 = ∞)', 'Sesiones simultáneas máx (0 = ∞)'))}
+            <input type="number" name="ff_max_concurrent" min="0" max="50" value="${Number(lim.max_concurrent ?? 5)}">
+          </label>
+          <label class="act-stack" style="gap:3px;font-size:.78rem;color:var(--win-muted)">
+            ${escHtml(fwTri('Max RAM / user (MB, 0 = ∞)', 'RAM max / utilisateur (Mo, 0 = ∞)', 'RAM máx / usuario (MB, 0 = ∞)'))}
+            <input type="number" name="ff_max_ram_mb" min="0" max="32768" step="128" value="${Number(lim.max_ram_mb ?? 1536)}">
+          </label>
+          <label class="act-stack" style="gap:3px;font-size:.78rem;color:var(--win-muted)">
+            ${escHtml(fwTri('Max CPU / user (%, 100 = 1 core)', 'CPU max / utilisateur (%, 100 = 1 cœur)', 'CPU máx / usuario (%, 100 = 1 núcleo)'))}
+            <input type="number" name="ff_max_cpu_pct" min="0" max="1600" step="25" value="${Number(lim.max_cpu_pct ?? 100)}">
+          </label>
+          <label class="act-stack" style="gap:3px;font-size:.78rem;color:var(--win-muted)">
+            ${escHtml(fwTri('Max OS Processes (TasksMax)', 'Processus max (TasksMax)', 'Procesos máx (TasksMax)'))}
+            <input type="number" name="ff_max_tasks" min="0" max="4096" value="${Number(lim.max_tasks ?? 256)}">
+          </label>
+          <label class="act-stack" style="gap:3px;font-size:.78rem;color:var(--win-muted)">
+            ${escHtml(fwTri('Firefox Content Procs (1–8)', 'Processus contenu Firefox (1–8)', 'Procesos contenido Firefox (1–8)'))}
+            <input type="number" name="ff_max_content_procs" min="1" max="8" value="${Number(lim.max_content_procs ?? 4)}">
+          </label>
+          <label class="act-stack" style="gap:3px;font-size:.78rem;color:var(--win-muted)">
+            ${escHtml(fwTri('Idle Auto-Stop (min, 0 = off)', 'Arrêt auto inactivité (min, 0 = off)', 'Cierre por inactividad (min, 0 = off)'))}
+            <input type="number" name="ff_idle_timeout_min" min="0" max="1440" value="${Number(lim.idle_timeout_min ?? 20)}">
+          </label>
+          <label class="act-stack" style="gap:3px;font-size:.78rem;color:var(--win-muted)">
+            ${escHtml(fwTri('Max Session Duration (min, 0 = ∞)', 'Durée max par session (min, 0 = ∞)', 'Duración máx sesión (min, 0 = ∞)'))}
+            <input type="number" name="ff_max_session_min" min="0" max="1440" value="${Number(lim.max_session_min ?? 120)}">
+          </label>
+          <label class="act-stack" style="gap:3px;font-size:.78rem;color:var(--win-muted)">
+            ${escHtml(fwTri('Default Daily Quota (min, 0 = ∞)', 'Quota journalier / défaut (min, 0 = ∞)', 'Cuota diaria defecto (min, 0 = ∞)'))}
+            <input type="number" name="ff_daily_quota_min" min="0" max="1440" value="${Number(lim.daily_quota_min ?? 0)}">
+          </label>
+        </div>
+
+        <div style="border-top:1px solid var(--win-border);padding-top:10px;display:flex;flex-direction:column;gap:10px">
+          <strong style="font-size:.84rem">🛡️ ${escHtml(fwTri('Browser Restrictions (Mozilla Enterprise policies.json)', 'Restrictions de navigation (Mozilla Enterprise policies.json)', 'Restricciones de navegación (policies.json)'))}</strong>
+          <div style="display:flex;flex-wrap:wrap;gap:14px;font-size:.82rem">
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+              <input type="checkbox" name="ff_disable_addons" value="1" ${lim.disable_addons ? 'checked' : ''}>
+              🧩 ${escHtml(fwTri('Block extensions/add-ons', 'Bloquer les extensions', 'Bloquear extensiones'))}
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+              <input type="checkbox" name="ff_disable_private" value="1" ${lim.disable_private ? 'checked' : ''}>
+              🕶️ ${escHtml(fwTri('Disable Private Browsing', 'Bloquer la navigation privée', 'Bloquear navegación privada'))}
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+              <input type="checkbox" name="ff_disable_downloads" value="1" ${lim.disable_downloads ? 'checked' : ''}>
+              📥 ${escHtml(fwTri('Disable file downloads', 'Bloquer les téléchargements', 'Bloquear descargas'))}
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+              <input type="checkbox" name="ff_disable_about_config" value="1" ${lim.disable_about_config ? 'checked' : ''}>
+              🔧 ${escHtml(fwTri('Block about:config & DevTools', 'Bloquer about:config & DevTools', 'Bloquear about:config y DevTools'))}
+            </label>
+          </div>
+
+          <label class="act-stack" style="gap:4px;font-size:.8rem;color:var(--win-muted);max-width:340px">
+            ${escHtml(fwTri('Website Filter Mode', 'Filtrage des sites Web', 'Filtro de sitios Web'))}
+            <select name="ff_filter_mode" onchange="ffAdmOnFilterChange(this)">
+              <option value="off" ${fMode === 'off' ? 'selected' : ''}>${escHtml(fwTri('Off (Allow all websites)', 'Désactivé (Tous les sites autorisés)', 'Desactivado (Todos permitidos)'))}</option>
+              <option value="blacklist" ${fMode === 'blacklist' ? 'selected' : ''}>${escHtml(fwTri('Blacklist (Block listed domains)', 'Liste noire (Bloquer ces domaines)', 'Lista negra (Bloquear dominios)'))}</option>
+              <option value="whitelist" ${fMode === 'whitelist' ? 'selected' : ''}>${escHtml(fwTri('Whitelist (Allow ONLY listed domains)', 'Liste blanche (Autoriser UNIQUEMENT ces domaines)', 'Lista blanca (Permitir SOLO estos dominios)'))}</option>
+            </select>
+          </label>
+
+          <label class="act-stack ff-blk-wrap" style="gap:4px;font-size:.78rem;color:var(--win-muted);display:${fMode === 'blacklist' ? '' : 'none'}">
+            ${escHtml(fwTri('Blocked domains (one per line, e.g. youtube.com)', 'Domaines bloqués (un par ligne, ex: youtube.com)', 'Dominios bloqueados (uno por línea, ej: youtube.com)'))}
+            <textarea name="ff_blocked_domains" rows="3" placeholder="youtube.com&#10;tiktok.com&#10;netflix.com">${escHtml(blkText)}</textarea>
+          </label>
+
+          <label class="act-stack ff-alw-wrap" style="gap:4px;font-size:.78rem;color:var(--win-muted);display:${fMode === 'whitelist' ? '' : 'none'}">
+            ${escHtml(fwTri('Allowed domains ONLY (one per line, e.g. wikipedia.org)', 'Domaines autorisés UNIQUEMENT (un par ligne, ex: wikipedia.org)', 'Dominios permitidos SOLAMENTE (uno por línea)'))}
+            <textarea name="ff_allowed_domains" rows="3" placeholder="wikipedia.org&#10;google.com">${escHtml(alwText)}</textarea>
+          </label>
+        </div>
+
+        <div class="act-row" style="justify-content:flex-end">
+          <button type="submit" class="btn-win">💾 ${escHtml(fwTri('Save Limits & Apply Policies', 'Enregistrer les limites & règles', 'Guardar límites y políticas'))}</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2>👥 ${escHtml(fwTri('Per-User Firefox Access & Daily Quotas', 'Accès Firefox & Quotas journaliers par utilisateur', 'Acceso Firefox y Cuotas diarias por usuario'))}</h2>
+      </div>
+      <table class="win-table">
+        <thead>
+          <tr>
+            <th>${escHtml(fwTri('User', 'Utilisateur', 'Usuario'))}</th>
+            <th>${escHtml(fwTri('Access', 'Accès', 'Acceso'))}</th>
+            <th>${escHtml(fwTri('Used Today', 'Utilisé aujourd\'hui', 'Usado hoy'))}</th>
+            <th>${escHtml(fwTri('Custom Daily Quota (min)', 'Quota perso / jour (min)', 'Cuota diaria pers. (min)'))}</th>
+          </tr>
+        </thead>
+        <tbody>${userRows}</tbody>
+      </table>
+    </div>`;
+}
+

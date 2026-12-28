@@ -20,6 +20,8 @@ MUTATING_CMDS = {
     "--api-set-retention", "--api-set-schedule", "--api-set-data-dir",
     "--api-set-backup-dir", "--api-set-admins", "--api-do-update",
     "--api-firefox-install", "--api-firefox-start", "--api-firefox-stop",
+    "--api-firefox-set-limits", "--api-firefox-kill", "--api-firefox-kill-all",
+    "--api-firefox-toggle-user", "--api-firefox-user-quota", "--api-firefox-reset-usage",
     "--api-pdf-install",
 }
 
@@ -79,6 +81,8 @@ def main():
             if not fm.check_apache_proxy_configured():
                 fm.ensure_apache_proxy()
             fm.ensure_firefox_unattended_upgrades()
+            fm.apply_firefox_policies()
+            fm.start_watchdog()
         except Exception:
             pass
 

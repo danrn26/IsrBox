@@ -42,6 +42,11 @@ switch ($action) {
         [$rc, $out] = call_mgr(['--api-firefox-install'], 600);
         break;
 
+    case 'heartbeat':
+        $active = (!isset($_POST['active']) || $_POST['active'] !== '0') ? '1' : '0';
+        [$rc, $out] = call_mgr(['--api-firefox-heartbeat', $curUser, $active], 15);
+        break;
+
     default:
         api_json(['ok' => false, 'error' => 'Unknown Firefox action.'], 400);
 }

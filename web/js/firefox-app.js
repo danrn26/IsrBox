@@ -8,6 +8,66 @@
     return en;
   }
 
+  function ffFmtRem(sec) {
+    const s = Math.max(0, Math.round(Number(sec) || 0));
+    const m = Math.ceil(s / 60);
+    if (m < 60) return `${m} min`;
+    const h = Math.floor(m / 60);
+    const rm = m % 60;
+    return rm ? `${h}h ${rm}m` : `${h}h`;
+  }
+
+  function ffReasonText(code, fallback) {
+    switch (String(code || '')) {
+      case 'FIREFOX_DISABLED':
+      case 'admin_disabled':
+        return ffT(
+          'Firefox has been disabled by the administrator.',
+          'Firefox a été désactivé par l\'administrateur.',
+          'Firefox ha sido desactivado por el administrador.'
+        );
+      case 'FIREFOX_USER_FORBIDDEN':
+        return ffT(
+          'Your account does not have permission to use Firefox.',
+          'Votre compte n\'est pas autorisé à utiliser Firefox.',
+          'Tu cuenta no tiene permiso para usar Firefox.'
+        );
+      case 'FIREFOX_DAILY_QUOTA_REACHED':
+      case 'daily_quota':
+        return ffT(
+          'Your daily Firefox time quota has been reached. Try again tomorrow or contact your administrator.',
+          'Votre quota journalier Firefox est atteint. Réessayez demain ou contactez l\'administrateur.',
+          'Has alcanzado tu cuota diaria de Firefox. Inténtalo mañana o contacta con el administrador.'
+        );
+      case 'FIREFOX_MAX_SESSIONS_REACHED':
+        return ffT(
+          'Maximum simultaneous Firefox sessions reached on the server. Please try again later.',
+          'Nombre maximal de sessions Firefox simultanées atteint sur le serveur. Veuillez réessayer plus tard.',
+          'Se alcanzó el máximo de sesiones simultáneas de Firefox en el servidor. Inténtalo más tarde.'
+        );
+      case 'idle_timeout':
+        return ffT(
+          'Session automatically closed due to inactivity to free server memory.',
+          'Session fermée automatiquement suite à une inactivité pour libérer la mémoire serveur.',
+          'Sesión cerrada automáticamente por inactividad para liberar memoria del servidor.'
+        );
+      case 'max_session':
+        return ffT(
+          'Maximum session duration reached. You can start a new session if your daily quota allows it.',
+          'Durée maximale de session atteinte. Vous pouvez relancer une session si votre quota journalier le permet.',
+          'Se alcanzó la duración máxima de sesión. Puedes iniciar una nueva si tu cuota diaria lo permite.'
+        );
+      case 'admin_killed':
+        return ffT(
+          'Your Firefox session was stopped by an administrator.',
+          'Votre session Firefox a été arrêtée par un administrateur.',
+          'Tu sesión de Firefox fue detenida por un administrador.'
+        );
+      default:
+        return fallback || ffT('Session stopped.', 'Session arrêtée.', 'Sesión detenida.');
+    }
+  }
+
   async function ffApi(action, params = {}) {
     const fd = new FormData();
     fd.append('csrf', CSRF_TOKEN);
@@ -41,6 +101,7 @@
               <span class="ff-led idle"></span>
               <span class="ff-status-txt">${escHtml(ffT('Checking...', 'Vérification...', 'Comprobando...'))}</span>
             </span>
+            <span class="ff-limit-pill" style="display:none;font-size:.76rem;padding:2px 8px;border-radius:999px;border:1px solid var(--win-border);background:var(--win-layer);color:var(--win-muted);font-weight:600"></span>
           </div>
           <div class="win-cmd-group">
             <button type="button" class="cmd-btn ff-btn-dl" title="${escHtml(ffT('Open Downloads folder in Explorer', 'Ouvrir le dossier Téléchargements dans Explorateur', 'Abrir carpeta Descargas en Explorador'))}">📂 ${escHtml(ffT('Downloads', 'Téléchargements', 'Descargas'))}</button>
@@ -63,6 +124,7 @@
 
     const ledEl = b.querySelector('.ff-led');
     const statusTxt = b.querySelector('.ff-status-txt');
+    const limitPill = b.querySelector('.ff-limit-pill');
     const stageEl = b.querySelector('.ff-stage');
     const overlayEl = b.querySelector('.ff-overlay');
     const msgEl = b.querySelector('.ff-msg');
@@ -78,9 +140,92 @@
     let isClosing = false;
     let currentUrl = '';
     let resizeTimer = null;
+    let hbTimer = null;
+    let lastUserInputAt = Date.now();
+    let warnedFiveMin = false;
+
+    const markActivity = () => { lastUserInputAt = Date.now(); };
+    stageEl.addEventListener('pointerdown', markActivity, true);
+    stageEl.addEventListener('pointermove', markActivity, true);
+    stageEl.addEventListener('wheel', markActivity, { passive: true, capture: true });
+    window.addEventListener('keydown', markActivity, true);
+
+    function applyLimitsBadge(lim) {
+      if (!lim || typeof lim !== 'object') {
+        limitPill.style.display = 'none';
+        return;
+      }
+      if (lim.downloads_disabled) {
+        btnDl.style.display = 'none';
+      } else {
+        btnDl.style.display = '';
+      }
+      const parts = [];
+      let warn = false;
+      if (lim.remaining_sec !== null && lim.remaining_sec !== undefined) {
+        parts.push(`⏱️ ${ffFmtRem(lim.remaining_sec)} ${ffT('left', 'rest.', 'rest.')}`);
+        if (lim.remaining_sec <= 300) {
+          warn = true;
+          if (!warnedFiveMin && isRunning && lim.remaining_sec > 0) {
+            warnedFiveMin = true;
+            showToast(`🦊 ${ffT('Less than 5 minutes left in your Firefox session.', 'Moins de 5 minutes restantes sur votre session Firefox.', 'Menos de 5 minutos restantes en tu sesión de Firefox.')}`, 'warn');
+          }
+        }
+      }
+      if (lim.max_ram_mb > 0) {
+        parts.push(`🧠 ${lim.max_ram_mb} MB`);
+      }
+      if (parts.length) {
+        limitPill.textContent = parts.join(' • ');
+        limitPill.style.display = 'inline-flex';
+        limitPill.style.color = warn ? 'var(--danger)' : 'var(--win-muted)';
+        limitPill.style.borderColor = warn ? 'var(--danger)' : 'var(--win-border)';
+      } else {
+        limitPill.style.display = 'none';
+      }
+    }
+
+    function stopHeartbeat() {
+      if (hbTimer) {
+        clearInterval(hbTimer);
+        hbTimer = null;
+      }
+    }
+
+    function startHeartbeat() {
+      stopHeartbeat();
+      warnedFiveMin = false;
+      hbTimer = setInterval(async () => {
+        if (!isRunning || isClosing) return;
+        const iframeFocused = document.activeElement === frameEl;
+        const recentlyActive = (Date.now() - lastUserInputAt) < 45000;
+        const isActive = !document.hidden && (iframeFocused || recentlyActive);
+        try {
+          const res = await ffApi('heartbeat', { active: isActive ? '1' : '0' });
+          if (isClosing) return;
+          if (res.limits) applyLimitsBadge(res.limits);
+          if (!res.running) {
+            isRunning = false;
+            stopHeartbeat();
+            try { frameEl.src = 'about:blank'; } catch (_) {}
+            const reasonCode = res.stop_reason || 'stopped';
+            const canRestart = !['admin_disabled', 'FIREFOX_DISABLED', 'FIREFOX_USER_FORBIDDEN', 'daily_quota', 'FIREFOX_DAILY_QUOTA_REACHED'].includes(reasonCode);
+            setLed('idle', ffT('Session ended', 'Session terminée', 'Sesión terminada'));
+            showOverlay(
+              ffT('Firefox session ended', 'Session Firefox terminée', 'Sesión de Firefox finalizada'),
+              ffReasonText(reasonCode),
+              canRestart ? `<button type="button" class="btn-win ff-start-btn">🦊 ${escHtml(ffT('Start Firefox', 'Relancer Firefox', 'Iniciar Firefox'))}</button>` : ''
+            );
+            const sb = actEl.querySelector('.ff-start-btn');
+            if (sb) sb.onclick = launchSession;
+          }
+        } catch (_) {}
+      }, 30000);
+    }
 
     function sendStopNow(useBeacon = false) {
       isRunning = false;
+      stopHeartbeat();
       try { frameEl.src = 'about:blank'; } catch (e) {}
       const fd = new FormData();
       fd.append('csrf', CSRF_TOKEN);
@@ -147,24 +292,31 @@
           sendStopNow(false);
           return;
         }
+        if (res.limits) applyLimitsBadge(res.limits);
         if (!res.ok) {
           if (res.installed === false) {
             await autoInstallAndLaunch();
             return;
           }
-          setLed('is-err', ffT('Error', 'Erreur', 'Error'));
+          const code = res.code || '';
+          const blockedHard = ['FIREFOX_DISABLED', 'FIREFOX_USER_FORBIDDEN', 'FIREFOX_DAILY_QUOTA_REACHED'].includes(code);
+          setLed('is-err', blockedHard ? ffT('Restricted', 'Accès limité', 'Restringido') : ffT('Error', 'Erreur', 'Error'));
           showOverlay(
-            ffT('Failed to start Firefox', 'Impossible de démarrer Firefox', 'No se pudo iniciar Firefox'),
-            res.error || 'Error',
-            `<button type="button" class="btn-win ff-retry-btn">🔄 ${escHtml(ffT('Retry', 'Réessayer', 'Reintentar'))}</button>`
+            blockedHard
+              ? ffT('Firefox access restricted', 'Accès Firefox restreint', 'Acceso a Firefox restringido')
+              : ffT('Failed to start Firefox', 'Impossible de démarrer Firefox', 'No se pudo iniciar Firefox'),
+            ffReasonText(code, res.error || 'Error'),
+            blockedHard ? '' : `<button type="button" class="btn-win ff-retry-btn">🔄 ${escHtml(ffT('Retry', 'Réessayer', 'Reintentar'))}</button>`
           );
           const retryBtn = actEl.querySelector('.ff-retry-btn');
           if (retryBtn) retryBtn.onclick = launchSession;
           return;
         }
         isRunning = true;
+        lastUserInputAt = Date.now();
         setLed('ok', ffT('Active (1 session)', 'Actif (1 session)', 'Activo (1 sesión)'));
         showFrame(res.url);
+        startHeartbeat();
       } catch (e) {
         if (isClosing) return;
         setLed('is-err', ffT('Network error', 'Erreur réseau', 'Error de red'));
@@ -223,9 +375,18 @@
           if (st && st.running) sendStopNow(false);
           return;
         }
+        if (st.limits) applyLimitsBadge(st.limits);
         if (!st.ok) {
           setLed('is-err', ffT('Error', 'Erreur', 'Error'));
           showOverlay(ffT('Firefox unavailable', 'Firefox indisponible', 'Firefox no disponible'), st.error || 'Error');
+          return;
+        }
+        if (st.limits && st.limits.allowed === false) {
+          setLed('is-err', ffT('Restricted', 'Accès limité', 'Restringido'));
+          showOverlay(
+            ffT('Firefox access restricted', 'Accès Firefox restreint', 'Acceso a Firefox restringido'),
+            ffReasonText('FIREFOX_USER_FORBIDDEN')
+          );
           return;
         }
         if (!st.installed) {
@@ -234,8 +395,10 @@
         }
         if (st.running && st.url) {
           isRunning = true;
+          lastUserInputAt = Date.now();
           setLed('ok', ffT('Active (1 session)', 'Actif (1 session)', 'Activo (1 sesión)'));
           showFrame(st.url);
+          startHeartbeat();
         } else {
           await launchSession();
         }
@@ -248,6 +411,7 @@
 
     async function stopSession(showStoppedUi = true) {
       isRunning = false;
+      stopHeartbeat();
       frameEl.src = 'about:blank';
       try { await ffApi('stop'); } catch (e) {}
       if (showStoppedUi && !isClosing) {
@@ -303,9 +467,11 @@
     // Stop server-side Firefox automatically whenever user closes the Firefox window -> 0 RAM
     meta.cleanups.push(() => {
       isClosing = true;
+      stopHeartbeat();
       clearTimeout(resizeTimer);
       if (ro) ro.disconnect();
       window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('keydown', markActivity, true);
       sendStopNow(false);
     });
 
