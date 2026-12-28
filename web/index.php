@@ -105,14 +105,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'login
 if (empty($_SESSION['smb_user'])) {
 ?>
 <!DOCTYPE html>
-<html lang="fr">
+<html lang="fr" data-theme="win11-dark">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Login / Connexion — <?= htmlspecialchars($hostname) ?></title>
+<script>
+(function() {
+  const valid = ['win11-light', 'win11-dark', 'light', 'mid', 'dark'];
+  const saved = localStorage.getItem('win_explorer_theme') || 'win11-dark';
+  document.documentElement.setAttribute('data-theme', valid.includes(saved) ? saved : 'dark');
+})();
+</script>
 <link rel="stylesheet" href="/css/desktop.css?v=<?= htmlspecialchars($app_version) ?>">
 </head>
-<body>
+<body class="login-page">
   <div class="win-login">
+    <div class="login-theme-top">
+      <button type="button" class="lang-pill" data-login-theme="win11-light" onclick="setLoginTheme('win11-light')" title="Windows 11 Clair">🪟☀️</button>
+      <button type="button" class="lang-pill" data-login-theme="win11-dark" onclick="setLoginTheme('win11-dark')" title="Windows 11 Sombre">🪟🌙</button>
+      <button type="button" class="lang-pill" data-login-theme="light" onclick="setLoginTheme('light')" title="Clair">☀️</button>
+      <button type="button" class="lang-pill" data-login-theme="dark" onclick="setLoginTheme('dark')" title="Sombre">🌙</button>
+    </div>
     <div class="lang-switch-top">
       <button type="button" id="btn-lang-fr" class="lang-pill" onclick="setLoginLang('fr')">FR</button>
       <button type="button" id="btn-lang-en" class="lang-pill" onclick="setLoginLang('en')">EN</button>
@@ -131,6 +144,22 @@ if (empty($_SESSION['smb_user'])) {
   </div>
 <script>
 const DEF_LANG = <?= json_encode(DEFAULT_UI_LANG) ?>;
+function setLoginTheme(th) {
+  document.documentElement.setAttribute('data-theme', th);
+  localStorage.setItem('win_explorer_theme', th);
+  document.querySelectorAll('[data-login-theme]').forEach(b => b.classList.toggle('active', b.dataset.loginTheme === th));
+}
+(function applyLoginWallpaper() {
+  try {
+    const wp = JSON.parse(localStorage.getItem('win_desktop_wallpaper') || 'null');
+    if (wp && wp.id !== 'default' && typeof wp.url === 'string' && (wp.url.startsWith('/img/wallpapers/') || wp.url.startsWith('data:image/'))) {
+      const safe = wp.url.replace(/["'\\\r\n]/g, '');
+      document.body.style.setProperty('--wallpaper-image', `url("${safe}")`);
+      document.body.style.setProperty('--wallpaper-fit', wp.fit || 'cover');
+      document.body.classList.add('has-wallpaper');
+    }
+  } catch (e) {}
+})();
 function setLoginLang(l) {
   localStorage.setItem('win_ui_lang', l);
   document.getElementById('btn-lang-fr').classList.toggle('active', l === 'fr');
@@ -147,6 +176,7 @@ function setLoginLang(l) {
     document.getElementById('btn-sub').textContent = 'Se connecter';
   }
 }
+setLoginTheme(localStorage.getItem('win_explorer_theme') || 'win11-dark');
 setLoginLang(localStorage.getItem('win_ui_lang') || DEF_LANG || 'en');
 </script>
 
@@ -289,14 +319,15 @@ $bdisk_pct = (int)($data['backup_disk']['used_pct'] ?? 0);
 $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '50 GB', 100 => '100 GB', 250 => '250 GB', 500 => '500 GB'];
 ?>
 <!DOCTYPE html>
-<html lang="fr" data-theme="dark">
+<html lang="fr" data-theme="win11-dark">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Samba Desktop — <?= htmlspecialchars($hostname) ?></title>
 <script>
 (function() {
-  const savedTheme = localStorage.getItem('win_explorer_theme') || 'dark';
-  document.documentElement.setAttribute('data-theme', savedTheme);
+  const valid = ['win11-light', 'win11-dark', 'light', 'mid', 'dark'];
+  const savedTheme = localStorage.getItem('win_explorer_theme') || 'win11-dark';
+  document.documentElement.setAttribute('data-theme', valid.includes(savedTheme) ? savedTheme : 'dark');
 })();
 </script>
 <link rel="stylesheet" href="/css/desktop.css?v=<?= htmlspecialchars($app_version) ?>">
@@ -358,6 +389,7 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
 
 <input id="picker-files" type="file" multiple style="display:none" onchange="handlePickerFiles(this.files)">
 <input id="picker-folder" type="file" webkitdirectory directory multiple style="display:none" onchange="handlePickerFiles(this.files)">
+<input id="picker-wallpaper" type="file" accept="image/*" style="display:none" onchange="handleWallpaperFile(this.files)">
 <div id="lasso-box" class="lasso-box"></div>
 
 <div id="start-menu" class="start-menu">
@@ -381,6 +413,64 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
   <?php endif; ?>
 </div>
 
+<div id="appearance-popover" class="appearance-popover">
+  <div class="ap-head">
+    <strong>🎨 <span data-i18n="ap_title">Apparence &amp; Thème</span></strong>
+    <button type="button" class="preset-btn" onclick="toggleAppearancePopover(false); openSettingsWindow()" data-i18n="ap_all_settings">⚙️ Tous les paramètres</button>
+  </div>
+  <div class="ap-section-lbl" data-i18n="set_theme_title">Thème d'affichage</div>
+  <div class="ap-theme-grid">
+    <button type="button" class="theme-card-btn" data-set-theme="win11-light" onclick="setExplorerTheme('win11-light')">
+      <div class="theme-swatch win11-light-sw"></div>
+      <span data-i18n="theme_win11_light">🪟 Win 11 Clair</span>
+    </button>
+    <button type="button" class="theme-card-btn" data-set-theme="win11-dark" onclick="setExplorerTheme('win11-dark')">
+      <div class="theme-swatch win11-dark-sw"></div>
+      <span data-i18n="theme_win11_dark">🪟 Win 11 Sombre</span>
+    </button>
+    <button type="button" class="theme-card-btn" data-set-theme="light" onclick="setExplorerTheme('light')">
+      <div class="theme-swatch" style="background:#ffffff"></div>
+      <span data-i18n="theme_light">☀️ Clair</span>
+    </button>
+    <button type="button" class="theme-card-btn" data-set-theme="mid" onclick="setExplorerTheme('mid')">
+      <div class="theme-swatch" style="background:#2c323d"></div>
+      <span data-i18n="theme_mid">🌗 Gris</span>
+    </button>
+    <button type="button" class="theme-card-btn" data-set-theme="dark" onclick="setExplorerTheme('dark')">
+      <div class="theme-swatch" style="background:#191919"></div>
+      <span data-i18n="theme_dark">🌙 Sombre</span>
+    </button>
+  </div>
+
+  <div class="ap-section-lbl" data-i18n="set_wp_title">Fond d'écran du Bureau</div>
+  <div class="ap-wp-grid">
+    <button type="button" class="wp-card" data-set-wp="default" onclick="setDesktopWallpaper('default')">
+      <div class="wp-thumb" style="background:var(--desktop-bg)">🎨</div>
+      <span data-i18n="wp_default">🎨 Thème</span>
+    </button>
+    <button type="button" class="wp-card" data-set-wp="prism" onclick="setDesktopWallpaper('prism')">
+      <div class="wp-thumb" style="background-image:url('/img/wallpapers/prism-thumb.webp')"></div>
+      <span data-i18n="wp_prism">🌈 Prisme</span>
+    </button>
+    <button type="button" class="wp-card" data-set-wp="aurora" onclick="setDesktopWallpaper('aurora')">
+      <div class="wp-thumb" style="background-image:url('/img/wallpapers/aurora-thumb.webp')"></div>
+      <span data-i18n="wp_aurora">🌌 Aurore</span>
+    </button>
+    <button type="button" class="wp-card" data-set-wp="spectrum" onclick="setDesktopWallpaper('spectrum')">
+      <div class="wp-thumb" style="background-image:url('/img/wallpapers/spectrum-thumb.webp')"></div>
+      <span data-i18n="wp_spectrum">🎨 Fluide</span>
+    </button>
+    <button type="button" class="wp-card wp-custom-card" data-set-wp="custom" style="display:none" onclick="syncAppearanceUI()">
+      <div class="wp-thumb">🖼️</div>
+      <span data-i18n="wp_custom">🖼️ Perso</span>
+    </button>
+  </div>
+  <div class="wp-toolbar">
+    <button type="button" class="preset-btn" onclick="triggerUploadWallpaper()" data-i18n="wp_upload_pc">💻 Image du PC</button>
+    <button type="button" class="preset-btn" onclick="pickSambaWallpaper()" data-i18n="wp_pick_samba">📁 Depuis IsrBox</button>
+  </div>
+</div>
+
 <div class="taskbar">
   <button type="button" class="start-btn" onclick="toggleStartMenu()">⊞ <span data-i18n="start">Démarrer</span></button>
   <button type="button" class="taskbar-app-btn" style="border-bottom-color:transparent" onclick="openExplorerWindow('home', '', null)">+ 📁 <span data-i18n="tb_win">Fenêtre</span></button>
@@ -390,6 +480,7 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
       <span class="tray-pill <?= !empty($data['services']['smbd']) ? 'on' : 'off' ?>">SMB : <?= !empty($data['services']['smbd']) ? 'OK' : 'OFF' ?></span>
       <span class="tray-pill <?= !empty($data['services']['wg']) ? 'on' : 'off' ?>" style="cursor:pointer" onclick="openAdminWindow('vpn')">VPN : <?= !empty($data['services']['wg']) ? 'OK' : 'OFF' ?></span>
     <?php endif; ?>
+    <button type="button" id="tray-theme-btn" class="tray-theme-btn" onclick="toggleAppearancePopover()" title="Thème &amp; Fond d'écran / Theme &amp; Wallpaper">🎨</button>
     <button type="button" id="tray-lang-toggle" class="tray-lang-btn" onclick="toggleLanguage()" title="Switch language / Changer de langue">FR</button>
     <span class="tray-pill" style="cursor:pointer" onclick="openSettingsWindow()">👤 <?= htmlspecialchars($cur_user) ?></span>
     <a class="btn-win danger" style="padding:4px 9px;font-size:.78rem" href="?logout=1" data-i18n="quit">Quitter</a>
@@ -562,7 +653,15 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
         </div>
 
         <h4>🎨 <span data-i18n="set_theme_title">Thème d'affichage</span></h4>
-        <div class="theme-cards">
+        <div class="theme-cards-5">
+          <button type="button" class="theme-card-btn" data-set-theme="win11-light" onclick="setExplorerTheme('win11-light')">
+            <div class="theme-swatch win11-light-sw"></div>
+            <span data-i18n="theme_win11_light">🪟 Win 11 Clair</span>
+          </button>
+          <button type="button" class="theme-card-btn" data-set-theme="win11-dark" onclick="setExplorerTheme('win11-dark')">
+            <div class="theme-swatch win11-dark-sw"></div>
+            <span data-i18n="theme_win11_dark">🪟 Win 11 Sombre</span>
+          </button>
           <button type="button" class="theme-card-btn" data-set-theme="light" onclick="setExplorerTheme('light')">
             <div class="theme-swatch" style="background:#ffffff"></div>
             <span data-i18n="theme_light">☀️ Clair</span>
@@ -608,6 +707,41 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
     </div>
 
     <div class="settings-section" style="margin-top:14px">
+      <h4>🖼️ <span data-i18n="set_wp_title">Fond d'écran du Bureau</span></h4>
+      <div class="wallpaper-grid">
+        <button type="button" class="wp-card" data-set-wp="default" onclick="setDesktopWallpaper('default')">
+          <div class="wp-thumb" style="background:var(--desktop-bg)">🎨</div>
+          <span data-i18n="wp_default">🎨 Thème</span>
+        </button>
+        <button type="button" class="wp-card" data-set-wp="prism" onclick="setDesktopWallpaper('prism')">
+          <div class="wp-thumb" style="background-image:url('/img/wallpapers/prism-thumb.webp')"></div>
+          <span data-i18n="wp_prism">🌈 Prisme</span>
+        </button>
+        <button type="button" class="wp-card" data-set-wp="aurora" onclick="setDesktopWallpaper('aurora')">
+          <div class="wp-thumb" style="background-image:url('/img/wallpapers/aurora-thumb.webp')"></div>
+          <span data-i18n="wp_aurora">🌌 Aurore</span>
+        </button>
+        <button type="button" class="wp-card" data-set-wp="spectrum" onclick="setDesktopWallpaper('spectrum')">
+          <div class="wp-thumb" style="background-image:url('/img/wallpapers/spectrum-thumb.webp')"></div>
+          <span data-i18n="wp_spectrum">🎨 Fluide</span>
+        </button>
+        <button type="button" class="wp-card wp-custom-card" data-set-wp="custom" style="display:none" onclick="syncAppearanceUI()">
+          <div class="wp-thumb">🖼️</div>
+          <span data-i18n="wp_custom">🖼️ Perso</span>
+        </button>
+      </div>
+      <div class="wp-toolbar">
+        <button type="button" class="btn-win sec" onclick="triggerUploadWallpaper()" data-i18n="wp_upload_pc">💻 Image du PC</button>
+        <button type="button" class="btn-win sec" onclick="pickSambaWallpaper()" data-i18n="wp_pick_samba">📁 Depuis IsrBox</button>
+        <select class="wp-fit-sel" onchange="setWallpaperFit(this.value)">
+          <option value="cover" data-i18n="wp_fit_cover">Remplir (Couvrir)</option>
+          <option value="contain" data-i18n="wp_fit_contain">Ajuster (Complet)</option>
+          <option value="100% 100%" data-i18n="wp_fit_stretch">Étirer</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="settings-section" style="margin-top:14px">
       <h4>🔒 <span data-i18n="set_wg_title">Mon VPN WireGuard (Accès distant sécurisé)</span></h4>
       <div class="settings-wg-box"><small style="color:var(--win-muted)">...</small></div>
     </div>
@@ -648,6 +782,7 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
   <button type="button" id="ctx-open" class="ctx-item" onclick="triggerOpenSelected()">📂 <span data-i18n="ctx_open">Ouvrir / Télécharger</span></button>
   <button type="button" id="ctx-notepad" class="ctx-item" onclick="triggerOpenNotepadSelected()" style="display:none">📝 <span data-i18n="ctx_notepad">Ouvrir dans le Bloc-notes</span></button>
   <button type="button" id="ctx-epub" class="ctx-item" onclick="triggerOpenEpubSelected()" style="display:none">📖 <span data-i18n="ctx_epub">Ouvrir dans l'Éditeur EPUB</span></button>
+  <button type="button" id="ctx-set-wp" class="ctx-item" onclick="triggerSetWallpaperSelected()" style="display:none">🖼️ <span data-i18n="ctx_set_wp">Définir comme fond d'écran</span></button>
   <button type="button" id="ctx-newtab" class="ctx-item" onclick="triggerOpenNewTabSelected()">🗂️ <span data-i18n="ctx_newtab">Ouvrir dans un nouvel onglet</span></button>
   <button type="button" id="ctx-newwin" class="ctx-item" onclick="triggerOpenNewWindowSelected()">🪟 <span data-i18n="ctx_newwin">Ouvrir dans une nouvelle fenêtre</span></button>
   <button type="button" id="ctx-desktop-sc" class="ctx-item" onclick="triggerCreateDesktopShortcutSelected()">🔗 <span data-i18n="ctx_shortcut">Envoyer sur le Bureau (raccourci)</span></button>
@@ -667,6 +802,16 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
   <div class="ctx-sep"></div>
   <button type="button" class="ctx-item" onclick="selectAllItems()">☑️ <span data-i18n="cmd_all">Tout</span></button>
   <button type="button" class="ctx-item" onclick="reloadActiveExplorer()">🔄 <span data-i18n="ctx_refresh">Actualiser</span></button>
+</div>
+
+<div id="desktop-ctx-menu" class="ctx-menu">
+  <button type="button" class="ctx-item" onclick="hideContextMenus(); openSettingsWindow()">🎨 <span data-i18n="desk_ctx_personalize">Personnaliser (Thème &amp; Fond)</span></button>
+  <button type="button" class="ctx-item" onclick="hideContextMenus(); setExplorerTheme(document.documentElement.getAttribute('data-theme')==='win11-light'?'win11-dark':'win11-light')">🪟 <span data-i18n="desk_ctx_win11">Passer au thème Windows 11</span></button>
+  <button type="button" class="ctx-item" onclick="hideContextMenus(); triggerUploadWallpaper()">💻 <span data-i18n="wp_upload_pc">Image du PC</span></button>
+  <button type="button" class="ctx-item" onclick="hideContextMenus(); pickSambaWallpaper()">📁 <span data-i18n="wp_pick_samba">Depuis IsrBox</span></button>
+  <div class="ctx-sep"></div>
+  <button type="button" class="ctx-item" onclick="hideContextMenus(); openExplorerWindow('home', '', null)">📂 <span data-i18n="sm_new_exp">Nouvelle fenêtre Explorateur</span></button>
+  <button type="button" class="ctx-item" onclick="hideContextMenus(); tileOpenWindows()">🪟 <span data-i18n="btn_tile">Mosaïque automatique</span></button>
 </div>
 
 <div id="modal-mkdir" class="win-modal-bg" onclick="if(event.target===this) closeModal('modal-mkdir')">
@@ -752,6 +897,7 @@ function updateClock() {
 <?php endif; ?>
 <script>
 applyTranslations(document);
+initAppearance();
 updateClock();
 setInterval(updateClock, 15000);
 renderDesktopShortcuts();

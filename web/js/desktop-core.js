@@ -218,11 +218,26 @@ function tileOpenWindows() {
 
 function toggleStartMenu(forceState = null) {
   const sm = document.getElementById('start-menu');
+  if (!sm) return;
   if (forceState === null) sm.classList.toggle('open');
   else sm.classList.toggle('open', forceState);
+  if (sm.classList.contains('open')) toggleAppearancePopover(false);
+}
+function toggleAppearancePopover(forceState = null) {
+  const pop = document.getElementById('appearance-popover');
+  const btn = document.getElementById('tray-theme-btn');
+  if (!pop) return;
+  const open = forceState === null ? !pop.classList.contains('open') : Boolean(forceState);
+  pop.classList.toggle('open', open);
+  if (btn) btn.classList.toggle('open', open);
+  if (open) {
+    toggleStartMenu(false);
+    syncAppearanceUI();
+  }
 }
 document.addEventListener('click', (e) => {
   if (!e.target.closest('#start-menu') && !e.target.closest('.start-btn')) toggleStartMenu(false);
+  if (!e.target.closest('#appearance-popover') && !e.target.closest('#tray-theme-btn')) toggleAppearancePopover(false);
 });
 
 function getDesktopShortcuts() {
@@ -325,6 +340,11 @@ function triggerCreateDesktopShortcutSelected() {
     e.stopPropagation();
     addDesktopShortcutsFromItems(internalDragItems.srcShare, internalDragItems.items);
     internalDragItems = null;
+  });
+  desk.addEventListener('contextmenu', (e) => {
+    if (e.target.closest('.os-window') || e.target.closest('.desktop-icon')) return;
+    e.preventDefault();
+    showDesktopContextMenu(e.clientX, e.clientY);
   });
 })();
 
@@ -534,8 +554,8 @@ function openSettingsWindow() {
   const meta = createOSWindow({
     title: `${t('desk_settings')} — ${CUR_USER}`,
     icon: '⚙️',
-    width: 760,
-    height: 550,
+    width: 840,
+    height: 620,
     type: 'settings',
     singletonKey: 'app_settings'
   });
@@ -544,7 +564,7 @@ function openSettingsWindow() {
     meta.bodyEl.appendChild(tpl.content.cloneNode(true));
   }
   applyTranslations(meta.el);
-  setExplorerTheme(localStorage.getItem('win_explorer_theme') || 'dark');
+  syncAppearanceUI();
   renderDetailedQuotas(meta.bodyEl.querySelector('.settings-quota-details'));
   renderUserWireGuardBox(meta.bodyEl.querySelector('.settings-wg-box'));
 }
@@ -553,6 +573,10 @@ function isTxtFile(name) {
   return /\.txt$/i.test(String(name || ''));
 }
 const IMG_EXTS = new Set(['jpg','jpeg','png','gif','webp','bmp']);
+function isImageFile(name) {
+  const ext = (String(name || '').split('.').pop() || '').toLowerCase();
+  return IMG_EXTS.has(ext);
+}
 function isPreviewable(name) {
   const ext = (String(name || '').split('.').pop() || '').toLowerCase();
   return ext === 'pdf' || IMG_EXTS.has(ext);
@@ -586,6 +610,8 @@ function openViewerWindow(share, rel, name) {
           <button type="button" class="cmd-btn vw-zin">➕</button>
           <button type="button" class="cmd-btn vw-zfit">1:1</button>
           <div class="cmd-sep"></div>
+          <button type="button" class="cmd-btn vw-set-wp">🖼️ ${escHtml(t('ctx_set_wp'))}</button>
+          <div class="cmd-sep"></div>
         `}
         <a class="cmd-btn" href="${urlInline}" target="_blank" rel="noopener">↗️</a>
         <a class="cmd-btn primary" href="${urlDl}">⬇️</a>
@@ -609,6 +635,8 @@ function openViewerWindow(share, rel, name) {
     meta.bodyEl.querySelector('.vw-zin').onclick = () => { zoom = Math.min(400, zoom + 25); applyZoom(); };
     meta.bodyEl.querySelector('.vw-zout').onclick = () => { zoom = Math.max(25, zoom - 25); applyZoom(); };
     meta.bodyEl.querySelector('.vw-zfit').onclick = () => { zoom = 100; applyZoom(); };
+    const wpBtn = meta.bodyEl.querySelector('.vw-set-wp');
+    if (wpBtn) wpBtn.onclick = () => setDesktopWallpaper('custom', urlInline, name);
   }
   return meta;
 }
@@ -1561,6 +1589,8 @@ function showItemContextMenu(x, y, meta) {
   document.getElementById('ctx-notepad').style.display = (selList.length === 1 && !selList[0].is_dir && isTextEditable(selList[0].name)) ? 'flex' : 'none';
   const ctxEpub = document.getElementById('ctx-epub');
   if (ctxEpub) ctxEpub.style.display = (selList.length === 1 && !selList[0].is_dir && window.isEpubFile && window.isEpubFile(selList[0].name)) ? 'flex' : 'none';
+  const ctxWp = document.getElementById('ctx-set-wp');
+  if (ctxWp) ctxWp.style.display = (selList.length === 1 && !selList[0].is_dir && isImageFile(selList[0].name)) ? 'flex' : 'none';
   document.getElementById('ctx-newtab').style.display = singleDir ? 'flex' : 'none';
   document.getElementById('ctx-newwin').style.display = singleDir ? 'flex' : 'none';
   document.getElementById('ctx-pin').style.display = selList.some(i => i.is_dir) ? 'flex' : 'none';
@@ -1570,14 +1600,38 @@ function showItemContextMenu(x, y, meta) {
   const menu = document.getElementById('win-ctx-menu');
   menu.style.display = 'block';
   menu.style.left = Math.min(x, window.innerWidth - 260) + 'px';
-  menu.style.top = Math.min(y, window.innerHeight - 340) + 'px';
+  menu.style.top = Math.min(y, window.innerHeight - 360) + 'px';
+}
+
+function showDesktopContextMenu(x, y) {
+  hideContextMenus();
+  const menu = document.getElementById('desktop-ctx-menu');
+  if (!menu) return;
+  menu.style.display = 'block';
+  menu.style.left = Math.min(x, window.innerWidth - 265) + 'px';
+  menu.style.top = Math.min(y, window.innerHeight - 230) + 'px';
 }
 
 function hideContextMenus() {
-  document.getElementById('win-ctx-menu').style.display = 'none';
-  document.getElementById('win-bg-ctx-menu').style.display = 'none';
+  const m1 = document.getElementById('win-ctx-menu');
+  const m2 = document.getElementById('win-bg-ctx-menu');
+  const m3 = document.getElementById('desktop-ctx-menu');
+  if (m1) m1.style.display = 'none';
+  if (m2) m2.style.display = 'none';
+  if (m3) m3.style.display = 'none';
 }
 document.addEventListener('click', (e) => { if (!e.target.closest('.ctx-menu')) hideContextMenus(); });
+
+function triggerSetWallpaperSelected() {
+  const meta = getActiveExplorerMeta();
+  if (!meta) return;
+  const selList = getWindowSelectedList(meta);
+  if (selList.length !== 1 || selList[0].is_dir || !isImageFile(selList[0].name)) return;
+  const curShare = meta.explorerState.data.current_share || 'home';
+  const url = `/?share=${encodeURIComponent(curShare)}&download_file=${encodeURIComponent(selList[0].rel)}&inline=1`;
+  hideContextMenus();
+  setDesktopWallpaper('custom', url, selList[0].name);
+}
 
 function triggerOpenSelected() {
   const meta = getActiveExplorerMeta();
@@ -1788,12 +1842,184 @@ async function uploadQueueToWindow(meta, queue) {
   reloadAllExplorerWindows();
 }
 
-function setExplorerTheme(theme) {
-  document.documentElement.setAttribute('data-theme', theme);
-  localStorage.setItem('win_explorer_theme', theme);
+const ISRBOX_THEMES = ['win11-light', 'win11-dark', 'light', 'mid', 'dark'];
+const ISRBOX_WALLPAPERS = {
+  default: { id: 'default', url: '', thumb: '' },
+  prism: { id: 'prism', url: '/img/wallpapers/prism.webp', thumb: '/img/wallpapers/prism-thumb.webp' },
+  aurora: { id: 'aurora', url: '/img/wallpapers/aurora.webp', thumb: '/img/wallpapers/aurora-thumb.webp' },
+  spectrum: { id: 'spectrum', url: '/img/wallpapers/spectrum.webp', thumb: '/img/wallpapers/spectrum-thumb.webp' },
+};
+const WP_STORAGE_KEY = 'win_desktop_wallpaper';
+
+function getSavedTheme() {
+  const raw = localStorage.getItem('win_explorer_theme') || 'win11-dark';
+  return ISRBOX_THEMES.includes(raw) ? raw : 'dark';
+}
+
+function getWallpaperPref() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(WP_STORAGE_KEY) || 'null');
+    if (raw && typeof raw === 'object') {
+      const id = String(raw.id || 'default');
+      const fit = ['cover', 'contain', '100% 100%'].includes(raw.fit) ? raw.fit : 'cover';
+      if (id === 'custom' && typeof raw.url === 'string' && raw.url) {
+        return { id: 'custom', url: raw.url, name: String(raw.name || ''), fit };
+      }
+      if (ISRBOX_WALLPAPERS[id]) {
+        return { id, url: ISRBOX_WALLPAPERS[id].url, name: '', fit };
+      }
+    }
+  } catch (e) {}
+  return { id: 'default', url: '', name: '', fit: 'cover' };
+}
+
+function applyWallpaperPref(pref) {
+  const p = pref || getWallpaperPref();
+  const fit = ['cover', 'contain', '100% 100%'].includes(p.fit) ? p.fit : 'cover';
+  if (p.id !== 'default' && p.url) {
+    const safeUrl = String(p.url).replace(/["'\\\r\n]/g, '');
+    document.body.style.setProperty('--wallpaper-image', `url("${safeUrl}")`);
+    document.body.style.setProperty('--wallpaper-fit', fit);
+    document.body.classList.add('has-wallpaper');
+  } else {
+    document.body.style.removeProperty('--wallpaper-image');
+    document.body.style.removeProperty('--wallpaper-fit');
+    document.body.classList.remove('has-wallpaper');
+  }
+}
+
+function syncAppearanceUI() {
+  const theme = getSavedTheme();
+  const wp = getWallpaperPref();
   document.querySelectorAll('[data-set-theme]').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.setTheme === theme);
   });
+  document.querySelectorAll('[data-set-wp]').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.setWp === wp.id);
+  });
+  document.querySelectorAll('.wp-fit-sel').forEach(sel => {
+    sel.value = wp.fit || 'cover';
+  });
+  document.querySelectorAll('.wp-custom-card').forEach(card => {
+    if (wp.id === 'custom' && wp.url) {
+      card.style.display = 'flex';
+      const th = card.querySelector('.wp-thumb');
+      if (th) {
+        const safeUrl = String(wp.url).replace(/["'\\\r\n]/g, '');
+        th.style.backgroundImage = `url("${safeUrl}")`;
+        th.textContent = '';
+      }
+    } else {
+      card.style.display = 'none';
+    }
+  });
+}
+
+function setExplorerTheme(theme) {
+  const valid = ISRBOX_THEMES.includes(theme) ? theme : 'dark';
+  document.documentElement.setAttribute('data-theme', valid);
+  localStorage.setItem('win_explorer_theme', valid);
+  syncAppearanceUI();
+  try {
+    window.dispatchEvent(new CustomEvent('isrbox:themechange', { detail: { theme: valid } }));
+  } catch (e) {}
+}
+
+function setDesktopWallpaper(id, customUrl = '', customName = '', silent = false) {
+  const cur = getWallpaperPref();
+  const fit = cur.fit || 'cover';
+  let next;
+  if (id === 'custom' && customUrl) {
+    next = { id: 'custom', url: String(customUrl), name: String(customName || ''), fit };
+  } else if (ISRBOX_WALLPAPERS[id]) {
+    next = { id, url: ISRBOX_WALLPAPERS[id].url, name: '', fit };
+  } else {
+    next = { id: 'default', url: '', name: '', fit };
+  }
+  try {
+    localStorage.setItem(WP_STORAGE_KEY, JSON.stringify(next));
+  } catch (e) {
+    showAjaxError(t('wp_too_large'));
+    return false;
+  }
+  applyWallpaperPref(next);
+  syncAppearanceUI();
+  if (!silent && typeof showToast === 'function') showToast(t('wp_applied'), 'ok');
+  return true;
+}
+
+function setWallpaperFit(fit) {
+  const cur = getWallpaperPref();
+  cur.fit = ['cover', 'contain', '100% 100%'].includes(fit) ? fit : 'cover';
+  try { localStorage.setItem(WP_STORAGE_KEY, JSON.stringify(cur)); } catch (e) {}
+  applyWallpaperPref(cur);
+  syncAppearanceUI();
+}
+
+function triggerUploadWallpaper() {
+  const inp = document.getElementById('picker-wallpaper');
+  if (inp) { inp.value = ''; inp.click(); }
+}
+
+function handleWallpaperFile(files) {
+  if (!files || !files.length) return;
+  const file = files[0];
+  if (!file.type || !file.type.startsWith('image/')) {
+    showAjaxError('Invalid image file.');
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxW = 1920, maxH = 1080;
+        let w = img.naturalWidth || img.width;
+        let h = img.naturalHeight || img.height;
+        const scale = Math.min(1, maxW / w, maxH / h);
+        w = Math.max(1, Math.round(w * scale));
+        h = Math.max(1, Math.round(h * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, w, h);
+        let dataUrl = canvas.toDataURL('image/webp', 0.86);
+        if (!dataUrl || !dataUrl.startsWith('data:image/webp')) {
+          dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+        }
+        setDesktopWallpaper('custom', dataUrl, file.name);
+      } catch (e) {
+        setDesktopWallpaper('custom', reader.result, file.name);
+      }
+    };
+    img.onerror = () => showAjaxError('Unable to decode image.');
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+function pickSambaWallpaper() {
+  toggleAppearancePopover(false);
+  if (!window.EditorUtils || typeof window.EditorUtils.openServerFileModal !== 'function') {
+    openSettingsWindow();
+    return;
+  }
+  window.EditorUtils.openServerFileModal({
+    mode: 'open',
+    title: '🖼️ ' + t('set_wp_title'),
+    filterFn: (name) => isImageFile(name),
+    onConfirm: (share, rel, name) => {
+      const url = `/?share=${encodeURIComponent(share)}&download_file=${encodeURIComponent(rel)}&inline=1`;
+      setDesktopWallpaper('custom', url, name);
+    }
+  });
+}
+
+function initAppearance() {
+  setExplorerTheme(getSavedTheme());
+  applyWallpaperPref(getWallpaperPref());
+  syncAppearanceUI();
 }
 
 async function submitOwnPasswordChange(e, formEl) {
@@ -1833,6 +2059,12 @@ document.addEventListener('keydown', (e) => {
     }
   }
 
+  if (e.key === 'Escape') {
+    toggleAppearancePopover(false);
+    toggleStartMenu(false);
+    hideContextMenus();
+  }
+
   const meta = getActiveExplorerMeta();
   if (!meta) return;
 
@@ -1842,7 +2074,7 @@ document.addEventListener('keydown', (e) => {
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') { e.preventDefault(); triggerPaste(); }
   else if (e.key === 'F2') { e.preventDefault(); triggerRenameSelected(); }
   else if (e.key === 'Delete') { e.preventDefault(); triggerDeleteSelected(); }
-  else if (e.key === 'Escape') { clearSelectionInWindow(meta); hideContextMenus(); }
+  else if (e.key === 'Escape') { clearSelectionInWindow(meta); }
 });
 
 function openModal(id) {
@@ -1892,6 +2124,7 @@ if (typeof tileOpenWindows === 'function') window.tileOpenWindows = tileOpenWind
 if (typeof openCalculatorWindow === 'function') window.openCalculatorWindow = openCalculatorWindow;
 if (typeof openSettingsWindow === 'function') window.openSettingsWindow = openSettingsWindow;
 if (typeof isTxtFile === 'function') window.isTxtFile = isTxtFile;
+if (typeof isImageFile === 'function') window.isImageFile = isImageFile;
 if (typeof openViewerWindow === 'function') window.openViewerWindow = openViewerWindow;
 if (typeof showWgConfigModal === 'function') window.showWgConfigModal = showWgConfigModal;
 if (typeof openExplorerWindow === 'function') window.openExplorerWindow = openExplorerWindow;
@@ -1915,8 +2148,16 @@ if (typeof getClipboard === 'function') window.getClipboard = getClipboard;
 if (typeof setClipboard === 'function') window.setClipboard = setClipboard;
 if (typeof triggerClipboard === 'function') window.triggerClipboard = triggerClipboard;
 if (typeof triggerOpenNewWindowSelected === 'function') window.triggerOpenNewWindowSelected = triggerOpenNewWindowSelected;
+if (typeof triggerSetWallpaperSelected === 'function') window.triggerSetWallpaperSelected = triggerSetWallpaperSelected;
 if (typeof postExplorerAction === 'function') window.postExplorerAction = postExplorerAction;
 if (typeof handlePickerFiles === 'function') window.handlePickerFiles = handlePickerFiles;
 if (typeof uploadQueueToWindow === 'function') window.uploadQueueToWindow = uploadQueueToWindow;
 if (typeof setExplorerTheme === 'function') window.setExplorerTheme = setExplorerTheme;
+if (typeof setDesktopWallpaper === 'function') window.setDesktopWallpaper = setDesktopWallpaper;
+if (typeof setWallpaperFit === 'function') window.setWallpaperFit = setWallpaperFit;
+if (typeof triggerUploadWallpaper === 'function') window.triggerUploadWallpaper = triggerUploadWallpaper;
+if (typeof handleWallpaperFile === 'function') window.handleWallpaperFile = handleWallpaperFile;
+if (typeof pickSambaWallpaper === 'function') window.pickSambaWallpaper = pickSambaWallpaper;
+if (typeof toggleAppearancePopover === 'function') window.toggleAppearancePopover = toggleAppearancePopover;
+if (typeof initAppearance === 'function') window.initAppearance = initAppearance;
 if (typeof getFileIcon === 'function') window.getFileIcon = getFileIcon;
