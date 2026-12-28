@@ -46,7 +46,7 @@ PKGS=(
   samba smbclient wsdd-server avahi-daemon
   mariadb-server
   apache2 php libapache2-mod-php php-mysql php-mbstring php-xml php-zip
-  python3 python3-pymysql python3-fitz python3-pil ghostscript unattended-upgrades
+  python3 python3-pymysql python3-fitz python3-pil ghostscript unattended-upgrades fail2ban
   wireguard wireguard-tools qrencode
 )
 if [[ "$INSTALL_CALIBRE" =~ ^[YyOo]$ ]]; then

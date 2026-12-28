@@ -532,6 +532,12 @@ function renderAdminHub(meta) {
       refreshAdminStatus(meta, { silent: true });
     }
     if (box) box.innerHTML = renderFirefoxAdminTab(d);
+  } else if (tab === 'security') {
+    if (!d.security && typeof refreshAdminStatus === 'function' && !meta._secFetchedOnce) {
+      meta._secFetchedOnce = true;
+      refreshAdminStatus(meta, { silent: true });
+    }
+    if (box) box.innerHTML = renderSecurityAdminTab(d);
   } else if (tab === 'monitoring') {
     const logRows = logs.map(l => `<tr>
       <td><small style="color:var(--win-muted)">${escHtml(l.dt)}</small></td>
@@ -1437,4 +1443,214 @@ function renderFirefoxAdminTab(d) {
       </table>
     </div>`;
 }
+
+function secAdmUnban(jail, ip) {
+  fwSubmitQuick({ sub_action: 'sec_f2b_unban', jail, ip });
+}
+
+function secAdmReset2fa(username) {
+  if (!confirm(fwTri(`Reset/disable 2FA for ${username}?`, `Réinitialiser et désactiver la 2FA pour ${username} ?`, `¿Restablecer 2FA para ${username}?`))) return;
+  fwSubmitQuick({ sub_action: 'sec_2fa_reset_user', user: username });
+}
+
+function secAdmHardenNow(hsts) {
+  fwSubmitQuick({ sub_action: 'sec_apply_hardening', sec_hsts: hsts ? '1' : '0' });
+}
+
+function renderSecurityAdminTab(d) {
+  const sec = d.security || {};
+  const cfg = sec.settings || {
+    require_2fa_admins: false, require_2fa_all: false,
+    session_idle_timeout_min: 60, hsts_enabled: false,
+    fail2ban_enabled: false, fail2ban_maxretry: 5,
+    fail2ban_findtime_min: 15, fail2ban_bantime_min: 60,
+    fail2ban_protect_ssh: true, trust_proxy_headers: false,
+    le_domain: '', le_email: '',
+  };
+  const tls = sec.tls || {};
+  const f2b = sec.fail2ban || {};
+  const fails = sec.recent_failures || [];
+  const u2fa = sec.users_2fa || [];
+  const tfaCount = u2fa.filter(u => u.enabled).length;
+  const totalBanned = (f2b.jails || []).reduce((acc, j) => acc + Number(j.currently_banned || 0), 0);
+
+  const jailRows = (f2b.jails || []).map(j => {
+    const ipBadges = (j.banned_ips || []).length
+      ? j.banned_ips.map(ip => `<span class="tag" style="background:rgba(220,38,38,0.18);color:#ef4444;display:inline-flex;align-items:center;gap:4px;margin:2px">${escHtml(ip)} <button type="button" style="border:none;background:transparent;color:inherit;cursor:pointer;font-weight:800;padding:0 2px" title="${escHtml(fwTri('Unban IP', 'Débannir IP', 'Desbanear IP'))}" onclick="secAdmUnban(${escHtml(JSON.stringify(j.name))}, ${escHtml(JSON.stringify(ip))})">✕</button></span>`).join('')
+      : `<small style="color:var(--win-muted)">${escHtml(fwTri('None', 'Aucune', 'Ninguna'))}</small>`;
+    return `<tr>
+      <td><strong>${escHtml(j.name)}</strong></td>
+      <td>${Number(j.currently_failed || 0)} <small style="color:var(--win-muted)">(total ${Number(j.total_failed || 0)})</small></td>
+      <td><strong>${Number(j.currently_banned || 0)}</strong> <small style="color:var(--win-muted)">(total ${Number(j.total_banned || 0)})</small></td>
+      <td>${ipBadges}</td>
+    </tr>`;
+  }).join('') || `<tr><td colspan="4" style="text-align:center;color:var(--win-muted)">${escHtml(f2b.installed ? fwTri('No active Fail2ban jails yet. Enable Fail2ban above and click Save.', 'Aucune jail Fail2ban active. Activez Fail2ban ci-dessus et enregistrez.', 'Sin jails activas. Activa Fail2ban arriba.') : fwTri('Fail2ban will be auto-installed when you enable it above.', 'Fail2ban sera installé automatiquement dès son activation ci-dessus.', 'Fail2ban se instalará automáticamente al activarlo.'))}</td></tr>`;
+
+  const failRows = fails.map(f => `<tr>
+    <td><small style="color:var(--win-muted)">${escHtml(f.dt)}</small></td>
+    <td><code>${escHtml(f.ip)}</code></td>
+    <td><strong>${escHtml(f.user)}</strong></td>
+    <td><span class="tag">${escHtml(f.reason)}</span></td>
+  </tr>`).join('') || `<tr><td colspan="4" style="text-align:center;color:var(--win-muted)">${escHtml(fwTri('No recent authentication failures.', 'Aucun échec de connexion récent.', 'Sin fallos de acceso recientes.'))}</td></tr>`;
+
+  const user2faRows = u2fa.map(u => `<tr>
+    <td><strong>👤 ${escHtml(u.username)}</strong></td>
+    <td>${u.enabled
+      ? `<span class="tag" style="background:rgba(22,163,74,0.2);color:#16a34a;font-weight:700">✅ ${escHtml(fwTri('Enabled', 'Activée', 'Activada'))}</span>`
+      : `<span class="tag" style="opacity:.65">— ${escHtml(fwTri('Disabled', 'Désactivée', 'Desactivada'))}</span>`}</td>
+    <td>${u.enabled ? `${Number(u.recovery_remaining || 0)} / 8` : '—'}</td>
+    <td>${u.enabled
+      ? `<button type="button" class="btn-win danger" style="padding:4px 9px;font-size:.75rem" onclick="secAdmReset2fa(${escHtml(JSON.stringify(u.username))})">🔄 ${escHtml(fwTri('Reset 2FA', 'Réinitialiser 2FA', 'Restablecer 2FA'))}</button>`
+      : `<small style="color:var(--win-muted)">—</small>`}</td>
+  </tr>`).join('') || `<tr><td colspan="4" style="text-align:center;color:var(--win-muted)">—</td></tr>`;
+
+  return `
+    <div class="kpi-grid">
+      <div class="kpi">
+        <span>🔒 ${escHtml(fwTri('SSL / TLS Certificate', 'Certificat SSL / TLS', 'Certificado SSL / TLS'))}</span>
+        <strong>${tls.is_letsencrypt ? '✅ Let\'s Encrypt' : '⚠️ Self-Signed'}</strong>
+        <small style="color:var(--win-muted)">${tls.days_left !== null && tls.days_left !== undefined ? `${tls.days_left} ${escHtml(fwTri('days left', 'jours restants', 'días restantes'))}` : escHtml(tls.server_name || 'Local')}</small>
+      </div>
+      <div class="kpi">
+        <span>🛡️ ${escHtml(fwTri('Apache Hardening', 'Durcissement Apache', 'Endurecimiento Apache'))}</span>
+        <strong>${tls.hardened ? (tls.hsts_enabled ? '✅ TLS 1.2+ & HSTS' : '✅ TLS 1.2+') : '⚠️ Standard'}</strong>
+        <small style="color:var(--win-muted)">${escHtml(fwTri('Headers & version hidden', 'En-têtes & version masquée', 'Cabeceras seguras'))}</small>
+      </div>
+      <div class="kpi">
+        <span>🚫 Fail2ban</span>
+        <strong>${f2b.active ? `✅ ${totalBanned} ${escHtml(fwTri('banned', 'bannie(s)', 'baneadas'))}` : '⏸️ ' + escHtml(fwTri('Inactive', 'Inactif', 'Inactivo'))}</strong>
+        <small style="color:var(--win-muted)">${escHtml(f2b.log_file || '/var/log/isrbox-auth.log')}</small>
+      </div>
+      <div class="kpi">
+        <span>🔐 ${escHtml(fwTri('Users with 2FA', 'Comptes avec 2FA', 'Usuarios con 2FA'))}</span>
+        <strong>${tfaCount} / ${u2fa.length}</strong>
+        <small style="color:var(--win-muted)">⏱️ ${escHtml(fwTri('Idle logout:', 'Déconnexion auto :', 'Cierre inactivo:'))} ${cfg.session_idle_timeout_min > 0 ? cfg.session_idle_timeout_min + ' min' : '∞'}</small>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header" style="flex-wrap:wrap;gap:8px">
+        <h2>🔐 ${escHtml(fwTri('2FA Policy, Idle Auto-Logout, Apache Hardening & Fail2ban', 'Politique 2FA, Expiration de session, Durcissement & Fail2ban', 'Política 2FA, Cierre automático, Apache y Fail2ban'))}</h2>
+        <button type="button" class="btn-win sec" style="padding:5px 10px;font-size:.78rem" onclick="secAdmHardenNow(${cfg.hsts_enabled ? 'true' : 'false'})">🛡️ ${escHtml(fwTri('Harden Apache Now', 'Durcir Apache maintenant', 'Endurecer Apache ahora'))}</button>
+      </div>
+      <form onsubmit="handleAdminForm(event, this)" class="act-stack" style="gap:12px">
+        <input type="hidden" name="sub_action" value="sec_set_settings">
+
+        <div style="display:flex;flex-wrap:wrap;gap:14px;font-size:.83rem">
+          <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:600">
+            <input type="checkbox" name="sec_require_2fa_admins" value="1" ${cfg.require_2fa_admins ? 'checked' : ''}>
+            🔐 ${escHtml(fwTri('Require 2FA for Administrators', 'Exiger la 2FA pour les Administrateurs', 'Exigir 2FA para Administradores'))}
+          </label>
+          <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+            <input type="checkbox" name="sec_require_2fa_all" value="1" ${cfg.require_2fa_all ? 'checked' : ''}>
+            👥 ${escHtml(fwTri('Require 2FA for ALL users', 'Exiger la 2FA pour TOUS les utilisateurs', 'Exigir 2FA para TODOS'))}
+          </label>
+          <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+            <input type="checkbox" name="sec_hsts" value="1" ${cfg.hsts_enabled ? 'checked' : ''}>
+            🔒 ${escHtml(fwTri('Enable HSTS (recommended with Let\'s Encrypt)', 'Activer HSTS (recommandé avec Let\'s Encrypt)', 'Activar HSTS (recomendado con Let\'s Encrypt)'))}
+          </label>
+          <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+            <input type="checkbox" name="sec_trust_proxy" value="1" ${cfg.trust_proxy_headers ? 'checked' : ''}>
+            ☁️ ${escHtml(fwTri('Trust Reverse Proxy IP headers (Cloudflare / Nginx)', 'Lire l\'IP client via Reverse Proxy (Cloudflare / Nginx)', 'Confiar en cabeceras proxy (Cloudflare / Nginx)'))}
+          </label>
+        </div>
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;border-top:1px solid var(--win-border);padding-top:10px">
+          <label class="act-stack" style="gap:3px;font-size:.78rem;color:var(--win-muted)">
+            ⏱️ ${escHtml(fwTri('Web Idle Auto-Logout (min, 0 = off)', 'Déconnexion auto inactivité (min, 0 = off)', 'Cierre por inactividad (min, 0 = off)'))}
+            <input type="number" name="sec_idle_min" min="0" max="1440" value="${Number(cfg.session_idle_timeout_min ?? 60)}">
+          </label>
+          <label class="act-stack" style="gap:3px;font-size:.78rem;color:var(--win-muted)">
+            🚫 ${escHtml(fwTri('Fail2ban Max Attempts', 'Fail2ban — Tentatives max', 'Fail2ban — Intentos máx'))}
+            <input type="number" name="sec_f2b_maxretry" min="2" max="20" value="${Number(cfg.fail2ban_maxretry ?? 5)}">
+          </label>
+          <label class="act-stack" style="gap:3px;font-size:.78rem;color:var(--win-muted)">
+            🔎 ${escHtml(fwTri('Fail2ban Window (min)', 'Fail2ban — Fenêtre (min)', 'Fail2ban — Ventana (min)'))}
+            <input type="number" name="sec_f2b_findtime" min="1" max="1440" value="${Number(cfg.fail2ban_findtime_min ?? 15)}">
+          </label>
+          <label class="act-stack" style="gap:3px;font-size:.78rem;color:var(--win-muted)">
+            ⛔ ${escHtml(fwTri('Fail2ban Ban Duration (min)', 'Fail2ban — Durée du ban (min)', 'Fail2ban — Duración ban (min)'))}
+            <input type="number" name="sec_f2b_bantime" min="5" max="43200" value="${Number(cfg.fail2ban_bantime_min ?? 60)}">
+          </label>
+        </div>
+
+        <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between">
+          <div style="display:flex;flex-wrap:wrap;gap:14px;font-size:.83rem">
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:700">
+              <input type="checkbox" name="sec_f2b_enabled" value="1" ${cfg.fail2ban_enabled ? 'checked' : ''}>
+              🛡️ ${escHtml(fwTri('Enable Fail2ban auto-banning (auto-installs if needed)', 'Activer Fail2ban (installation auto si absent)', 'Activar Fail2ban (auto-instalación)'))}
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+              <input type="checkbox" name="sec_f2b_ssh" value="1" ${cfg.fail2ban_protect_ssh !== false ? 'checked' : ''}>
+              🖥️ ${escHtml(fwTri('Also protect SSH (sshd)', 'Protéger aussi SSH (sshd)', 'Proteger también SSH'))}
+            </label>
+          </div>
+          <button type="submit" class="btn-win">💾 ${escHtml(fwTri('Save & Apply Security', 'Enregistrer & Appliquer', 'Guardar y Aplicar'))}</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2>🔒 ${escHtml(fwTri('Let\'s Encrypt SSL Assistant (Certbot)', 'Assistant Certificat SSL Let\'s Encrypt (Certbot)', 'Asistente SSL Let\'s Encrypt (Certbot)'))}</h2>
+      </div>
+      <div style="font-size:.8rem;color:var(--win-muted);margin-bottom:10px;line-height:1.45">
+        <div><strong>${escHtml(fwTri('Current cert:', 'Certificat actuel :', 'Certificado actual:'))}</strong> <code>${escHtml(tls.cert_path || '—')}</code></div>
+        <div><strong>Subject:</strong> ${escHtml(tls.subject || '—')} &bull; <strong>Issuer:</strong> ${escHtml(tls.issuer || '—')} ${tls.not_after ? `&bull; <strong>Exp:</strong> ${escHtml(tls.not_after)}` : ''}</div>
+        <div style="margin-top:4px">${escHtml(fwTri('Prerequisite: point your domain DNS A record to this server\'s public IP and open port 80/TCP during issuance/renewal.', 'Prérequis : pointez le DNS (enregistrement A) de votre domaine vers l\'IP publique du serveur et ouvrez le port 80/TCP pour la validation.', 'Requisito: apunta el registro DNS A a la IP pública y abre el puerto 80/TCP para la validación.'))}</div>
+      </div>
+      <form onsubmit="handleAdminForm(event, this)" class="act-row" style="gap:8px;flex-wrap:wrap">
+        <input type="hidden" name="sub_action" value="sec_letsencrypt">
+        <input type="text" name="le_domain" value="${escHtml(cfg.le_domain || tls.server_name || '')}" placeholder="box.mondomaine.com" required style="flex:1;min-width:190px">
+        <input type="email" name="le_email" value="${escHtml(cfg.le_email || '')}" placeholder="admin@mondomaine.com" required style="flex:1;min-width:190px">
+        <select name="le_mode" style="width:170px">
+          <option value="standalone">Standalone (Port 80)</option>
+          <option value="webroot">Webroot (Apache 80)</option>
+        </select>
+        <button type="submit" class="btn-win">🔒 ${escHtml(fwTri('Issue / Renew SSL', 'Générer / Renouveler SSL', 'Emitir / Renovar SSL'))}</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2>🛡️ ${escHtml(fwTri('Fail2ban Active Jails & Banned IPs', 'Fail2ban — Jails actives & IP bannies', 'Fail2ban — Jails activas e IPs baneadas'))}</h2>
+      </div>
+      <table class="win-table">
+        <thead>
+          <tr>
+            <th>Jail</th>
+            <th>${escHtml(fwTri('Failures', 'Échecs', 'Fallos'))}</th>
+            <th>${escHtml(fwTri('Banned', 'Bannies', 'Baneadas'))}</th>
+            <th>${escHtml(fwTri('Banned IP list (click ✕ to unban)', 'IP bannies (cliquer ✕ pour débannir)', 'IPs baneadas (clic ✕ para desbanear)'))}</th>
+          </tr>
+        </thead>
+        <tbody>${jailRows}</tbody>
+      </table>
+      <h4 style="margin:12px 0 6px;font-size:.82rem;color:var(--win-muted)">📋 ${escHtml(fwTri('Recent Auth Failures (/var/log/isrbox-auth.log)', 'Derniers échecs de connexion (/var/log/isrbox-auth.log)', 'Últimos fallos de acceso'))}</h4>
+      <table class="win-table">
+        <thead>
+          <tr><th>Date</th><th>IP</th><th>${escHtml(fwTri('User', 'Utilisateur', 'Usuario'))}</th><th>${escHtml(fwTri('Reason', 'Raison', 'Motivo'))}</th></tr>
+        </thead>
+        <tbody>${failRows}</tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2>👤 ${escHtml(fwTri('Users 2FA Status', 'État 2FA des utilisateurs', 'Estado 2FA de usuarios'))}</h2>
+      </div>
+      <table class="win-table">
+        <thead>
+          <tr>
+            <th>${escHtml(fwTri('User', 'Utilisateur', 'Usuario'))}</th>
+            <th>2FA</th>
+            <th>${escHtml(fwTri('Recovery Codes', 'Codes de secours', 'Códigos de recuperación'))}</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody>${user2faRows}</tbody>
+      </table>
+    </div>`;
+}
+
 

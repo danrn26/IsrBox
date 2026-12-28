@@ -567,6 +567,7 @@ function openSettingsWindow() {
   syncAppearanceUI();
   renderDetailedQuotas(meta.bodyEl.querySelector('.settings-quota-details'));
   renderUserWireGuardBox(meta.bodyEl.querySelector('.settings-wg-box'));
+  renderUser2faBox(meta.bodyEl.querySelector('.settings-2fa-box'));
 }
 
 function isTxtFile(name) {
@@ -2383,3 +2384,173 @@ if (typeof pickSambaWallpaper === 'function') window.pickSambaWallpaper = pickSa
 if (typeof toggleAppearancePopover === 'function') window.toggleAppearancePopover = toggleAppearancePopover;
 if (typeof initAppearance === 'function') window.initAppearance = initAppearance;
 if (typeof getFileIcon === 'function') window.getFileIcon = getFileIcon;
+
+async function secApiCall(action, fields = {}) {
+  const fd = new FormData();
+  fd.append('csrf', CSRF_TOKEN);
+  fd.append('action', action);
+  for (const [k, v] of Object.entries(fields)) fd.append(k, String(v ?? ''));
+  const r = await fetch('/api/security.php', { method: 'POST', body: fd });
+  return await r.json();
+}
+
+function secT(en, fr, es) {
+  if (typeof window.i18nTri === 'function') return window.i18nTri(en, fr, es);
+  const l = (typeof currentLang !== 'undefined' ? currentLang : 'en');
+  return l === 'fr' ? fr : (l === 'es' ? (es || en) : en);
+}
+
+function renderRecoveryCodesCard(container, codes) {
+  const txt = codes.join('\n');
+  container.innerHTML = `
+    <div style="padding:10px;border-radius:8px;border:1px solid var(--ok);background:rgba(22,163,74,0.12);display:flex;flex-direction:column;gap:8px">
+      <strong style="color:var(--ok)">✅ ${escHtml(secT('2FA is active! Save your 8 single-use recovery codes:', '2FA activée ! Conservez vos 8 codes de secours à usage unique :', '¡2FA activada! Guarda tus 8 códigos de recuperación:'))}</strong>
+      <pre style="margin:0;padding:10px;border-radius:6px;background:var(--input-bg);border:1px solid var(--win-border);display:grid;grid-template-columns:1fr 1fr;gap:4px;font-family:monospace;font-size:.86rem;font-weight:700">${codes.map(c => `<span>${escHtml(c)}</span>`).join('')}</pre>
+      <div class="act-row" style="gap:8px">
+        <button type="button" class="btn-win sec tfa-copy-rc">📋 ${escHtml(secT('Copy codes', 'Copier les codes', 'Copiar códigos'))}</button>
+        <button type="button" class="btn-win tfa-done-rc">✅ ${escHtml(secT('I saved them', 'J\'ai bien noté les codes', 'Los he guardado'))}</button>
+      </div>
+    </div>`;
+  const cp = container.querySelector('.tfa-copy-rc');
+  if (cp) cp.onclick = () => navigator.clipboard.writeText(txt).then(() => showToast(secT('Recovery codes copied!', 'Codes de secours copiés !', '¡Códigos copiados!'), 'ok'));
+  const dn = container.querySelector('.tfa-done-rc');
+  if (dn) dn.onclick = () => renderUser2faBox(container);
+}
+
+async function renderUser2faBox(container) {
+  if (!container) return;
+  container.innerHTML = `<small style="color:var(--win-muted)">⏳ ${escHtml(secT('Loading 2FA status...', 'Chargement du statut 2FA...', 'Cargando estado 2FA...'))}</small>`;
+  try {
+    const st = await secApiCall('2fa_status');
+    if (!st.ok) {
+      container.innerHTML = `<small style="color:var(--danger)">${escHtml(st.error || 'Error')}</small>`;
+      return;
+    }
+    if (st.enabled) {
+      container.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+          <div>
+            <span class="tag" style="background:rgba(22,163,74,0.2);color:#16a34a;font-weight:700">✅ ${escHtml(secT('2FA Enabled', '2FA Activée', '2FA Activada'))}</span>
+            <small style="color:var(--win-muted);margin-left:8px">${escHtml(secT('Recovery codes left:', 'Codes de secours restants :', 'Códigos restantes:'))} <strong>${Number(st.recovery_remaining || 0)}</strong></small>
+          </div>
+          <div class="act-row" style="gap:6px">
+            <button type="button" class="btn-win sec tfa-btn-regen">🔄 ${escHtml(secT('Regenerate codes', 'Régénérer codes', 'Regenerar códigos'))}</button>
+            <button type="button" class="btn-win danger tfa-btn-dis">🚫 ${escHtml(secT('Disable 2FA', 'Désactiver la 2FA', 'Desactivar 2FA'))}</button>
+          </div>
+        </div>
+        <div class="tfa-action-area" style="margin-top:8px"></div>`;
+      const area = container.querySelector('.tfa-action-area');
+      const askCodeForm = (btnLabel, onSubmit) => {
+        area.innerHTML = `
+          <form class="act-row tfa-confirm-f" style="gap:6px;flex-wrap:wrap">
+            <input type="text" class="tfa-code-inp" placeholder="${escHtml(secT('Enter 6-digit code', 'Code à 6 chiffres', 'Código de 6 dígitos'))}" required style="width:185px;text-align:center;letter-spacing:.12em;font-weight:700">
+            <button type="submit" class="btn-win">${escHtml(btnLabel)}</button>
+            <button type="button" class="btn-win sec tfa-cancel">${escHtml(t('btn_cancel'))}</button>
+          </form>`;
+        area.querySelector('.tfa-cancel').onclick = () => { area.innerHTML = ''; };
+        area.querySelector('.tfa-confirm-f').onsubmit = async (e) => {
+          e.preventDefault();
+          const code = area.querySelector('.tfa-code-inp').value.trim();
+          await onSubmit(code);
+        };
+        area.querySelector('.tfa-code-inp').focus();
+      };
+      container.querySelector('.tfa-btn-regen').onclick = () => {
+        askCodeForm(secT('Regenerate', 'Régénérer', 'Regenerar'), async (code) => {
+          const r = await secApiCall('2fa_regen_codes', { code });
+          if (!r.ok) { showToast(r.error || 'Error', 'err'); return; }
+          renderRecoveryCodesCard(container, r.recovery_codes || []);
+        });
+      };
+      container.querySelector('.tfa-btn-dis').onclick = () => {
+        askCodeForm(secT('Confirm Disable', 'Confirmer désactivation', 'Confirmar'), async (code) => {
+          const r = await secApiCall('2fa_disable', { code });
+          if (!r.ok) { showToast(r.error || 'Error', 'err'); return; }
+          showToast(secT('2FA disabled.', '2FA désactivée.', '2FA desactivada.'), 'ok');
+          renderUser2faBox(container);
+        });
+      };
+      return;
+    }
+
+    const reqBanner = st.required
+      ? `<div style="padding:8px 10px;border-radius:7px;background:rgba(245,158,11,0.16);border:1px solid #f59e0b;color:#f59e0b;font-size:.8rem;margin-bottom:8px">⚠️ ${escHtml(secT('Your administrator requires 2FA on this account. Please enable it now.', 'Votre administrateur exige la 2FA sur ce compte. Veuillez l\'activer maintenant.', 'Tu administrador requiere 2FA en esta cuenta. Actívala ahora.'))}</div>`
+      : '';
+    container.innerHTML = `
+      ${reqBanner}
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+        <small style="color:var(--win-muted)">${escHtml(secT('Protect your account with Google Authenticator, Aegis, FreeOTP, or Bitwarden.', 'Protégez votre compte avec Google Authenticator, Aegis, FreeOTP ou Bitwarden.', 'Protege tu cuenta con Google Authenticator, Aegis, FreeOTP o Bitwarden.'))}</small>
+        <button type="button" class="btn-win tfa-btn-start">🔐 ${escHtml(secT('Enable 2FA', 'Activer la 2FA', 'Activar 2FA'))}</button>
+      </div>
+      <div class="tfa-setup-area" style="margin-top:10px"></div>`;
+    container.querySelector('.tfa-btn-start').onclick = async () => {
+      const setup = await secApiCall('2fa_begin');
+      if (!setup.ok) { showToast(setup.error || 'Error', 'err'); return; }
+      const area = container.querySelector('.tfa-setup-area');
+      area.innerHTML = `
+        <div style="display:grid;grid-template-columns:auto 1fr;gap:14px;align-items:center;padding:12px;border-radius:8px;border:1px solid var(--win-border);background:var(--win-layer)">
+          <div style="background:#fff;padding:8px;border-radius:8px;line-height:0;width:166px;height:166px;display:flex;align-items:center;justify-content:center">${setup.qr_svg || '<small style="color:#111">QR</small>'}</div>
+          <div class="act-stack" style="gap:8px">
+            <div style="font-size:.82rem"><strong>1.</strong> ${escHtml(secT('Scan this QR code with your Authenticator app (or enter the key manually):', 'Scannez ce QR code avec votre appli Authenticator (ou saisissez la clé) :', 'Escanea este QR con tu app Authenticator (o introduce la clave):'))}</div>
+            <div class="act-row" style="gap:6px">
+              <code style="padding:4px 8px;border-radius:5px;background:var(--input-bg);border:1px solid var(--win-border);font-size:.84rem;letter-spacing:.08em">${escHtml(setup.secret)}</code>
+              <button type="button" class="btn-win sec tfa-copy-sec" style="padding:4px 8px;font-size:.75rem">📋</button>
+            </div>
+            <div style="font-size:.82rem"><strong>2.</strong> ${escHtml(secT('Enter the 6-digit code shown in your app:', 'Entrez le code à 6 chiffres affiché dans votre appli :', 'Introduce el código de 6 dígitos:'))}</div>
+            <form class="act-row tfa-verify-f" style="gap:6px">
+              <input type="text" class="tfa-verify-inp" maxlength="8" placeholder="123456" required style="width:140px;text-align:center;letter-spacing:.18em;font-weight:700">
+              <button type="submit" class="btn-win">✅ ${escHtml(secT('Confirm & Enable', 'Confirmer & Activer', 'Confirmar y Activar'))}</button>
+            </form>
+          </div>
+        </div>`;
+      area.querySelector('.tfa-copy-sec').onclick = () => navigator.clipboard.writeText(setup.secret).then(() => showToast(secT('Secret copied!', 'Clé copiée !', '¡Clave copiada!'), 'ok'));
+      area.querySelector('.tfa-verify-f').onsubmit = async (e) => {
+        e.preventDefault();
+        const code = area.querySelector('.tfa-verify-inp').value.trim();
+        const cnf = await secApiCall('2fa_confirm', { code });
+        if (!cnf.ok) { showToast(cnf.error || 'Invalid code', 'err'); return; }
+        renderRecoveryCodesCard(container, cnf.recovery_codes || []);
+      };
+      area.querySelector('.tfa-verify-inp').focus();
+    };
+  } catch (e) {
+    container.innerHTML = `<small style="color:var(--danger)">${escHtml(String(e))}</small>`;
+  }
+}
+window.renderUser2faBox = renderUser2faBox;
+
+// Client-side web session inactivity auto-logout monitor + mandatory 2FA prompt
+(function initSecuritySessionGuards() {
+  if (typeof FORCE_2FA_SETUP !== 'undefined' && FORCE_2FA_SETUP) {
+    setTimeout(() => {
+      if (typeof openSettingsWindow === 'function') openSettingsWindow();
+      showToast('🔐 ' + secT('2FA setup is required for your account.', 'L\'activation de la 2FA est requise pour votre compte.', 'Se requiere configurar 2FA en tu cuenta.'), 'warn');
+    }, 600);
+  }
+  const idleMin = (typeof SESSION_IDLE_MIN !== 'undefined') ? Number(SESSION_IDLE_MIN) : 0;
+  if (!idleMin || idleMin <= 0) return;
+  const idleMs = idleMin * 60 * 1000;
+  let lastAct = Date.now();
+  let warned = false;
+  let lastThrottle = 0;
+  const bump = () => {
+    const now = Date.now();
+    if (now - lastThrottle < 1000) return;
+    lastThrottle = now;
+    lastAct = now;
+    warned = false;
+  };
+  ['pointerdown', 'keydown', 'wheel', 'touchstart', 'mousemove'].forEach(ev =>
+    window.addEventListener(ev, bump, { passive: true, capture: true })
+  );
+  setInterval(() => {
+    const elapsed = Date.now() - lastAct;
+    if (elapsed >= idleMs) {
+      window.location.href = '/?logout=1&idle=1';
+    } else if (!warned && (idleMs - elapsed) <= 60000) {
+      warned = true;
+      showToast('⏱️ ' + secT('Inactive session: automatic logout in 1 minute.', 'Session inactive : déconnexion automatique dans 1 minute.', 'Sesión inactiva: cierre automático en 1 minuto.'), 'warn');
+    }
+  }, 10000);
+})();
+

@@ -134,7 +134,7 @@ def api_do_update(conn):
     run(["chown", "-R", "www-data:www-data", f"{APP_DIR}/web"])
     if os.path.isdir(UPLOAD_TMP_DIR):
         run(["chown", "-R", "www-data:www-data", UPLOAD_TMP_DIR])
-    for pyf in ("samba-manager-db.py", "samba-manager-socketd.py", "firefox_manager.py", "pdf_manager.py"):
+    for pyf in ("samba-manager-db.py", "samba-manager-socketd.py", "firefox_manager.py", "pdf_manager.py", "security_manager.py"):
         fp = os.path.join(BIN_DIR, pyf)
         if os.path.isfile(fp):
             os.chmod(fp, 0o750)
@@ -698,6 +698,16 @@ def ensure_schema(conn, force=False):
                 description TEXT,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 INDEX idx_me_user_start (username, start_dt)
+            ) ENGINE=InnoDB
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS user_2fa (
+                username VARCHAR(64) PRIMARY KEY,
+                secret VARCHAR(128) NOT NULL,
+                enabled TINYINT(1) NOT NULL DEFAULT 0,
+                recovery_hashes TEXT,
+                last_step BIGINT NOT NULL DEFAULT 0,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
             ) ENGINE=InnoDB
         """)
         defaults = {
@@ -2625,11 +2635,74 @@ def _get_firefox_admin_overview(conn, user_names=None):
         _sync_firefox_limits_from_db(conn, fm)
         if user_names is None:
             with conn.cursor() as cur:
-                cur.execute("SELECT name FROM smb_users ORDER BY name")
-                user_names = [r["name"] for r in cur.fetchall()]
+                cur.execute("SELECT username FROM smb_users ORDER BY username")
+                user_names = [r["username"] for r in cur.fetchall()]
         return fm.firefox_admin_overview(user_names)
     except Exception as e:
         return {"ok": False, "error": str(e), "active_sessions": [], "users": [], "limits": {}}
+
+def _get_sec_mod():
+    if BIN_DIR not in sys.path:
+        sys.path.insert(0, BIN_DIR)
+    import security_manager as sm
+    return sm
+
+def _load_security_settings(conn):
+    sm = _get_sec_mod()
+    st = get_settings(conn)
+    raw = st.get("security_settings", "")
+    if raw:
+        try:
+            return sm.sanitize_security_settings(json.loads(raw))
+        except Exception:
+            pass
+    return sm.read_web_policy()
+
+def _get_user_2fa_row(conn, username):
+    with conn.cursor() as cur:
+        cur.execute("SELECT username, secret, enabled, recovery_hashes, last_step FROM user_2fa WHERE username=%s", (username,))
+        return cur.fetchone()
+
+def _get_security_admin_overview(conn, user_names=None):
+    try:
+        sm = _get_sec_mod()
+        cfg = _load_security_settings(conn)
+        if not os.path.isfile(sm.WEB_POLICY_FILE):
+            sm.write_web_policy(cfg)
+        if user_names is None:
+            with conn.cursor() as cur:
+                cur.execute("SELECT username FROM smb_users ORDER BY username")
+                user_names = [r["username"] for r in cur.fetchall()]
+        tfa_map = {}
+        with conn.cursor() as cur:
+            cur.execute("SELECT username, enabled, recovery_hashes FROM user_2fa")
+            for row in cur.fetchall():
+                try:
+                    rc_list = json.loads(row.get("recovery_hashes") or "[]")
+                except Exception:
+                    rc_list = []
+                tfa_map[row["username"]] = {
+                    "enabled": bool(row.get("enabled")),
+                    "recovery_remaining": len(rc_list),
+                }
+        users_2fa = [
+            {
+                "username": u,
+                "enabled": tfa_map.get(u, {}).get("enabled", False),
+                "recovery_remaining": tfa_map.get(u, {}).get("recovery_remaining", 0),
+            }
+            for u in sorted(set(user_names))
+        ]
+        return {
+            "ok": True,
+            "settings": cfg,
+            "tls": sm.get_tls_certificate_info(),
+            "fail2ban": sm.get_fail2ban_status(),
+            "recent_failures": sm.tail_auth_failures(20),
+            "users_2fa": users_2fa,
+        }
+    except Exception as e:
+        return {"ok": False, "error": str(e), "settings": {}, "tls": {}, "fail2ban": {}, "recent_failures": [], "users_2fa": []}
 
 def api_status(conn):
     u_used, g_used = sync_system_to_db(conn)
@@ -2753,7 +2826,8 @@ def api_status(conn):
         "logs": db_logs,
         "monitoring": get_system_monitoring(conn=conn),
         "firewall": _fw_list_rules(conn),
-        "firefox": _get_firefox_admin_overview(conn, [u["name"] for u in users])
+        "firefox": _get_firefox_admin_overview(conn, [u["name"] for u in users]),
+        "security": _get_security_admin_overview(conn, [u["name"] for u in users])
     }
 
 def dispatch_command(argv, conn):
@@ -2880,7 +2954,177 @@ def dispatch_command(argv, conn):
         run_full_backup(conn, "auto")
         return "OK"
     elif cmd == "--api-auth":
-        return json.dumps(auth_samba_user(conn, argv[2], argv[3]))
+        res = auth_samba_user(conn, argv[2], argv[3])
+        if res.get("ok"):
+            u_ok = res["user"]
+            is_adm = bool(res.get("is_admin"))
+            sec_cfg = _load_security_settings(conn)
+            row_2fa = _get_user_2fa_row(conn, u_ok)
+            has_2fa = bool(row_2fa and row_2fa.get("enabled"))
+            res["requires_2fa"] = has_2fa
+            must_setup = (bool(sec_cfg.get("require_2fa_all")) or (is_adm and bool(sec_cfg.get("require_2fa_admins")))) and not has_2fa
+            res["force_2fa_setup"] = must_setup
+        return json.dumps(res)
+    elif cmd.startswith("--api-sec-"):
+        sm = _get_sec_mod()
+        if cmd == "--api-sec-log-fail":
+            ip_s = argv[2] if len(argv) > 2 else "0.0.0.0"
+            u_s = argv[3] if len(argv) > 3 else ""
+            rsn = argv[4] if len(argv) > 4 else "invalid_credentials"
+            return json.dumps(sm.log_auth_failure(ip_s, u_s, rsn))
+        elif cmd == "--api-sec-2fa-status":
+            u = argv[2]
+            is_adm = (argv[3] == "1") if len(argv) > 3 else False
+            sec_cfg = _load_security_settings(conn)
+            row = _get_user_2fa_row(conn, u)
+            en = bool(row and row.get("enabled"))
+            try:
+                rc_rem = len(json.loads((row or {}).get("recovery_hashes") or "[]")) if en else 0
+            except Exception:
+                rc_rem = 0
+            req = bool(sec_cfg.get("require_2fa_all")) or (is_adm and bool(sec_cfg.get("require_2fa_admins")))
+            return json.dumps({"ok": True, "enabled": en, "recovery_remaining": rc_rem, "required": req})
+        elif cmd == "--api-sec-2fa-begin":
+            u = argv[2]
+            secret = sm.totp_generate_secret()
+            uri = sm.totp_provisioning_uri(u, secret, issuer="IsrBox")
+            qr_svg = sm.generate_qr_svg(uri)
+            with conn.cursor() as cur:
+                cur.execute(
+                    "REPLACE INTO user_2fa (username, secret, enabled, recovery_hashes, last_step) VALUES (%s, %s, 0, '[]', 0)",
+                    (u, secret)
+                )
+            return json.dumps({"ok": True, "secret": secret, "uri": uri, "qr_svg": qr_svg})
+        elif cmd == "--api-sec-2fa-confirm":
+            u, code = argv[2], argv[3]
+            row = _get_user_2fa_row(conn, u)
+            if not row or not row.get("secret"):
+                return json.dumps({"ok": False, "error": "No pending 2FA setup found. Start setup again."})
+            ok, step = sm.totp_verify(row["secret"], code, last_step=0)
+            if not ok:
+                return json.dumps({"ok": False, "error": "Invalid 6-digit authenticator code."})
+            plain_codes, hashes = sm.generate_recovery_codes(8)
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE user_2fa SET enabled=1, recovery_hashes=%s, last_step=%s WHERE username=%s",
+                    (json.dumps(hashes), step, u)
+                )
+            log_audit(conn, "2FA_ENABLED", u, "TOTP 2FA enabled")
+            return json.dumps({"ok": True, "enabled": True, "recovery_codes": plain_codes})
+        elif cmd == "--api-sec-2fa-verify":
+            u, code = argv[2], argv[3]
+            row = _get_user_2fa_row(conn, u)
+            if not row or not row.get("enabled"):
+                return json.dumps({"ok": True, "used_recovery": False})
+            ok, step = sm.totp_verify(row["secret"], code, last_step=row.get("last_step", 0))
+            if ok:
+                with conn.cursor() as cur:
+                    cur.execute("UPDATE user_2fa SET last_step=%s WHERE username=%s", (step, u))
+                return json.dumps({"ok": True, "used_recovery": False})
+            try:
+                hashes = json.loads(row.get("recovery_hashes") or "[]")
+            except Exception:
+                hashes = []
+            matched, remaining = sm.verify_and_consume_recovery_code(code, hashes)
+            if matched:
+                with conn.cursor() as cur:
+                    cur.execute("UPDATE user_2fa SET recovery_hashes=%s WHERE username=%s", (json.dumps(remaining), u))
+                log_audit(conn, "2FA_RECOVERY_USED", u, f"Recovery code used ({len(remaining)} left)")
+                return json.dumps({"ok": True, "used_recovery": True, "recovery_remaining": len(remaining)})
+            return json.dumps({"ok": False, "error": "Invalid 2FA code or recovery code."})
+        elif cmd == "--api-sec-2fa-disable":
+            u, code = argv[2], argv[3]
+            row = _get_user_2fa_row(conn, u)
+            if not row or not row.get("enabled"):
+                return json.dumps({"ok": True, "enabled": False})
+            ok, _ = sm.totp_verify(row["secret"], code, last_step=row.get("last_step", 0))
+            if not ok:
+                try:
+                    hashes = json.loads(row.get("recovery_hashes") or "[]")
+                except Exception:
+                    hashes = []
+                ok, _ = sm.verify_and_consume_recovery_code(code, hashes)
+            if not ok:
+                return json.dumps({"ok": False, "error": "Invalid 2FA code. Cannot disable 2FA."})
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM user_2fa WHERE username=%s", (u,))
+            log_audit(conn, "2FA_DISABLED", u, "TOTP 2FA disabled by user")
+            return json.dumps({"ok": True, "enabled": False})
+        elif cmd == "--api-sec-2fa-regen-codes":
+            u, code = argv[2], argv[3]
+            row = _get_user_2fa_row(conn, u)
+            if not row or not row.get("enabled"):
+                return json.dumps({"ok": False, "error": "2FA is not enabled."})
+            ok, step = sm.totp_verify(row["secret"], code, last_step=row.get("last_step", 0))
+            if not ok:
+                return json.dumps({"ok": False, "error": "Invalid 6-digit authenticator code."})
+            plain_codes, hashes = sm.generate_recovery_codes(8)
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE user_2fa SET recovery_hashes=%s, last_step=%s WHERE username=%s",
+                    (json.dumps(hashes), step, u)
+                )
+            log_audit(conn, "2FA_REGEN_CODES", u, "Regenerated 8 recovery codes")
+            return json.dumps({"ok": True, "recovery_codes": plain_codes})
+        elif cmd == "--api-sec-2fa-admin-reset":
+            u = argv[2]
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM user_2fa WHERE username=%s", (u,))
+            log_audit(conn, "2FA_ADMIN_RESET", u, "2FA reset by administrator")
+            return json.dumps({"ok": True, "username": u})
+        elif cmd == "--api-sec-admin-status":
+            return json.dumps(_get_security_admin_overview(conn))
+        elif cmd == "--api-sec-set-settings":
+            incoming = json.loads(argv[2]) if len(argv) > 2 else {}
+            cur_cfg = _load_security_settings(conn)
+            merged = dict(cur_cfg)
+            merged.update(incoming)
+            clean = sm.write_web_policy(merged)
+            with conn.cursor() as cur:
+                cur.execute(
+                    "REPLACE INTO settings (k, v) VALUES ('security_settings', %s)",
+                    (json.dumps(clean, ensure_ascii=False),)
+                )
+            sm.apply_apache_hardening(enable_hsts=bool(clean.get("hsts_enabled")))
+            sm.configure_fail2ban(clean)
+            log_audit(
+                conn, "SECURITY_SETTINGS", "system",
+                f"2fa_adm={clean['require_2fa_admins']} 2fa_all={clean['require_2fa_all']} idle={clean['session_idle_timeout_min']}m hsts={clean['hsts_enabled']} f2b={clean['fail2ban_enabled']}"
+            )
+            return json.dumps({"ok": True, "settings": clean})
+        elif cmd == "--api-sec-apply-hardening":
+            hsts = (argv[2] == "1") if len(argv) > 2 else False
+            cur_cfg = _load_security_settings(conn)
+            cur_cfg["hsts_enabled"] = hsts
+            clean = sm.write_web_policy(cur_cfg)
+            with conn.cursor() as cur:
+                cur.execute(
+                    "REPLACE INTO settings (k, v) VALUES ('security_settings', %s)",
+                    (json.dumps(clean, ensure_ascii=False),)
+                )
+            res = sm.apply_apache_hardening(enable_hsts=hsts)
+            log_audit(conn, "APACHE_HARDEN", "system", f"Applied TLS 1.2+/headers hardening (HSTS={hsts})")
+            return json.dumps({"ok": True, **res})
+        elif cmd == "--api-sec-letsencrypt":
+            dom, em = argv[2], argv[3]
+            mode = argv[4] if len(argv) > 4 else "standalone"
+            res = sm.issue_letsencrypt_cert(dom, em, mode=mode)
+            cur_cfg = _load_security_settings(conn)
+            cur_cfg["le_domain"] = dom
+            cur_cfg["le_email"] = em
+            clean = sm.write_web_policy(cur_cfg)
+            with conn.cursor() as cur:
+                cur.execute(
+                    "REPLACE INTO settings (k, v) VALUES ('security_settings', %s)",
+                    (json.dumps(clean, ensure_ascii=False),)
+                )
+            log_audit(conn, "LETSENCRYPT_CERT", dom, f"Issued Let's Encrypt certificate ({mode})")
+            return json.dumps(res)
+        elif cmd == "--api-sec-f2b-unban":
+            res = sm.unban_fail2ban_ip(argv[2], argv[3])
+            log_audit(conn, "FAIL2BAN_UNBAN", argv[3], f"Unbanned from {argv[2]}")
+            return json.dumps(res)
+        raise RuntimeError(f"Unknown security command: {cmd}")
     elif cmd == "--api-user-passwd":
         api_user_change_own_password(conn, argv[2], argv[3], argv[4])
         return "OK"

@@ -52,6 +52,18 @@ function api_require_post(): void {
     }
 }
 
+function api_read_web_policy(): array {
+    $fp = '/var/lib/isrbox-security/web_policy.json';
+    if (is_file($fp)) {
+        $raw = @file_get_contents($fp);
+        $j = is_string($raw) ? json_decode($raw, true) : null;
+        if (is_array($j)) {
+            return $j;
+        }
+    }
+    return ['session_idle_timeout_min' => 60, 'trust_proxy_headers' => false];
+}
+
 function api_require_auth(): array {
     if (session_status() !== PHP_SESSION_ACTIVE) {
         $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['SERVER_PORT'] ?? '') == 443);
@@ -66,6 +78,20 @@ function api_require_auth(): array {
     }
     if (empty($_SESSION['smb_user'])) {
         api_json(['ok' => false, 'error' => 'Authentication required.'], 401);
+    }
+    $pol = api_read_web_policy();
+    $idleMin = max(0, (int)($pol['session_idle_timeout_min'] ?? 60));
+    $now = time();
+    if ($idleMin > 0 && !empty($_SESSION['last_activity']) && ($now - (int)$_SESSION['last_activity']) > ($idleMin * 60)) {
+        $_SESSION = [];
+        @session_destroy();
+        api_json(['ok' => false, 'code' => 'SESSION_IDLE_EXPIRED', 'error' => 'Session expired due to inactivity.'], 401);
+    }
+    // Background polling requests (monitoring/firefox live) shouldn't prevent idle logout
+    $isBgPoll = isset($_GET['ajax_admin_monitoring']) || isset($_GET['ajax_admin_firefox'])
+        || (($_POST['action'] ?? '') === 'heartbeat' && ($_POST['active'] ?? '1') === '0');
+    if (!$isBgPoll) {
+        $_SESSION['last_activity'] = $now;
     }
     $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
     if (!in_array($method, ['GET', 'HEAD'], true)) {

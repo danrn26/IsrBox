@@ -23,6 +23,8 @@ MUTATING_CMDS = {
     "--api-firefox-set-limits", "--api-firefox-kill", "--api-firefox-kill-all",
     "--api-firefox-toggle-user", "--api-firefox-user-quota", "--api-firefox-reset-usage",
     "--api-pdf-install",
+    "--api-sec-set-settings", "--api-sec-apply-hardening", "--api-sec-letsencrypt",
+    "--api-sec-f2b-unban", "--api-sec-2fa-admin-reset",
 }
 
 MUTATE_LOCK = threading.Lock()

@@ -33,7 +33,29 @@ function call_mgr(array $args): array {
 
 $hostname = trim(gethostname() ?: 'srv1');
 
+$web_policy = ['session_idle_timeout_min' => 60, 'trust_proxy_headers' => false, 'require_2fa_admins' => false, 'require_2fa_all' => false];
+if (is_file('/var/lib/isrbox-security/web_policy.json')) {
+    $wpRaw = @file_get_contents('/var/lib/isrbox-security/web_policy.json');
+    $wpDec = is_string($wpRaw) ? json_decode($wpRaw, true) : null;
+    if (is_array($wpDec)) $web_policy = array_merge($web_policy, $wpDec);
+}
+$session_idle_min = max(0, (int)($web_policy['session_idle_timeout_min'] ?? 60));
+
+function isr_client_ip(array $policy): string {
+    $ip = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
+    if (!empty($policy['trust_proxy_headers'])) {
+        if (!empty($_SERVER['HTTP_CF_CONNECTING_IP']) && filter_var($_SERVER['HTTP_CF_CONNECTING_IP'], FILTER_VALIDATE_IP)) {
+            $ip = $_SERVER['HTTP_CF_CONNECTING_IP'];
+        } elseif (!empty($_SERVER['HTTP_X_FORWARDED_FOR'])) {
+            $first = trim(explode(',', $_SERVER['HTTP_X_FORWARDED_FOR'])[0]);
+            if (filter_var($first, FILTER_VALIDATE_IP)) $ip = $first;
+        }
+    }
+    return $ip;
+}
+
 if (isset($_GET['logout'])) {
+    $wasIdle = !empty($_GET['idle']);
     $_SESSION = [];
     if (ini_get('session.use_cookies')) {
         $params = session_get_cookie_params();
@@ -47,12 +69,35 @@ if (isset($_GET['logout'])) {
         ]);
     }
     session_destroy();
+    header('Location: /' . ($wasIdle ? '?idle=1' : ''));
+    exit;
+}
+
+// Enforce server-side inactivity timeout on page loads
+if (!empty($_SESSION['smb_user']) && $session_idle_min > 0 && !empty($_SESSION['last_activity']) && (time() - (int)$_SESSION['last_activity']) > ($session_idle_min * 60)) {
+    $_SESSION = [];
+    session_destroy();
+    header('Location: /?idle=1');
+    exit;
+}
+if (!empty($_SESSION['smb_user'])) {
+    $_SESSION['last_activity'] = time();
+}
+
+// Expire stale pending 2FA challenges after 5 minutes
+if (!empty($_SESSION['pending_2fa_user']) && (time() - (int)($_SESSION['pending_2fa_at'] ?? 0)) > 300) {
+    unset($_SESSION['pending_2fa_user'], $_SESSION['pending_2fa_admin'], $_SESSION['pending_2fa_at']);
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'cancel_2fa') {
+    unset($_SESSION['pending_2fa_user'], $_SESSION['pending_2fa_admin'], $_SESSION['pending_2fa_at']);
     header('Location: /');
     exit;
 }
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'login') {
-    $client_ip = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['login', 'login_2fa'], true)) {
+    $postAct = (string)$_POST['action'];
+    $client_ip = isr_client_ip($web_policy);
     if (!is_dir(TMP_UPLOAD_DIR)) @mkdir(TMP_UPLOAD_DIR, 0775, true);
     $rl_file = TMP_UPLOAD_DIR . '/rl_' . hash('sha256', $client_ip) . '.json';
     $now = time();
@@ -64,27 +109,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'login
         $rl = array_values(array_filter($rl, fn($ts) => ($now - (int)$ts) < 900));
     }
 
-    if (count($rl) >= 5) {
-        if ($rl_fp) { @flock($rl_fp, LOCK_UN); @fclose($rl_fp); }
-        $login_err = 'Too many failed attempts (15 min) / Trop de tentatives (15 min) / Demasiados intentos (15 min).';
-    } elseif (!hash_equals($_SESSION['csrf'], $_POST['csrf'] ?? '')) {
-        if ($rl_fp) { @flock($rl_fp, LOCK_UN); @fclose($rl_fp); }
-        $login_err = 'Session expired / Session expirée / Sesión caducada.';
-    } else {
-        $u = trim($_POST['username'] ?? '');
-        $p = $_POST['password'] ?? '';
-        [$rc, $out] = call_mgr(['--api-auth', $u, $p]);
-        $auth = json_decode($out, true);
-        if ($rc === 0 && !empty($auth['ok'])) {
-            if ($rl_fp) { @flock($rl_fp, LOCK_UN); @fclose($rl_fp); }
-            if (is_file($rl_file)) @unlink($rl_file);
-            session_regenerate_id(true);
-            $_SESSION['smb_user'] = $auth['user'];
-            $_SESSION['is_admin'] = !empty($auth['is_admin']);
-            $_SESSION['csrf'] = bin2hex(random_bytes(16));
-            header('Location: /');
-            exit;
-        }
+    $recordFail = function(string $failUser, string $reason) use (&$rl, $rl_fp, $rl_file, $now, $client_ip) {
         $rl[] = $now;
         if ($rl_fp) {
             ftruncate($rl_fp, 0);
@@ -96,13 +121,80 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'login
         } else {
             @file_put_contents($rl_file, json_encode($rl), LOCK_EX);
         }
-        error_log("SambaManager auth failure user=" . preg_replace('/[^a-zA-Z0-9._-]/', '_', $u) . " rhost={$client_ip}");
+        error_log("SambaManager auth failure user=" . preg_replace('/[^a-zA-Z0-9._-]/', '_', $failUser) . " rhost={$client_ip} reason={$reason}");
+        @call_mgr(['--api-sec-log-fail', $client_ip, $failUser, $reason]);
         usleep(400000);
+    };
+
+    if (count($rl) >= 5) {
+        if ($rl_fp) { @flock($rl_fp, LOCK_UN); @fclose($rl_fp); }
+        @call_mgr(['--api-sec-log-fail', $client_ip, trim($_POST['username'] ?? ($_SESSION['pending_2fa_user'] ?? '')), 'rate_limited']);
+        $login_err = 'Too many failed attempts (15 min) / Trop de tentatives (15 min) / Demasiados intentos (15 min).';
+    } elseif (!hash_equals($_SESSION['csrf'], $_POST['csrf'] ?? '')) {
+        if ($rl_fp) { @flock($rl_fp, LOCK_UN); @fclose($rl_fp); }
+        $login_err = 'Session expired / Session expirée / Sesión caducada.';
+    } elseif ($postAct === 'login_2fa') {
+        $pu = (string)($_SESSION['pending_2fa_user'] ?? '');
+        $pa = !empty($_SESSION['pending_2fa_admin']);
+        $code = trim((string)($_POST['totp_code'] ?? ''));
+        if ($pu === '') {
+            if ($rl_fp) { @flock($rl_fp, LOCK_UN); @fclose($rl_fp); }
+            $login_err = '2FA session expired. Please sign in again.';
+        } else {
+            [$vRc, $vOut] = call_mgr(['--api-sec-2fa-verify', $pu, $code]);
+            $vRes = json_decode($vOut, true);
+            if ($vRc === 0 && !empty($vRes['ok'])) {
+                if ($rl_fp) { @flock($rl_fp, LOCK_UN); @fclose($rl_fp); }
+                if (is_file($rl_file)) @unlink($rl_file);
+                unset($_SESSION['pending_2fa_user'], $_SESSION['pending_2fa_admin'], $_SESSION['pending_2fa_at']);
+                session_regenerate_id(true);
+                $_SESSION['smb_user'] = $pu;
+                $_SESSION['is_admin'] = $pa;
+                $_SESSION['last_activity'] = time();
+                $_SESSION['csrf'] = bin2hex(random_bytes(16));
+                if (!empty($vRes['used_recovery'])) {
+                    $_SESSION['flash'] = ['ok', '🔑 Recovery code accepted (' . (int)($vRes['recovery_remaining'] ?? 0) . ' remaining).'];
+                }
+                header('Location: /');
+                exit;
+            }
+            $recordFail($pu, 'invalid_2fa');
+            $login_err = $vRes['error'] ?? 'Invalid 2FA code / Code 2FA invalide.';
+        }
+    } else {
+        $u = trim($_POST['username'] ?? '');
+        $p = $_POST['password'] ?? '';
+        [$rc, $out] = call_mgr(['--api-auth', $u, $p]);
+        $auth = json_decode($out, true);
+        if ($rc === 0 && !empty($auth['ok'])) {
+            if ($rl_fp) { @flock($rl_fp, LOCK_UN); @fclose($rl_fp); }
+            if (is_file($rl_file)) @unlink($rl_file);
+            if (!empty($auth['requires_2fa'])) {
+                session_regenerate_id(true);
+                $_SESSION['pending_2fa_user'] = $auth['user'];
+                $_SESSION['pending_2fa_admin'] = !empty($auth['is_admin']);
+                $_SESSION['pending_2fa_at'] = time();
+                $_SESSION['csrf'] = bin2hex(random_bytes(16));
+                header('Location: /');
+                exit;
+            }
+            session_regenerate_id(true);
+            $_SESSION['smb_user'] = $auth['user'];
+            $_SESSION['is_admin'] = !empty($auth['is_admin']);
+            $_SESSION['force_2fa_setup'] = !empty($auth['force_2fa_setup']);
+            $_SESSION['last_activity'] = time();
+            $_SESSION['csrf'] = bin2hex(random_bytes(16));
+            header('Location: /');
+            exit;
+        }
+        $recordFail($u, 'invalid_password');
         $login_err = $auth['error'] ?? ($out ?: 'Invalid credentials.');
     }
 }
 
 if (empty($_SESSION['smb_user'])) {
+    $is_2fa_step = !empty($_SESSION['pending_2fa_user']);
+    $idle_notice = !empty($_GET['idle']);
 ?>
 <!DOCTYPE html>
 <html lang="fr" data-theme="dark">
@@ -132,20 +224,39 @@ if (empty($_SESSION['smb_user'])) {
       <button type="button" id="btn-lang-en" class="lang-pill" onclick="setLoginLang('en')">EN</button>
       <button type="button" id="btn-lang-es" class="lang-pill" onclick="setLoginLang('es')">ES</button>
     </div>
-    <div class="avatar">📁</div>
+    <div class="avatar"><?= $is_2fa_step ? '🔐' : '📁' ?></div>
     <h1><?= htmlspecialchars($hostname) ?></h1>
-    <p id="lbl-sub">Bureau &amp; Explorateur réseau &bull; Compte Samba</p>
+    <p id="lbl-sub"><?= $is_2fa_step ? ('Double authentification (2FA) • ' . htmlspecialchars((string)$_SESSION['pending_2fa_user'])) : 'Bureau &amp; Explorateur réseau &bull; Compte Samba' ?></p>
+    <?php if ($idle_notice && empty($login_err)): ?>
+      <div class="err" id="lbl-idle-msg" style="background:rgba(245,158,11,0.16);border-color:#f59e0b;color:#f59e0b">⏱️ Session expirée après inactivité / Session timed out due to inactivity.</div>
+    <?php endif; ?>
     <?php if (!empty($login_err)): ?><div class="err"><?= htmlspecialchars($login_err) ?></div><?php endif; ?>
-    <form method="post">
-      <input type="hidden" name="csrf" value="<?= $_SESSION['csrf'] ?>">
-      <input type="hidden" name="action" value="login">
-      <input id="inp-u" type="text" name="username" placeholder="Nom d'utilisateur Samba" required autofocus autocomplete="username">
-      <input id="inp-p" type="password" name="password" placeholder="Mot de passe" required autocomplete="current-password">
-      <button id="btn-sub" class="submit-btn" type="submit">Se connecter</button>
-    </form>
+    <?php if ($is_2fa_step): ?>
+      <form method="post">
+        <input type="hidden" name="csrf" value="<?= $_SESSION['csrf'] ?>">
+        <input type="hidden" name="action" value="login_2fa">
+        <input id="inp-2fa" type="text" name="totp_code" placeholder="Code 2FA (6 chiffres) ou code de secours" required autofocus autocomplete="one-time-code" inputmode="text" style="text-align:center;letter-spacing:.15em;font-size:1.05rem;font-weight:700">
+        <button id="btn-sub-2fa" class="submit-btn" type="submit">Vérifier le code</button>
+      </form>
+      <form method="post" style="margin-top:8px">
+        <input type="hidden" name="csrf" value="<?= $_SESSION['csrf'] ?>">
+        <input type="hidden" name="action" value="cancel_2fa">
+        <button type="submit" id="btn-cancel-2fa" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--win-border);background:transparent;color:var(--win-muted);cursor:pointer;font-size:.82rem">← Retour</button>
+      </form>
+    <?php else: ?>
+      <form method="post">
+        <input type="hidden" name="csrf" value="<?= $_SESSION['csrf'] ?>">
+        <input type="hidden" name="action" value="login">
+        <input id="inp-u" type="text" name="username" placeholder="Nom d'utilisateur Samba" required autofocus autocomplete="username">
+        <input id="inp-p" type="password" name="password" placeholder="Mot de passe" required autocomplete="current-password">
+        <button id="btn-sub" class="submit-btn" type="submit">Se connecter</button>
+      </form>
+    <?php endif; ?>
   </div>
 <script>
 const DEF_LANG = <?= json_encode(DEFAULT_UI_LANG) ?>;
+const IS_2FA_STEP = <?= json_encode($is_2fa_step) ?>;
+const PENDING_2FA_USER = <?= json_encode((string)($_SESSION['pending_2fa_user'] ?? '')) ?>;
 function setLoginTheme(th) {
   const map = { 'win11-light': 'light', 'win11-dark': 'dark', light: 'light', mid: 'mid', dark: 'dark' };
   const norm = map[th] || 'dark';
@@ -172,21 +283,47 @@ function setLoginLang(l) {
   document.getElementById('btn-lang-fr').classList.toggle('active', lang === 'fr');
   document.getElementById('btn-lang-en').classList.toggle('active', lang === 'en');
   document.getElementById('btn-lang-es').classList.toggle('active', lang === 'es');
+  const idleEl = document.getElementById('lbl-idle-msg');
+  if (IS_2FA_STEP) {
+    const inp2 = document.getElementById('inp-2fa');
+    const sub2 = document.getElementById('btn-sub-2fa');
+    const can2 = document.getElementById('btn-cancel-2fa');
+    if (lang === 'en') {
+      document.getElementById('lbl-sub').textContent = 'Two-Factor Authentication (2FA) • ' + PENDING_2FA_USER;
+      if (inp2) inp2.placeholder = '6-digit code or recovery code';
+      if (sub2) sub2.textContent = 'Verify Code';
+      if (can2) can2.textContent = '← Back to login';
+    } else if (lang === 'es') {
+      document.getElementById('lbl-sub').textContent = 'Autenticación en dos pasos (2FA) • ' + PENDING_2FA_USER;
+      if (inp2) inp2.placeholder = 'Código de 6 dígitos o recuperación';
+      if (sub2) sub2.textContent = 'Verificar código';
+      if (can2) can2.textContent = '← Volver';
+    } else {
+      document.getElementById('lbl-sub').textContent = 'Double authentification (2FA) • ' + PENDING_2FA_USER;
+      if (inp2) inp2.placeholder = 'Code 2FA (6 chiffres) ou code de secours';
+      if (sub2) sub2.textContent = 'Vérifier le code';
+      if (can2) can2.textContent = '← Retour';
+    }
+    return;
+  }
   if (lang === 'en') {
     document.getElementById('lbl-sub').textContent = 'Desktop & Network File Explorer • Samba Account';
     document.getElementById('inp-u').placeholder = 'Samba username';
     document.getElementById('inp-p').placeholder = 'Password';
     document.getElementById('btn-sub').textContent = 'Sign in';
+    if (idleEl) idleEl.textContent = '⏱️ Signed out automatically due to inactivity.';
   } else if (lang === 'es') {
     document.getElementById('lbl-sub').textContent = 'Escritorio y Explorador de red • Cuenta Samba';
     document.getElementById('inp-u').placeholder = 'Usuario Samba';
     document.getElementById('inp-p').placeholder = 'Contraseña';
     document.getElementById('btn-sub').textContent = 'Iniciar sesión';
+    if (idleEl) idleEl.textContent = '⏱️ Sesión cerrada automáticamente por inactividad.';
   } else {
     document.getElementById('lbl-sub').textContent = 'Bureau & Explorateur réseau • Compte Samba';
     document.getElementById('inp-u').placeholder = "Nom d'utilisateur Samba";
     document.getElementById('inp-p').placeholder = 'Mot de passe';
     document.getElementById('btn-sub').textContent = 'Se connecter';
+    if (idleEl) idleEl.textContent = '⏱️ Déconnecté automatiquement suite à une inactivité.';
   }
 }
 setLoginTheme(localStorage.getItem('win_explorer_theme') || 'dark');
@@ -308,6 +445,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && str_starts_with($_POST['action'] ??
 
 $flash = $_SESSION['flash'] ?? null;
 unset($_SESSION['flash']);
+$force_2fa_setup = !empty($_SESSION['force_2fa_setup']);
 $csrf_token = (string)$_SESSION['csrf'];
 @session_write_close();
 
@@ -775,6 +913,11 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
     </div>
 
     <div class="settings-section" style="margin-top:14px">
+      <h4>🔐 <span data-i18n="set_2fa_title">Double authentification (2FA / Authenticator)</span></h4>
+      <div class="settings-2fa-box"><small style="color:var(--win-muted)">...</small></div>
+    </div>
+
+    <div class="settings-section" style="margin-top:14px">
       <h4>🔒 <span data-i18n="set_wg_title">Mon VPN WireGuard (Accès distant sécurisé)</span></h4>
       <div class="settings-wg-box"><small style="color:var(--win-muted)">...</small></div>
     </div>
@@ -797,6 +940,7 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
     <button type="button" class="admin-tab-btn" data-atab="monitoring">📊 <span data-i18n="tab_monitoring">Monitoring</span></button>
     <button type="button" class="admin-tab-btn" data-atab="firewall">🔥 <span data-i18n="tab_firewall">Firewall</span></button>
     <button type="button" class="admin-tab-btn" data-atab="firefox">🦊 <span data-i18n="tab_firefox">Firefox</span></button>
+    <button type="button" class="admin-tab-btn" data-atab="security">🔐 <span data-i18n="tab_security">Sécurité</span></button>
     <div style="margin-left:auto;display:flex;align-items:center;gap:6px">
       <span class="tag admin-ver-badge" style="margin:0">v<?= htmlspecialchars($app_version) ?></span>
       <button type="button" class="cmd-btn admin-chk-upd-btn" title="Check for updates">☁️ <span data-i18n="adm_upd_btn">MAJ</span></button>
@@ -896,6 +1040,8 @@ const CUR_USER = <?= json_encode($cur_user, $jsonFlags) ?>;
 const HOSTNAME = <?= json_encode($hostname, $jsonFlags) ?>;
 const DEFAULT_LANG = <?= json_encode(DEFAULT_UI_LANG, $jsonFlags) ?>;
 const IS_ADMIN = <?= json_encode($is_admin, $jsonFlags) ?>;
+const SESSION_IDLE_MIN = <?= json_encode($session_idle_min, $jsonFlags) ?>;
+const FORCE_2FA_SETUP = <?= json_encode($force_2fa_setup, $jsonFlags) ?>;
 const INITIAL_FDATA = <?= json_encode($fdata, $jsonFlags) ?>;
 let adminStatusData = <?= json_encode($data, $jsonFlags) ?>;
 const QUOTA_PRESETS = [[0,'∞'],[5,'5 GB'],[10,'10 GB'],[25,'25 GB'],[50,'50 GB'],[100,'100 GB'],[250,'250 GB'],[500,'500 GB']];

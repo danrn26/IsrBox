@@ -526,6 +526,54 @@ if ($sub === 'add_user') {
         [$rc, $msg] = call_mgr(['--api-firefox-reset-usage', $u]);
         $okMsg = 'Daily Firefox usage reset / Compteur journalier Firefox réinitialisé.';
     }
+} elseif ($sub === 'sec_set_settings') {
+    $payload = [
+        'require_2fa_admins' => !empty($_POST['sec_require_2fa_admins']),
+        'require_2fa_all' => !empty($_POST['sec_require_2fa_all']),
+        'session_idle_timeout_min' => max(0, min(1440, (int)($_POST['sec_idle_min'] ?? 60))),
+        'hsts_enabled' => !empty($_POST['sec_hsts']),
+        'fail2ban_enabled' => !empty($_POST['sec_f2b_enabled']),
+        'fail2ban_maxretry' => max(2, min(20, (int)($_POST['sec_f2b_maxretry'] ?? 5))),
+        'fail2ban_findtime_min' => max(1, min(1440, (int)($_POST['sec_f2b_findtime'] ?? 15))),
+        'fail2ban_bantime_min' => max(5, min(43200, (int)($_POST['sec_f2b_bantime'] ?? 60))),
+        'fail2ban_protect_ssh' => !empty($_POST['sec_f2b_ssh']),
+        'trust_proxy_headers' => !empty($_POST['sec_trust_proxy']),
+    ];
+    set_time_limit(240);
+    [$rc, $msg] = call_mgr(['--api-sec-set-settings', json_encode($payload, JSON_UNESCAPED_UNICODE)], 240);
+    $okMsg = 'Security settings saved & applied / Paramètres de sécurité enregistrés et appliqués.';
+} elseif ($sub === 'sec_apply_hardening') {
+    $hsts = !empty($_POST['sec_hsts']) ? '1' : '0';
+    [$rc, $msg] = call_mgr(['--api-sec-apply-hardening', $hsts], 60);
+    $okMsg = 'Apache TLS & headers hardened / Durcissement Apache TLS appliqué.';
+} elseif ($sub === 'sec_letsencrypt') {
+    $dom = trim((string)($_POST['le_domain'] ?? ''));
+    $em = trim((string)($_POST['le_email'] ?? ''));
+    $mode = in_array(($_POST['le_mode'] ?? 'standalone'), ['standalone', 'webroot'], true) ? (string)$_POST['le_mode'] : 'standalone';
+    if ($dom === '' || $em === '') {
+        $msg = 'Domain and email are required.';
+    } else {
+        set_time_limit(300);
+        [$rc, $msg] = call_mgr(['--api-sec-letsencrypt', $dom, $em, $mode], 300);
+        $okMsg = "Let's Encrypt SSL certificate active for {$dom} / Certificat SSL Let's Encrypt activé.";
+    }
+} elseif ($sub === 'sec_f2b_unban') {
+    $jail = trim((string)($_POST['jail'] ?? ''));
+    $ip = trim((string)($_POST['ip'] ?? ''));
+    if (!in_array($jail, ['isrbox-auth', 'sshd'], true) || filter_var($ip, FILTER_VALIDATE_IP) === false) {
+        $msg = 'Invalid jail or IP address.';
+    } else {
+        [$rc, $msg] = call_mgr(['--api-sec-f2b-unban', $jail, $ip], 20);
+        $okMsg = "IP {$ip} unbanned / IP {$ip} débannie.";
+    }
+} elseif ($sub === 'sec_2fa_reset_user') {
+    $u = sanitize_username((string)($_POST['user'] ?? ''));
+    if ($u === '') {
+        $msg = 'Invalid username.';
+    } else {
+        [$rc, $msg] = call_mgr(['--api-sec-2fa-admin-reset', $u], 20);
+        $okMsg = "2FA reset for {$u} / 2FA réinitialisée pour {$u}.";
+    }
 }
 
 $statusObj = null;
