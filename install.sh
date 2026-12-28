@@ -18,9 +18,9 @@ echo "============================================================"
 echo ""
 
 # Lecture interactive compatible avec "curl ... | sudo bash"
-read -rp "Default UI language [en/fr] (default: en): " UI_LANG < /dev/tty || UI_LANG="en"
+read -rp "Default UI language [en/fr/es] (default: en): " UI_LANG < /dev/tty || UI_LANG="en"
 UI_LANG="${UI_LANG:-en}"
-[[ "$UI_LANG" != "fr" ]] && UI_LANG="en"
+[[ "$UI_LANG" != "fr" && "$UI_LANG" != "es" ]] && UI_LANG="en"
 
 read -rp "First admin username (default: admin): " ADMIN_USER < /dev/tty || ADMIN_USER="admin"
 ADMIN_USER="${ADMIN_USER:-admin}"

@@ -1,8 +1,11 @@
 /* Shared utilities for Notepad Pro & EPUB Studio */
 (function () {
-  function tr(en, fr) {
+  function tr(en, fr, es) {
+    if (typeof window.i18nTri === 'function') return window.i18nTri(en, fr, es);
     const l = (typeof currentLang !== 'undefined' ? currentLang : (localStorage.getItem('win_ui_lang') || 'en'));
-    return l === 'fr' ? fr : en;
+    if (l === 'fr') return fr;
+    if (l === 'es') return es || en;
+    return en;
   }
 
   window.isEpubFile = function (name) {
@@ -418,7 +421,8 @@
           const suggested = suggestUniqueFilename(fname, existingFiles);
           warnEl.textContent = tr(
             `⚠️ "${fname}" already exists here. Suggested name: "${suggested}" (or keep the original name and click Save again to overwrite).`,
-            `⚠️ « ${fname} » existe déjà dans ce dossier. Nom proposé : « ${suggested} » (ou conservez le nom d'origine et cliquez à nouveau sur Enregistrer pour remplacer).`
+            `⚠️ « ${fname} » existe déjà dans ce dossier. Nom proposé : « ${suggested} » (ou conservez le nom d'origine et cliquez à nouveau sur Enregistrer pour remplacer).`,
+            `⚠️ «${fname}» ya existe en esta carpeta. Nombre sugerido: «${suggested}» (o mantén el nombre original y haz clic en Guardar de nuevo para sobrescribir).`
           );
           warnEl.style.display = 'block';
           overwriteConfirmedFor = fname.toLowerCase();

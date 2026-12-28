@@ -1,7 +1,7 @@
 /* Dedicated EPUB Studio Application — Full-Featured EPUB 3 Authoring & Publishing Suite */
 (function () {
   const U = () => window.EditorUtils;
-  const epT = (en, fr) => U().t(en, fr);
+  const epT = (en, fr, es) => U().t(en, fr, es);
 
   const BASE_EDITORIAL_CSS = `
 .scene-break { text-align: center; margin: 1.6em 0; letter-spacing: 0.45em; color: #666; }
@@ -199,14 +199,14 @@ p { text-indent: 1.1em; margin: 0.45em 0; }` + BASE_EDITORIAL_CSS
       book.chapters.forEach((ch, idx) => {
         const plain = U().stripHtmlToText(ch.html);
         if (!String(ch.title || '').trim()) {
-          issues.push({ level: 'warn', msg: epT(`Chapter ${idx + 1} has no title.`, `Le chapitre ${idx + 1} n'a pas de titre.`), tab: 'chapters', chIdx: idx });
+          issues.push({ level: 'warn', msg: epT(`Chapter ${idx + 1} has no title.`, `Le chapitre ${idx + 1} n'a pas de titre.`, `El capítulo ${idx + 1} no tiene título.`), tab: 'chapters', chIdx: idx });
         }
         if (!plain && !/<img\b/i.test(ch.html || '')) {
-          issues.push({ level: 'warn', msg: epT(`Chapter ${idx + 1} ("${ch.title}") is empty.`, `Le chapitre ${idx + 1} (« ${ch.title} ») est vide.`), tab: 'chapters', chIdx: idx });
+          issues.push({ level: 'warn', msg: epT(`Chapter ${idx + 1} ("${ch.title}") is empty.`, `Le chapitre ${idx + 1} (« ${ch.title} ») est vide.`, `El capítulo ${idx + 1} («${ch.title}») está vacío.`), tab: 'chapters', chIdx: idx });
         }
         // Check empty/broken img src
         if (/<img\b[^>]*src=["']\s*["']/i.test(ch.html || '')) {
-          issues.push({ level: 'err', msg: epT(`Chapter ${idx + 1} contains an image with an empty src.`, `Le chapitre ${idx + 1} contient une image sans source.`), tab: 'chapters', chIdx: idx });
+          issues.push({ level: 'err', msg: epT(`Chapter ${idx + 1} contains an image with an empty src.`, `Le chapitre ${idx + 1} contient une image sans source.`, `El capítulo ${idx + 1} contiene una imagen sin origen (src).`), tab: 'chapters', chIdx: idx });
         }
       });
     }
@@ -624,11 +624,11 @@ ${bodySec}
         showToast(epT('No chapter headings found (use H1/H2 or "Chapter 1" / "Chapitre 1").', 'Aucun titre de chapitre détecté (utilisez H1/H2 ou « Chapitre 1 »).'), 'err');
         return;
       }
-      if (!confirm(epT(`Split into ${parts.length} chapters?`, `Découper en ${parts.length} chapitres ?`))) return;
+      if (!confirm(epT(`Split into ${parts.length} chapters?`, `Découper en ${parts.length} chapitres ?`, `¿Dividir en ${parts.length} capítulos?`))) return;
       state.book.chapters.splice(state.curCh, 1, ...parts);
       state.dirty = true;
       loadChapterToEditor(state.curCh);
-      showToast(epT(`Split into ${parts.length} chapters!`, `Découpé en ${parts.length} chapitres !`), 'ok');
+      showToast(epT(`Split into ${parts.length} chapters!`, `Découpé en ${parts.length} chapitres !`, `¡Dividido en ${parts.length} capítulos!`), 'ok');
     }
 
     function splitChapterAtCursor() {
@@ -1146,7 +1146,7 @@ ${bodySec}
           });
           btn.disabled = false; btn.textContent = origTxt;
           if (!res.ok) { showAjaxError(res.error || 'Conversion error'); return; }
-          showToast(epT(`Converted & saved: ${res.name}`, `Converti & enregistré : ${res.name}`), 'ok');
+          showToast(epT(`Converted & saved: ${res.name}`, `Converti & enregistré : ${res.name}`, `Convertido y guardado: ${res.name}`), 'ok');
           if (typeof reloadAllExplorerWindows === 'function') reloadAllExplorerWindows();
           window.location.href = `/?share=${encodeURIComponent(state.share || 'home')}&download_file=${encodeURIComponent(res.rel)}`;
         });
@@ -1177,7 +1177,7 @@ ${bodySec}
               pathInp.value = res.name || (f.name.replace(/\.[^.]+$/, '') + '.epub');
               state.sideTab = 'chapters';
               loadChapterToEditor(0);
-              showToast(epT(`Imported "${f.name}" as EPUB!`, `« ${f.name} » importé en EPUB !`), 'ok');
+              showToast(epT(`Imported "${f.name}" as EPUB!`, `« ${f.name} » importé en EPUB !`, `¡«${f.name}» importado como EPUB!`), 'ok');
             }
           } catch (err) {
             showAjaxError('Network error during import');
@@ -1315,7 +1315,7 @@ ${bodySec}
       const txt = (state.viewMode === 'xhtml' ? U().stripHtmlToText(xhtmlEl.value) : richEl.innerText).trim();
       if (!txt) return;
       const u = new SpeechSynthesisUtterance(txt.slice(0, 15000));
-      u.lang = state.book.metadata.language || (langVal === 'fr' ? 'fr-FR' : 'en-US');
+      u.lang = state.book.metadata.language || (typeof getUILocale === 'function' ? getUILocale() : (langVal === 'fr' ? 'fr-FR' : langVal === 'es' ? 'es-ES' : 'en-US'));
       u.onend = () => { state.speaking = false; speakBtn.textContent = '🔊'; };
       state.speaking = true;
       speakBtn.textContent = '⏹️';
@@ -1369,7 +1369,7 @@ ${bodySec}
       state.dirty = true;
       loadChapterToEditor(state.curCh);
       findInfo.textContent = `${count} ${epT('replaced', 'remplacé(s)')}`;
-      showToast(epT(`Replaced ${count} occurrence(s).`, `${count} occurrence(s) remplacée(s).`), 'ok');
+      showToast(epT(`Replaced ${count} occurrence(s).`, `${count} occurrence(s) remplacée(s).`, `${count} coincidencia(s) reemplazada(s).`), 'ok');
     };
 
     // Editorial WYSIWYG bindings

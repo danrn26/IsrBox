@@ -66,10 +66,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'login
 
     if (count($rl) >= 5) {
         if ($rl_fp) { @flock($rl_fp, LOCK_UN); @fclose($rl_fp); }
-        $login_err = 'Too many failed attempts. Please wait 15 minutes. / Trop de tentatives, patientez 15 min.';
+        $login_err = 'Too many failed attempts (15 min) / Trop de tentatives (15 min) / Demasiados intentos (15 min).';
     } elseif (!hash_equals($_SESSION['csrf'], $_POST['csrf'] ?? '')) {
         if ($rl_fp) { @flock($rl_fp, LOCK_UN); @fclose($rl_fp); }
-        $login_err = 'Session expired / Session expirée.';
+        $login_err = 'Session expired / Session expirée / Sesión caducada.';
     } else {
         $u = trim($_POST['username'] ?? '');
         $p = $_POST['password'] ?? '';
@@ -129,6 +129,7 @@ if (empty($_SESSION['smb_user'])) {
     <div class="lang-switch-top">
       <button type="button" id="btn-lang-fr" class="lang-pill" onclick="setLoginLang('fr')">FR</button>
       <button type="button" id="btn-lang-en" class="lang-pill" onclick="setLoginLang('en')">EN</button>
+      <button type="button" id="btn-lang-es" class="lang-pill" onclick="setLoginLang('es')">ES</button>
     </div>
     <div class="avatar">📁</div>
     <h1><?= htmlspecialchars($hostname) ?></h1>
@@ -161,14 +162,23 @@ function setLoginTheme(th) {
   } catch (e) {}
 })();
 function setLoginLang(l) {
-  localStorage.setItem('win_ui_lang', l);
-  document.getElementById('btn-lang-fr').classList.toggle('active', l === 'fr');
-  document.getElementById('btn-lang-en').classList.toggle('active', l === 'en');
-  if (l === 'en') {
+  const valid = ['fr', 'en', 'es'];
+  const lang = valid.includes(l) ? l : 'en';
+  localStorage.setItem('win_ui_lang', lang);
+  document.documentElement.setAttribute('lang', lang);
+  document.getElementById('btn-lang-fr').classList.toggle('active', lang === 'fr');
+  document.getElementById('btn-lang-en').classList.toggle('active', lang === 'en');
+  document.getElementById('btn-lang-es').classList.toggle('active', lang === 'es');
+  if (lang === 'en') {
     document.getElementById('lbl-sub').textContent = 'Desktop & Network File Explorer • Samba Account';
     document.getElementById('inp-u').placeholder = 'Samba username';
     document.getElementById('inp-p').placeholder = 'Password';
     document.getElementById('btn-sub').textContent = 'Sign in';
+  } else if (lang === 'es') {
+    document.getElementById('lbl-sub').textContent = 'Escritorio y Explorador de red • Cuenta Samba';
+    document.getElementById('inp-u').placeholder = 'Usuario Samba';
+    document.getElementById('inp-p').placeholder = 'Contraseña';
+    document.getElementById('btn-sub').textContent = 'Iniciar sesión';
   } else {
     document.getElementById('lbl-sub').textContent = 'Bureau & Explorateur réseau • Compte Samba';
     document.getElementById('inp-u').placeholder = "Nom d'utilisateur Samba";
@@ -642,13 +652,16 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
   <div class="admin-pad">
     <div class="settings-grid">
       <div class="settings-section">
-        <h4>🌐 <span data-i18n="set_lang_title">Langue de l'interface / Language</span></h4>
-        <div class="theme-cards" style="grid-template-columns:1fr 1fr; margin-bottom:14px">
+        <h4>🌐 <span data-i18n="set_lang_title">Langue de l'interface</span></h4>
+        <div class="theme-cards" style="grid-template-columns:repeat(3, 1fr); margin-bottom:14px">
           <button type="button" class="theme-card-btn" data-set-lang="fr" onclick="setUILanguage('fr')">
             <span>🇫🇷 Français</span>
           </button>
           <button type="button" class="theme-card-btn" data-set-lang="en" onclick="setUILanguage('en')">
             <span>🇬🇧 English</span>
+          </button>
+          <button type="button" class="theme-card-btn" data-set-lang="es" onclick="setUILanguage('es')">
+            <span>🇪🇸 Español</span>
           </button>
         </div>
 
@@ -879,7 +892,7 @@ function escHtml(s) {
 function updateClock() {
   const d = new Date();
   const lang = typeof currentLang !== 'undefined' ? currentLang : (DEFAULT_LANG || 'en');
-  const locale = lang === 'en' ? 'en-GB' : 'fr-FR';
+  const locale = (typeof getUILocale === 'function') ? getUILocale() : (lang === 'fr' ? 'fr-FR' : lang === 'es' ? 'es-ES' : 'en-GB');
   const tStr = d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
   const dStr = d.toLocaleDateString(locale);
   const el = document.getElementById('taskbar-clock');

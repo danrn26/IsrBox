@@ -1,7 +1,7 @@
 /* Dedicated Notepad Pro Application — Multi-tab Code, Markdown & Rich Text Editor */
 (function () {
   const U = () => window.EditorUtils;
-  const npT = (en, fr) => U().t(en, fr);
+  const npT = (en, fr, es) => U().t(en, fr, es);
 
   const LANG_MAP = {
     txt: 'Plain Text', md: 'Markdown', markdown: 'Markdown', json: 'JSON',
@@ -28,7 +28,8 @@
         mode: 'md',
         content: npT(
           `# Meeting Notes — ${today}\n\n**Participants:** \n**Agenda:** \n\n## Key Points\n- \n- \n\n## Action Items\n- [ ] Task 1 (@owner)\n- [ ] Task 2 (@owner)\n\n## Next Steps\n`,
-          `# Compte-rendu de réunion — ${today}\n\n**Participants :** \n**Ordre du jour :** \n\n## Points clés\n- \n- \n\n## Actions à mener\n- [ ] Tâche 1 (@responsable)\n- [ ] Tâche 2 (@responsable)\n\n## Prochaines étapes\n`
+          `# Compte-rendu de réunion — ${today}\n\n**Participants :** \n**Ordre du jour :** \n\n## Points clés\n- \n- \n\n## Actions à mener\n- [ ] Tâche 1 (@responsable)\n- [ ] Tâche 2 (@responsable)\n\n## Prochaines étapes\n`,
+          `# Acta de reunión — ${today}\n\n**Participantes:** \n**Orden del día:** \n\n## Puntos clave\n- \n- \n\n## Tareas pendientes\n- [ ] Tarea 1 (@responsable)\n- [ ] Tarea 2 (@responsable)\n\n## Próximos pasos\n`
         )
       },
       todo: {
@@ -36,7 +37,8 @@
         mode: 'md',
         content: npT(
           `# Checklist — ${today}\n\n## High Priority\n- [ ] \n- [ ] \n\n## In Progress\n- [ ] \n\n## Completed\n- [x] Created checklist\n`,
-          `# Liste de tâches — ${today}\n\n## Prioritaire\n- [ ] \n- [ ] \n\n## En cours\n- [ ] \n\n## Terminé\n- [x] Liste créée\n`
+          `# Liste de tâches — ${today}\n\n## Prioritaire\n- [ ] \n- [ ] \n\n## En cours\n- [ ] \n\n## Terminé\n- [x] Liste créée\n`,
+          `# Lista de tareas — ${today}\n\n## Alta prioridad\n- [ ] \n- [ ] \n\n## En curso\n- [ ] \n\n## Completado\n- [x] Lista creada\n`
         )
       },
       readme: {
@@ -516,7 +518,11 @@
       const idx = ctrl.tabs.findIndex(t => t.id === tid);
       if (idx === -1) return;
       const tab = ctrl.tabs[idx];
-      if (tab.dirty && !confirm(npT(`Close "${tab.name}" without saving changes?`, `Fermer « ${tab.name} » sans enregistrer les modifications ?`))) {
+      if (tab.dirty && !confirm(npT(
+        `Close "${tab.name}" without saving changes?`,
+        `Fermer « ${tab.name} » sans enregistrer les modifications ?`,
+        `¿Cerrar «${tab.name}» sin guardar los cambios?`
+      ))) {
         return;
       }
       ctrl.tabs.splice(idx, 1);
@@ -817,7 +823,7 @@
       const tab = getActiveTab();
       if (!tab || tab.mode === 'rich') return;
       const maxLn = plainEl.value.split('\n').length;
-      const ans = prompt(npT(`Go to line (1 - ${maxLn}):`, `Aller à la ligne (1 - ${maxLn}) :`), '1');
+      const ans = prompt(npT(`Go to line (1 - ${maxLn}):`, `Aller à la ligne (1 - ${maxLn}) :`, `Ir a la línea (1 - ${maxLn}):`), '1');
       if (!ans) return;
       const targetLn = Math.max(1, Math.min(maxLn, parseInt(ans, 10) || 1));
       const lines = plainEl.value.split('\n');
@@ -890,7 +896,7 @@
       const txt = (tab && tab.mode === 'rich' ? richEl.innerText : plainEl.value).trim();
       if (!txt) return;
       const u = new SpeechSynthesisUtterance(txt.slice(0, 15000));
-      u.lang = langVal === 'fr' ? 'fr-FR' : 'en-US';
+      u.lang = (typeof getUILocale === 'function') ? getUILocale() : (langVal === 'fr' ? 'fr-FR' : langVal === 'es' ? 'es-ES' : 'en-US');
       u.onend = () => { ctrl.speaking = false; speakBtn.textContent = '🔊'; };
       ctrl.speaking = true;
       speakBtn.textContent = '⏹️';
@@ -935,7 +941,7 @@
         const m = richEl.innerHTML.match(rx);
         richEl.innerHTML = richEl.innerHTML.replace(rx, replIn.value);
         tab.richHtml = richEl.innerHTML;
-        showToast(npT(`Replaced ${m ? m.length : 0} occurrence(s).`, `${m ? m.length : 0} occurrence(s) remplacée(s).`), 'ok');
+        showToast(npT(`Replaced ${m ? m.length : 0} occurrence(s).`, `${m ? m.length : 0} occurrence(s) remplacée(s).`, `${m ? m.length : 0} coincidencia(s) reemplazada(s).`), 'ok');
       } else {
         const m = plainEl.value.match(rx);
         plainEl.value = plainEl.value.replace(rx, replIn.value);
@@ -943,7 +949,7 @@
         updateGutter();
         if (tab.mode === 'md') renderMdPreview();
         runFindScan();
-        showToast(npT(`Replaced ${m ? m.length : 0} occurrence(s).`, `${m ? m.length : 0} occurrence(s) remplacée(s).`), 'ok');
+        showToast(npT(`Replaced ${m ? m.length : 0} occurrence(s).`, `${m ? m.length : 0} occurrence(s) remplacée(s).`, `${m ? m.length : 0} coincidencia(s) reemplazada(s).`), 'ok');
       }
       tab.dirty = true;
       updateCursorAndStats();

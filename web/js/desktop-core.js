@@ -283,7 +283,7 @@ function renderDesktopShortcuts() {
     const ico = getFileIcon(sc.name, sc.is_dir);
 
     el.innerHTML = `
-      <button type="button" class="d-del-btn" title="Supprimer le raccourci">×</button>
+      <button type="button" class="d-del-btn" title="${escHtml(t('del_shortcut'))}">×</button>
       <span class="d-ico">${ico}<span class="d-shortcut-badge">↗</span></span>
       <span class="d-lbl">${escHtml(sc.name)}</span>
     `;
@@ -689,7 +689,7 @@ function showWgConfigModal(wgData) {
 
 function copyWgModalConf() {
   const txt = document.getElementById('wg-qr-conf').textContent;
-  navigator.clipboard?.writeText(txt).then(() => showToast('Config copied / Copiée', 'ok'));
+  navigator.clipboard?.writeText(txt).then(() => showToast(t('wg_copied'), 'ok'));
 }
 
 /* ==================== UNIFIED ADMIN HUB (AJAX, PERSISTENT WINDOW) ==================== */
@@ -706,14 +706,14 @@ async function runAppUpdate(meta) {
     const r = await fetch('/', { method: 'POST', body: fd });
     const j = await r.json();
     if (j.ok) {
-      showToast(j.message || 'Mise à jour installée !', 'ok');
+      showToast(j.message || t('upd_installed'), 'ok');
       setTimeout(() => window.location.reload(), 2500);
     } else {
-      showToast(j.error || 'Erreur mise à jour', 'err');
+      showToast(j.error || t('upd_failed'), 'err');
       if (busy) busy.style.display = 'none';
     }
   } catch (e) {
-    showToast('Redémarrage du service en cours...', 'ok');
+    showToast(t('upd_restarting'), 'ok');
     setTimeout(() => window.location.reload(), 3000);
   }
 }
@@ -746,7 +746,7 @@ async function submitAdminAction(payloadObj) {
     if (meta) renderAdminHub(meta);
     reloadAllExplorerWindows();
   } catch (e) {
-    showToast('Network error', 'err');
+    showToast(t('err_network'), 'err');
   } finally {
     if (busy) busy.style.display = 'none';
   }
@@ -1965,7 +1965,7 @@ function handleWallpaperFile(files) {
   if (!files || !files.length) return;
   const file = files[0];
   if (!file.type || !file.type.startsWith('image/')) {
-    showAjaxError('Invalid image file.');
+    showAjaxError(t('wp_invalid_img'));
     return;
   }
   const reader = new FileReader();
@@ -1993,7 +1993,7 @@ function handleWallpaperFile(files) {
         setDesktopWallpaper('custom', reader.result, file.name);
       }
     };
-    img.onerror = () => showAjaxError('Unable to decode image.');
+    img.onerror = () => showAjaxError(t('wp_decode_err'));
     img.src = reader.result;
   };
   reader.readAsDataURL(file);
@@ -2097,8 +2097,9 @@ function showAjaxError(msg) {
   showToast(msg, 'err');
 }
 function formatBytes(bytes) {
-  if (!bytes || bytes <= 0) return '0 o';
-  const units = ['o', 'Ko', 'Mo', 'Go', 'To'];
+  const isFr = typeof currentLang !== 'undefined' && currentLang === 'fr';
+  const units = isFr ? ['o', 'Ko', 'Mo', 'Go', 'To'] : ['B', 'KB', 'MB', 'GB', 'TB'];
+  if (!bytes || bytes <= 0) return '0 ' + units[0];
   const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
   const val = bytes / Math.pow(1024, i);
   return (i === 0 ? val : val.toFixed(1)) + ' ' + units[i];

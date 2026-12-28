@@ -144,7 +144,7 @@ function renderAdminHub(meta) {
             <form onsubmit="handleAdminForm(event, this)" class="act-row">
               <input type="hidden" name="sub_action" value="passwd">
               <input type="hidden" name="user" value="${escHtml(u.name)}">
-              <input type="password" name="pass" placeholder="New password" required class="w-pass">
+              <input type="password" name="pass" placeholder="${escHtml(t('lbl_new_pass'))}" required class="w-pass">
               <button type="submit" class="btn-win">${escHtml(t('btn_save'))}</button>
             </form>
           </div>
@@ -167,8 +167,8 @@ function renderAdminHub(meta) {
         <div class="card-header"><h2>${escHtml(t('adm_users_h'))}</h2></div>
         <form onsubmit="handleAdminForm(event, this)" class="add-bar">
           <input type="hidden" name="sub_action" value="add_user">
-          <input type="text" name="user" placeholder="Username" required pattern="[a-zA-Z0-9._-]+">
-          <input type="password" name="pass" placeholder="Password" required>
+          <input type="text" name="user" placeholder="${escHtml(t('ph_username'))}" required pattern="[a-zA-Z0-9._-]+">
+          <input type="password" name="pass" placeholder="${escHtml(t('ph_password'))}" required>
           <input type="number" name="quota" placeholder="GB" min="0" value="0">
           <button type="submit" class="btn-win">${escHtml(t('btn_add'))}</button>
         </form>
@@ -249,7 +249,7 @@ function renderAdminHub(meta) {
         <div class="card-header"><h2>${escHtml(t('adm_groups_h'))}</h2></div>
         <form onsubmit="handleAdminForm(event, this)" class="add-bar group-bar">
           <input type="hidden" name="sub_action" value="add_group">
-          <input type="text" name="group" placeholder="Group name" required pattern="[a-zA-Z0-9_-]+">
+          <input type="text" name="group" placeholder="${escHtml(t('ph_group_name'))}" required pattern="[a-zA-Z0-9_-]+">
           <input type="number" name="quota" placeholder="GB" min="0" value="0">
           <button type="submit" class="btn-win">${escHtml(t('btn_create'))}</button>
         </form>
@@ -261,7 +261,7 @@ function renderAdminHub(meta) {
       </div>`;
   } else if (tab === 'backups') {
     const curDays = (d.schedule?.days || '*') === '*' ? WEEK_DAYS.map(x => x[0]) : String(d.schedule.days).split(',');
-    const dayChecks = WEEK_DAYS.map(([en, lbl]) => `<label class="day-chk"><input type="checkbox" name="sched_days[]" value="${en}" ${curDays.includes(en) ? 'checked' : ''}> ${lbl}</label>`).join('');
+    const dayChecks = WEEK_DAYS.map(([en]) => `<label class="day-chk"><input type="checkbox" name="sched_days[]" value="${en}" ${curDays.includes(en) ? 'checked' : ''}> ${escHtml(t('day_' + en.toLowerCase()))}</label>`).join('');
     const rows = backups.map(bk => {
       const bId = parseInt(bk.id, 10);
       const uList = bk.saved_users || [];
@@ -424,7 +424,7 @@ function renderAdminHub(meta) {
     const splitVal = `${subnet}.0/24`;
     const peerRows = peers.map(p => {
       const online = p.handshake && (Math.floor(Date.now() / 1000) - p.handshake) < 180;
-      const hsTxt = p.handshake ? new Date(p.handshake * 1000).toLocaleTimeString(currentLang === 'en' ? 'en-GB' : 'fr-FR') : '—';
+      const hsTxt = p.handshake ? new Date(p.handshake * 1000).toLocaleTimeString(typeof getUILocale === 'function' ? getUILocale() : 'en-GB') : '—';
       return `<tr>
         <td><strong>${escHtml(p.username)}</strong></td>
         <td><code>${escHtml(p.ip)}</code></td>
@@ -448,7 +448,7 @@ function renderAdminHub(meta) {
               <input type="hidden" name="sub_action" value="wg_internet">
               <input type="hidden" name="user" value="${escHtml(p.username)}">
               <input type="hidden" name="internet" value="${p.internet_access ? '0' : '1'}">
-              <button type="submit" class="btn-win sec" title="Internet via VPN">${p.internet_access ? '🌐 ON' : '🌐 OFF'}</button>
+              <button type="submit" class="btn-win sec" title="${escHtml(t('btn_vpn_inet'))}">${p.internet_access ? '🌐 ON' : '🌐 OFF'}</button>
             </form>
             <form onsubmit="handleAdminForm(event, this)" style="display:inline">
               <input type="hidden" name="sub_action" value="wg_regen">
@@ -636,7 +636,7 @@ async function checkAppUpdate(meta, silent = false) {
       }
     }
   } catch (e) {
-    if (!silent) showToast('Network error', 'err');
+    if (!silent) showToast(t('err_network'), 'err');
   }
 }
 
@@ -654,7 +654,7 @@ async function refreshAdminStatus(meta, opts = {}) {
       showToast(j.error || 'Error', 'err');
     }
   } catch (e) {
-    if (!silent) showToast('Network error', 'err');
+    if (!silent) showToast(t('err_network'), 'err');
   } finally {
     if (busy) busy.style.display = 'none';
   }

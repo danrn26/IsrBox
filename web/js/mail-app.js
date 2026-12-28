@@ -1,7 +1,7 @@
 /* Dedicated IsrMail PIM Suite (Evolution-style Mail, Contacts & Calendar + Unified Configuration + Floating Rich Compose Window) */
 (function () {
   const U = () => window.EditorUtils;
-  const mT = (en, fr) => U().t(en, fr);
+  const mT = (en, fr, es) => U().t(en, fr, es);
 
   const MAIL_PRESETS = {
     gmail: { label: 'Gmail', imap_host: 'imap.gmail.com', imap_port: 993, imap_security: 'ssl', smtp_host: 'smtp.gmail.com', smtp_port: 465, smtp_security: 'ssl', hint: mT('Requires a Google App Password (2FA enabled).', 'Nécessite un mot de passe d\'application Google (2FA activé).') },
@@ -532,7 +532,7 @@
           await loadContacts();
           renderLeftSidebar();
           renderContactsWorkspace();
-          showToast(mT(`Imported ${okCount} contact(s)!`, `${okCount} contact(s) importé(s) !`), 'ok');
+          showToast(mT(`Imported ${okCount} contact(s)!`, `${okCount} contact(s) importé(s) !`, `¡${okCount} contacto(s) importado(s)!`), 'ok');
         };
         sideDynamic.querySelector('.ml-ct-exp-btn').onclick = () => {
           U().downloadBlob(exportContactsVcf(state.contacts), 'isrbox-contacts.vcf', 'text/vcard;charset=utf-8');
@@ -589,7 +589,7 @@
           await loadEvents();
           renderLeftSidebar();
           renderCalendarWorkspace();
-          showToast(mT(`Imported ${okCount} event(s)!`, `${okCount} événement(s) importé(s) !`), 'ok');
+          showToast(mT(`Imported ${okCount} event(s)!`, `${okCount} événement(s) importé(s) !`, `¡${okCount} evento(s) importado(s)!`), 'ok');
         };
         sideDynamic.querySelector('.ml-ev-exp-btn').onclick = () => {
           U().downloadBlob(exportEventsIcs(state.events), 'isrbox-calendar.ics', 'text/calendar;charset=utf-8');
@@ -687,7 +687,7 @@
         if (sendBtn) sendBtn.onclick = () => openComposeWindow({ to: active.email });
         const delBtn = secContacts.querySelector('.ml-ct-delete');
         if (delBtn) delBtn.onclick = async () => {
-          if (!confirm(mT(`Delete "${active.name}"?`, `Supprimer « ${active.name} » ?`))) return;
+          if (!confirm(mT(`Delete "${active.name}"?`, `Supprimer « ${active.name} » ?`, `¿Eliminar «${active.name}»?`))) return;
           const res = await mailApi('contact_delete', { contact_id: active.id });
           if (res.ok) {
             state.activeContactId = null;
@@ -814,14 +814,22 @@
     }
 
     function renderCalendarWorkspace() {
-      const locale = (typeof currentLang !== 'undefined' && currentLang === 'en') ? 'en-US' : 'fr-FR';
+      const locale = (typeof getUILocale === 'function') ? getUILocale() : ((typeof currentLang !== 'undefined' && currentLang === 'en') ? 'en-US' : 'fr-FR');
       const monthDate = new Date(state.calYear, state.calMonth, 1);
       const monthTitle = monthDate.toLocaleDateString(locale, { month: 'long', year: 'numeric' });
       const todayIso = toIsoDate(new Date());
       const visEvents = state.events.filter(ev => state.calCatFilter === 'all' || ev.category === state.calCatFilter);
 
-      const dayNamesMon = locale.startsWith('fr') ? ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'] : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-      const dayNamesSun = locale.startsWith('fr') ? ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'] : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      const dayNamesMon = locale.startsWith('fr')
+        ? ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim']
+        : locale.startsWith('es')
+          ? ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom']
+          : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+      const dayNamesSun = locale.startsWith('fr')
+        ? ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam']
+        : locale.startsWith('es')
+          ? ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb']
+          : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
       const headers = prefs.weekStart === 0 ? dayNamesSun : dayNamesMon;
 
       let bodyHtml = '';
@@ -1059,7 +1067,7 @@
         </div>
         ${cleanRes.blockedRemote > 0 ? `
           <div class="ml-img-shield">
-            <span>🛡️ ${mT(`${cleanRes.blockedRemote} remote image(s) blocked for privacy.`, `${cleanRes.blockedRemote} image(s) distante(s) bloquée(s) par sécurité.`)}</span>
+            <span>🛡️ ${mT(`${cleanRes.blockedRemote} remote image(s) blocked for privacy.`, `${cleanRes.blockedRemote} image(s) distante(s) bloquée(s) par sécurité.`, `${cleanRes.blockedRemote} imagen(es) remota(s) bloqueada(s) por privacidad.`)}</span>
             <button type="button" class="cmd-btn ml-load-imgs">🖼️ ${mT('Load remote images', 'Afficher les images')}</button>
           </div>` : ''}
         ${attHtml}
@@ -1141,7 +1149,7 @@
           const fname = btn.dataset.fn;
           U().openServerFileModal({
             mode: 'save',
-            title: '💾 ' + mT(`Save "${fname}" to IsrBox`, `Enregistrer « ${fname} » sur IsrBox`),
+            title: '💾 ' + mT(`Save "${fname}" to IsrBox`, `Enregistrer « ${fname} » sur IsrBox`, `Guardar «${fname}» en IsrBox`),
             initialShare: 'home',
             initialRel: fname,
             placeholder: fname,
@@ -1150,7 +1158,7 @@
               const relDir = slash >= 0 ? fullRel.slice(0, slash) : '';
               const res = await mailApi('attachment_save_share', { account_id: state.accountId, folder: m.folder, uid: m.uid, part_id: partId, share: sh, rel_dir: relDir });
               if (!res.ok) { showToast(res.error || 'Error', 'err'); return; }
-              showToast(mT(`Saved to ${sh}/${res.rel}`, `Enregistré dans ${sh}/${res.rel}`), 'ok');
+              showToast(mT(`Saved to ${sh}/${res.rel}`, `Enregistré dans ${sh}/${res.rel}`, `Guardado en ${sh}/${res.rel}`), 'ok');
               if (typeof reloadAllExplorerWindows === 'function') reloadAllExplorerWindows();
             }
           });
@@ -1799,7 +1807,7 @@
         const curUnseen = inbox ? (inbox.unseen || 0) : 0;
         if (silent && state.lastInboxUnseen !== null && curUnseen > state.lastInboxUnseen) {
           const diff = curUnseen - state.lastInboxUnseen;
-          showToast(mT(`📧 ${diff} new email(s) received!`, `📧 ${diff} nouveau(x) mail(s) reçu(s) !`), 'ok');
+          showToast(mT(`📧 ${diff} new email(s) received!`, `📧 ${diff} nouveau(x) mail(s) reçu(s) !`, `📧 ¡${diff} nuevo(s) correo(s) recibido(s)!`), 'ok');
         }
         state.lastInboxUnseen = curUnseen;
         if (state.section === 'mail') renderLeftSidebar();
@@ -1917,7 +1925,7 @@
     };
     emptyFolderBtn.onclick = async () => {
       if (!state.accountId) return;
-      if (!confirm(mT(`Permanently empty "${state.folder}"?`, `Vider définitivement « ${state.folder} » ?`))) return;
+      if (!confirm(mT(`Permanently empty "${state.folder}"?`, `Vider définitivement « ${state.folder} » ?`, `¿Vaciar permanentemente «${state.folder}»?`))) return;
       setSyncState('syncing');
       const res = await mailApi('folder_action', { account_id: state.accountId, folder: state.folder, op: 'empty_folder' });
       if (res.ok) { state.currentMsg = null; renderReader(); await loadFolders(true); await loadMessages(true); showToast(mT('Folder emptied!', 'Dossier vidé !'), 'ok'); }
@@ -1935,7 +1943,7 @@
       let target = '';
       if (op === 'move') {
         const names = state.folders.map(f => f.name).join(', ');
-        target = (prompt(mT(`Destination folder (${names}):`, `Dossier de destination (${names}) :`), '') || '').trim();
+        target = (prompt(mT(`Destination folder (${names}):`, `Dossier de destination (${names}) :`, `Carpeta de destino (${names}):`), '') || '').trim();
         if (!target) return;
       }
       setSyncState('syncing');
