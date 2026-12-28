@@ -22,20 +22,28 @@ function mail_decode_json(string $raw): array {
     return is_array($d) ? $d : [];
 }
 
-// GET attachment download
-if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && isset($_GET['download_att'])) {
+// GET attachment or EML download
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && (isset($_GET['download_att']) || isset($_GET['download_eml']))) {
     $accId = (string)(int)($_GET['account_id'] ?? 0);
     $folder = mail_clean($_GET['folder'] ?? 'INBOX', 255) ?: 'INBOX';
     $uid = preg_replace('/[^0-9]/', '', (string)($_GET['uid'] ?? ''));
-    $partId = preg_replace('/[^0-9]/', '', (string)($_GET['part_id'] ?? ''));
-    if ($accId === '0' || $uid === '' || $partId === '') {
-        http_response_code(400);
-        exit('Invalid attachment request');
+    if (isset($_GET['download_eml'])) {
+        if ($accId === '0' || $uid === '') {
+            http_response_code(400);
+            exit('Invalid EML request');
+        }
+        [$rc, $out] = call_mgr(['--api-mail-eml-download', $cur_user, $accId, $folder, $uid]);
+    } else {
+        $partId = preg_replace('/[^0-9]/', '', (string)($_GET['part_id'] ?? ''));
+        if ($accId === '0' || $uid === '' || $partId === '') {
+            http_response_code(400);
+            exit('Invalid attachment request');
+        }
+        [$rc, $out] = call_mgr(['--api-mail-att-download', $cur_user, $accId, $folder, $uid, $partId]);
     }
-    [$rc, $out] = call_mgr(['--api-mail-att-download', $cur_user, $accId, $folder, $uid, $partId]);
     if ($rc !== 0) {
         http_response_code(404);
-        exit(htmlspecialchars($out ?: 'Attachment not found'));
+        exit(htmlspecialchars($out ?: 'File not found'));
     }
     $meta = mail_decode_json($out);
     $staged = (string)($meta['path'] ?? '');
@@ -43,7 +51,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && isset($_GET['download_att
     $ctype = (string)($meta['content_type'] ?? 'application/octet-stream');
     if ($staged === '' || !is_file($staged)) {
         http_response_code(404);
-        exit('Attachment file unavailable');
+        exit('File unavailable');
     }
     header('Content-Type: ' . ($ctype !== '' ? $ctype : 'application/octet-stream'));
     header('X-Content-Type-Options: nosniff');
@@ -72,6 +80,10 @@ if ($act === 'accounts_list') {
     $payload = (string)($_POST['payload'] ?? '{}');
     [$rc, $out] = call_mgr(['--api-mail-test', $cur_user, $payload]);
     api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'autoconfig') {
+    $email = mail_clean($_POST['email'] ?? '', 255);
+    [$rc, $out] = call_mgr(['--api-mail-autoconfig', $email]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
 } elseif ($act === 'folders') {
     $accId = (string)(int)($_POST['account_id'] ?? 0);
     [$rc, $out] = call_mgr(['--api-mail-folders', $cur_user, $accId]);
@@ -80,6 +92,12 @@ if ($act === 'accounts_list') {
     $accId = (string)(int)($_POST['account_id'] ?? 0);
     $name = mail_clean($_POST['folder_name'] ?? '', 120);
     [$rc, $out] = call_mgr(['--api-mail-folder-create', $cur_user, $accId, $name]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'folder_action') {
+    $accId = (string)(int)($_POST['account_id'] ?? 0);
+    $folder = mail_clean($_POST['folder'] ?? 'INBOX', 255) ?: 'INBOX';
+    $op = mail_clean($_POST['op'] ?? '', 32);
+    [$rc, $out] = call_mgr(['--api-mail-folder-action', $cur_user, $accId, $folder, $op]);
     api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
 } elseif ($act === 'messages') {
     $accId = (string)(int)($_POST['account_id'] ?? 0);
@@ -95,6 +113,12 @@ if ($act === 'accounts_list') {
     $folder = mail_clean($_POST['folder'] ?? 'INBOX', 255) ?: 'INBOX';
     $uid = preg_replace('/[^0-9]/', '', (string)($_POST['uid'] ?? ''));
     [$rc, $out] = call_mgr(['--api-mail-read', $cur_user, $accId, $folder, $uid]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'message_raw') {
+    $accId = (string)(int)($_POST['account_id'] ?? 0);
+    $folder = mail_clean($_POST['folder'] ?? 'INBOX', 255) ?: 'INBOX';
+    $uid = preg_replace('/[^0-9]/', '', (string)($_POST['uid'] ?? ''));
+    [$rc, $out] = call_mgr(['--api-mail-raw', $cur_user, $accId, $folder, $uid]);
     api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
 } elseif ($act === 'message_action') {
     $accId = (string)(int)($_POST['account_id'] ?? 0);
@@ -113,6 +137,17 @@ if ($act === 'accounts_list') {
     $relDir = mail_clean($_POST['rel_dir'] ?? '', 512);
     [$rc, $out] = call_mgr(['--api-mail-att-save', $cur_user, $accId, $folder, $uid, $partId, $share, $relDir]);
     api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'contacts_list') {
+    [$rc, $out] = call_mgr(['--api-mail-contacts', $cur_user]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'contact_save') {
+    $payload = (string)($_POST['payload'] ?? '{}');
+    [$rc, $out] = call_mgr(['--api-mail-contact-save', $cur_user, $payload]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'contact_delete') {
+    $cid = (string)(int)($_POST['contact_id'] ?? 0);
+    [$rc, $out] = call_mgr(['--api-mail-contact-del', $cur_user, $cid]);
+    api_json($rc === 0 ? ['ok' => true] : ['ok' => false, 'error' => $out]);
 } elseif ($act === 'send' || $act === 'save_draft') {
     $accId = (string)(int)($_POST['account_id'] ?? 0);
     $payload = (string)($_POST['payload'] ?? '{}');

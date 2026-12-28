@@ -483,6 +483,8 @@ def mail_list_messages(conn, username, account_id, folder="INBOX", page=1, limit
             criteria.append("UNSEEN")
         elif filter_mode == "starred":
             criteria.append("FLAGGED")
+        elif filter_mode == "attachments":
+            criteria.append('HEADER Content-Type "multipart/mixed"')
         if query:
             safe_q = query.replace('"', "").replace("\r", "").replace("\n", "")[:120]
             try:
@@ -511,7 +513,7 @@ def mail_list_messages(conn, username, account_id, folder="INBOX", page=1, limit
             ftyp, fdata = M.uid(
                 "FETCH",
                 uid_seq,
-                "(UID FLAGS RFC822.SIZE BODY.PEEK[HEADER.FIELDS (SUBJECT FROM TO DATE CONTENT-TYPE)])",
+                "(UID FLAGS RFC822.SIZE BODY.PEEK[HEADER.FIELDS (SUBJECT FROM TO DATE CONTENT-TYPE X-PRIORITY IMPORTANCE)])",
             )
             if ftyp == "OK" and fdata:
                 for item in fdata:
@@ -531,6 +533,9 @@ def mail_list_messages(conn, username, account_id, folder="INBOX", page=1, limit
 
                     msg = BytesParser(policy=policy.default).parsebytes(raw_hdrs)
                     ctype = str(msg.get("Content-Type") or "").lower()
+                    xprio = str(msg.get("X-Priority") or "").strip()
+                    imp = str(msg.get("Importance") or "").strip().lower()
+                    high_prio = xprio.startswith(("1", "2")) or imp == "high"
                     messages.append({
                         "uid": uid_str,
                         "subject": _decode_mime_header(msg.get("Subject")) or "(Sans objet)",
@@ -541,6 +546,7 @@ def mail_list_messages(conn, username, account_id, folder="INBOX", page=1, limit
                         "seen": "\\seen" in fl_low,
                         "starred": "\\flagged" in fl_low,
                         "answered": "\\answered" in fl_low,
+                        "high_priority": high_prio,
                         "has_attachments": "multipart/mixed" in ctype or "multipart/related" in ctype,
                     })
                 # Keep newest-first order matching slice_uids
@@ -836,6 +842,13 @@ def mail_send_or_draft(conn, username, account_id, payload_json, staged_files_js
     if in_reply_to:
         msg["In-Reply-To"] = in_reply_to
         msg["References"] = in_reply_to
+    prio = str(d.get("priority") or "normal").strip().lower()
+    if prio == "high":
+        msg["X-Priority"] = "1 (Highest)"
+        msg["Importance"] = "High"
+    elif prio == "low":
+        msg["X-Priority"] = "5 (Lowest)"
+        msg["Importance"] = "Low"
 
     plain_body = body_text or _strip_html(body_html)
     msg.set_content(plain_body or "")
@@ -911,3 +924,270 @@ def mail_send_or_draft(conn, username, account_id, payload_json, staged_files_js
         pass
 
     return {"ok": True, "sent": True, "recipients": len(rcpts)}
+
+
+def _is_public_autoconfig_host(host):
+    """Block private/loopback/link-local targets when fetching external config-v1.1.xml URLs."""
+    import ipaddress
+    h = str(host or "").strip().lower()
+    if not h or h in ("localhost", "localhost.localdomain") or h.endswith(".local"):
+        return False
+    try:
+        infos = socket.getaddrinfo(h, None, proto=socket.IPPROTO_TCP)
+    except Exception:
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        ip_str = info[4][0]
+        try:
+            ip = ipaddress.ip_address(ip_str)
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved:
+                return False
+        except ValueError:
+            return False
+    return True
+
+
+def _map_autoconfig_sec(socket_type):
+    st = str(socket_type or "").strip().upper()
+    if st in ("SSL", "TLS", "SSL/TLS"):
+        return "ssl"
+    if st == "STARTTLS":
+        return "starttls"
+    return "none"
+
+
+def _expand_autoconfig_user(tpl, email_addr):
+    local_part, _, domain = email_addr.partition("@")
+    val = str(tpl or "").strip()
+    if not val:
+        return email_addr
+    return (
+        val.replace("%EMAILADDRESS%", email_addr)
+           .replace("%EMAILLOCALPART%", local_part)
+           .replace("%EMAILDOMAIN%", domain)
+    )
+
+
+def parse_autoconfig_xml(xml_bytes, email_addr):
+    import xml.etree.ElementTree as ET
+    root = ET.fromstring(xml_bytes)
+    provider = root.find(".//emailProvider")
+    if provider is None:
+        return None
+
+    display_name = ""
+    for tag in ("displayShortName", "displayName"):
+        el = provider.find(tag)
+        if el is not None and (el.text or "").strip():
+            display_name = el.text.strip()
+            break
+
+    sec_rank = {"ssl": 0, "starttls": 1, "none": 2}
+
+    def pick_server(tag_name, want_type):
+        cands = []
+        for srv in provider.findall(tag_name):
+            if (srv.attrib.get("type") or "").strip().lower() != want_type:
+                continue
+            host_el = srv.find("hostname")
+            port_el = srv.find("port")
+            sock_el = srv.find("socketType")
+            user_el = srv.find("username")
+            host = (host_el.text or "").strip() if host_el is not None else ""
+            if not host:
+                continue
+            try:
+                port = int((port_el.text or "0").strip()) if port_el is not None else 0
+            except ValueError:
+                port = 0
+            sec = _map_autoconfig_sec(sock_el.text if sock_el is not None else "")
+            user = _expand_autoconfig_user(user_el.text if user_el is not None else "", email_addr)
+            cands.append((sec_rank.get(sec, 3), {"host": host, "port": port, "security": sec, "username": user}))
+        if not cands:
+            return None
+        cands.sort(key=lambda x: x[0])
+        return cands[0][1]
+
+    imap_srv = pick_server("incomingServer", "imap")
+    smtp_srv = pick_server("outgoingServer", "smtp")
+    if not imap_srv and not smtp_srv:
+        return None
+
+    return {
+        "provider_name": display_name,
+        "imap_host": imap_srv["host"] if imap_srv else "",
+        "imap_port": (imap_srv["port"] or (993 if (imap_srv["security"] == "ssl") else 143)) if imap_srv else 993,
+        "imap_security": imap_srv["security"] if imap_srv else "ssl",
+        "smtp_host": smtp_srv["host"] if smtp_srv else "",
+        "smtp_port": (smtp_srv["port"] or (465 if (smtp_srv["security"] == "ssl") else 587)) if smtp_srv else 465,
+        "smtp_security": smtp_srv["security"] if smtp_srv else "ssl",
+        "login_user": (imap_srv["username"] if imap_srv else (smtp_srv["username"] if smtp_srv else email_addr)) or email_addr,
+    }
+
+
+def mail_autoconfig(email_addr):
+    import urllib.request, urllib.parse
+    email_clean = str(email_addr or "").strip()
+    if not re.match(r"^[^@\s]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$", email_clean):
+        raise RuntimeError("Enter a valid email address first (e.g. user@domain.com).")
+    _, _, domain = email_clean.partition("@")
+    domain = domain.lower().strip(".")
+    q_email = urllib.parse.quote(email_clean, safe="")
+
+    candidates = [
+        (f"autoconfig.{domain}", f"https://autoconfig.{domain}/mail/config-v1.1.xml?emailaddress={q_email}"),
+        (domain, f"https://{domain}/.well-known/autoconfig/mail/config-v1.1.xml?emailaddress={q_email}"),
+        (f"autoconfig.{domain}", f"http://autoconfig.{domain}/mail/config-v1.1.xml?emailaddress={q_email}"),
+        ("autoconfig.thunderbird.net", f"https://autoconfig.thunderbird.net/v1.1/{urllib.parse.quote(domain, safe='')}"),
+    ]
+
+    tried = []
+    for host, url in candidates:
+        tried.append(url)
+        if not _is_public_autoconfig_host(host):
+            continue
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "IsrBox-IsrMail/1.0"})
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                if getattr(resp, "status", 200) >= 400:
+                    continue
+                raw = resp.read(256 * 1024)
+            parsed = parse_autoconfig_xml(raw, email_clean)
+            if parsed:
+                parsed["source_url"] = url
+                return {"found": True, "profile": parsed}
+        except Exception:
+            continue
+
+    return {"found": False, "tried": tried}
+
+
+def mail_folder_action(conn, username, account_id, folder, op):
+    op = str(op or "").strip().lower()
+    acc = _get_account_row(conn, username, account_id, with_password=True)
+    M = _connect_imap(acc)
+    try:
+        typ, _ = M.select(_quote_imap_box(folder), readonly=False)
+        if typ != "OK":
+            raise RuntimeError(f"Cannot open folder: {folder}")
+        if op == "mark_all_read":
+            styp, sdata = M.uid("SEARCH", None, "UNSEEN")
+            uids = sdata[0].split() if (styp == "OK" and sdata and sdata[0]) else []
+            if uids:
+                M.uid("STORE", b",".join(uids).decode("ascii"), "+FLAGS.SILENT", "(\\Seen)")
+            return {"ok": True, "count": len(uids)}
+        elif op == "empty_folder":
+            role = _detect_folder_role(folder, "")
+            if role not in ("trash", "junk"):
+                raise RuntimeError("Empty folder is only allowed for Trash or Spam/Junk folders.")
+            styp, sdata = M.uid("SEARCH", None, "ALL")
+            uids = sdata[0].split() if (styp == "OK" and sdata and sdata[0]) else []
+            if uids:
+                M.uid("STORE", b",".join(uids).decode("ascii"), "+FLAGS.SILENT", "(\\Deleted)")
+                M.expunge()
+            return {"ok": True, "count": len(uids)}
+        raise RuntimeError(f"Unsupported folder action: {op}")
+    finally:
+        try:
+            M.logout()
+        except Exception:
+            pass
+
+
+def mail_get_raw_eml(conn, username, account_id, folder, uid):
+    if not re.match(r"^\d+$", str(uid or "")):
+        raise RuntimeError("Invalid message UID.")
+    acc = _get_account_row(conn, username, account_id, with_password=True)
+    M = _connect_imap(acc)
+    try:
+        typ, _ = M.select(_quote_imap_box(folder), readonly=True)
+        if typ != "OK":
+            raise RuntimeError(f"Cannot open folder: {folder}")
+        ftyp, fdata = M.uid("FETCH", str(uid), "(RFC822)")
+        if ftyp != "OK" or not fdata or not isinstance(fdata[0], tuple):
+            raise RuntimeError("Message not found.")
+        raw = fdata[0][1]
+        preview = raw[:120000].decode("utf-8", errors="replace")
+        return {"raw": preview, "truncated": len(raw) > 120000, "size": len(raw)}
+    finally:
+        try:
+            M.logout()
+        except Exception:
+            pass
+
+
+def mail_stage_eml_download(conn, username, account_id, folder, uid):
+    if not re.match(r"^\d+$", str(uid or "")):
+        raise RuntimeError("Invalid message UID.")
+    acc = _get_account_row(conn, username, account_id, with_password=True)
+    M = _connect_imap(acc)
+    try:
+        typ, _ = M.select(_quote_imap_box(folder), readonly=True)
+        if typ != "OK":
+            raise RuntimeError(f"Cannot open folder: {folder}")
+        ftyp, fdata = M.uid("FETCH", str(uid), "(RFC822)")
+        if ftyp != "OK" or not fdata or not isinstance(fdata[0], tuple):
+            raise RuntimeError("Message not found.")
+        raw = fdata[0][1]
+        msg = BytesParser(policy=policy.default).parsebytes(raw)
+        subj = _decode_mime_header(msg.get("Subject")) or f"message_{uid}"
+        clean_subj = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", subj).strip(" .")[:80] or f"message_{uid}"
+        os.makedirs(UPLOAD_TMP_DIR, exist_ok=True)
+        staged = os.path.join(UPLOAD_TMP_DIR, "mail_" + os.urandom(12).hex() + ".eml")
+        with open(staged, "wb") as f:
+            f.write(raw)
+        try:
+            os.chown(staged, pwd.getpwnam("www-data").pw_uid, grp.getgrnam("www-data").gr_gid)
+            os.chmod(staged, 0o640)
+        except Exception:
+            pass
+        return {"path": staged, "name": clean_subj + ".eml", "content_type": "message/rfc822", "size": len(raw)}
+    finally:
+        try:
+            M.logout()
+        except Exception:
+            pass
+
+
+def mail_list_contacts(conn, username):
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT id, name, email, notes FROM mail_contacts WHERE username=%s ORDER BY name ASC, email ASC",
+            (username,),
+        )
+        rows = cur.fetchall()
+    return {"contacts": rows}
+
+
+def mail_save_contact(conn, username, payload_json):
+    d = json.loads(payload_json or "{}")
+    cid = d.get("id")
+    email_addr = str(d.get("email") or "").strip().lower()
+    if not email_addr or "@" not in email_addr or len(email_addr) > 250:
+        raise RuntimeError("Invalid contact email address.")
+    name = str(d.get("name") or email_addr.split("@")[0]).strip()[:120]
+    notes = str(d.get("notes") or "").strip()[:500]
+    with conn.cursor() as cur:
+        if cid:
+            cur.execute(
+                "UPDATE mail_contacts SET name=%s, email=%s, notes=%s WHERE id=%s AND username=%s",
+                (name, email_addr, notes, int(cid), username),
+            )
+            new_id = int(cid)
+        else:
+            cur.execute(
+                "INSERT INTO mail_contacts (username, name, email, notes) VALUES (%s, %s, %s, %s) "
+                "ON DUPLICATE KEY UPDATE name=VALUES(name), notes=VALUES(notes)",
+                (username, name, email_addr, notes),
+            )
+            new_id = cur.lastrowid
+    return {"id": new_id}
+
+
+def mail_delete_contact(conn, username, contact_id):
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM mail_contacts WHERE id=%s AND username=%s", (int(contact_id), username))
+    return {"ok": True}
+

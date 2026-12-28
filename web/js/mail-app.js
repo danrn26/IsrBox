@@ -1,4 +1,4 @@
-/* Dedicated IsrMail IMAP/SMTP Webmail Client */
+/* Dedicated IsrMail IMAP/SMTP Webmail Client — Autoconfig XML, Configurable Auto-Refresh, Contacts & Shortcuts */
 (function () {
   const U = () => window.EditorUtils;
   const mT = (en, fr) => U().t(en, fr);
@@ -10,7 +10,7 @@
     ovh: { label: 'OVH Mail', imap_host: 'ssl0.ovh.net', imap_port: 993, imap_security: 'ssl', smtp_host: 'ssl0.ovh.net', smtp_port: 465, smtp_security: 'ssl', hint: '' },
     infomaniak: { label: 'Infomaniak', imap_host: 'mail.infomaniak.com', imap_port: 993, imap_security: 'ssl', smtp_host: 'mail.infomaniak.com', smtp_port: 465, smtp_security: 'ssl', hint: '' },
     yahoo: { label: 'Yahoo Mail', imap_host: 'imap.mail.yahoo.com', imap_port: 993, imap_security: 'ssl', smtp_host: 'smtp.mail.yahoo.com', smtp_port: 465, smtp_security: 'ssl', hint: mT('Requires a Yahoo App Password.', 'Nécessite un mot de passe d\'application Yahoo.') },
-    custom: { label: 'Custom IMAP/SMTP', imap_host: '', imap_port: 993, imap_security: 'ssl', smtp_host: '', smtp_port: 465, smtp_security: 'ssl', hint: '' }
+    custom: { label: 'Custom Email (config-v1.1.xml)', imap_host: '', imap_port: 993, imap_security: 'ssl', smtp_host: '', smtp_port: 465, smtp_security: 'ssl', hint: mT('Enter your email address to automatically discover IMAP/SMTP settings via config-v1.1.xml.', 'Saisissez votre adresse email pour détecter automatiquement les serveurs IMAP/SMTP via config-v1.1.xml.') }
   };
 
   async function mailApi(action, fields = {}) {
@@ -72,29 +72,37 @@
     const meta = createOSWindow({
       title: mT('Mail', 'Messagerie'),
       icon: '📧',
-      width: 1220,
-      height: 740,
+      width: 1240,
+      height: 750,
       type: 'mail',
       singletonKey: 'isrmail_main'
     });
     if (meta.bodyEl.hasChildNodes()) return meta;
 
+    const userKey = (typeof CUR_USER !== 'undefined' ? CUR_USER : 'user');
+    const refreshKey = 'isrmail_refresh_sec_' + userKey;
+    const savedRefresh = parseInt(localStorage.getItem(refreshKey) ?? '60', 10);
+
     const state = {
       accounts: [],
       accountId: null,
+      contacts: [],
       folders: [],
       folder: 'INBOX',
       page: 1,
       limit: 30,
       total: 0,
       query: '',
-      filter: 'all', // 'all' | 'unread' | 'starred'
+      filter: 'all', // 'all' | 'unread' | 'starred' | 'attachments'
       messages: [],
       selectedUids: new Set(),
       currentMsg: null,
       allowRemoteImgs: false,
       showPlainText: false,
-      busy: false
+      busy: false,
+      refreshSec: Number.isNaN(savedRefresh) ? 60 : savedRefresh,
+      lastInboxUnseen: null,
+      lastSyncAt: ''
     };
 
     meta.bodyEl.innerHTML = `
@@ -102,18 +110,30 @@
         <!-- Top Mail Bar -->
         <div class="np-toolbar ml-topbar">
           <div class="win-cmd-group">
-            <button type="button" class="cmd-btn primary ml-compose-btn">✉️ ${mT('New Message', 'Nouveau message')}</button>
-            <select class="ml-acc-sel" style="width:auto;min-width:190px;max-width:260px;padding:4px 8px;font-size:.8rem"></select>
+            <button type="button" class="cmd-btn primary ml-compose-btn" title="${mT('New Message (C)', 'Nouveau message (C)')}">✉️ ${mT('New', 'Nouveau')}</button>
+            <select class="ml-acc-sel" style="width:auto;min-width:175px;max-width:240px;padding:4px 8px;font-size:.8rem"></select>
             <button type="button" class="cmd-btn ml-acc-mgr" title="${mT('Manage mail accounts', 'Gérer les comptes mail')}">⚙️ ${mT('Accounts', 'Comptes')}</button>
-            <button type="button" class="cmd-btn ml-refresh" title="${mT('Refresh', 'Actualiser')}">🔄</button>
+            <button type="button" class="cmd-btn ml-contacts-btn" title="${mT('Address Book / Contacts', 'Carnet d\'adresses / Contacts')}">📇 ${mT('Contacts', 'Contacts')}</button>
+            <button type="button" class="cmd-btn ml-refresh" title="${mT('Refresh now', 'Actualiser maintenant')}">🔄</button>
+            <select class="ml-autorefresh-sel" title="${mT('Automatic refresh interval', 'Intervalle d\'actualisation automatique')}" style="width:auto;padding:3px 6px;font-size:.75rem">
+              <option value="0">${mT('Auto: Off', 'Auto : Off')}</option>
+              <option value="15">⏱️ 15s</option>
+              <option value="30">⏱️ 30s</option>
+              <option value="60">⏱️ 1 min</option>
+              <option value="120">⏱️ 2 min</option>
+              <option value="300">⏱️ 5 min</option>
+              <option value="600">⏱️ 10 min</option>
+            </select>
           </div>
           <div class="win-cmd-group" style="margin-left:auto">
-            <input type="text" class="ml-search-in" placeholder="🔍 ${mT('Search messages...', 'Rechercher...')}" style="width:220px;padding:4px 8px;font-size:.8rem">
-            <button type="button" class="cmd-btn ml-search-go">${mT('Search', 'Chercher')}</button>
+            <input type="text" class="ml-search-in" placeholder="🔍 ${mT('Search (/)...', 'Rechercher (/)...')}" style="width:190px;padding:4px 8px;font-size:.8rem">
+            <button type="button" class="cmd-btn ml-search-go">${mT('Go', 'OK')}</button>
+            <button type="button" class="cmd-btn ml-keys-help" title="${mT('Keyboard shortcuts', 'Raccourcis clavier')}">⌨️</button>
+            <span class="ml-sync-led-box" title="${mT('Sync status', 'État de synchronisation')}">
+              <span class="ml-led ok"></span>
+            </span>
           </div>
         </div>
-
-        <div class="ml-busy-bar" style="display:none">⏳ ${mT('Syncing with mail server...', 'Synchronisation avec le serveur mail...')}</div>
 
         <!-- 3-Pane Workspace -->
         <div class="ml-workspace">
@@ -122,6 +142,10 @@
             <div class="ml-folders-list"></div>
             <div class="ml-folders-foot">
               <button type="button" class="btn-win sec ml-new-folder" style="width:100%;font-size:.75rem">➕ ${mT('New Folder', 'Nouveau dossier')}</button>
+              <div class="ml-side-status">
+                <span class="ml-led ml-side-led ok"></span>
+                <span class="ml-side-sync-txt">${mT('Ready', 'Prêt')}</span>
+              </div>
             </div>
           </div>
 
@@ -132,11 +156,20 @@
                 <input type="checkbox" class="ml-sel-all" title="${mT('Select all', 'Tout sélectionner')}">
                 <button type="button" class="cmd-btn ml-flt primary" data-f="all">${mT('All', 'Tous')}</button>
                 <button type="button" class="cmd-btn ml-flt" data-f="unread">${mT('Unread', 'Non lus')}</button>
-                <button type="button" class="cmd-btn ml-flt" data-f="starred">⭐</button>
+                <button type="button" class="cmd-btn ml-flt" data-f="starred" title="${mT('Starred', 'Favoris')}">⭐</button>
+                <button type="button" class="cmd-btn ml-flt" data-f="attachments" title="${mT('With attachments', 'Avec pièces jointes')}">📎</button>
               </div>
-              <div class="win-cmd-group ml-bulk-bar" style="display:none;margin-left:auto">
+              <div class="win-cmd-group" style="margin-left:auto">
+                <button type="button" class="cmd-btn ml-mark-all-read" title="${mT('Mark entire folder as read', 'Tout marquer comme lu')}">✓✓</button>
+                <button type="button" class="cmd-btn ml-empty-folder" style="display:none" title="${mT('Empty Trash / Spam', 'Vider le dossier')}">🧹</button>
+              </div>
+            </div>
+            <div class="ml-bulk-strip" style="display:none">
+              <span class="ml-bulk-cnt" style="font-size:.74rem;font-weight:600">0</span>
+              <div class="win-cmd-group" style="margin-left:auto">
                 <button type="button" class="cmd-btn ml-bulk" data-op="mark_read" title="${mT('Mark read', 'Marquer lu')}">✓</button>
                 <button type="button" class="cmd-btn ml-bulk" data-op="mark_unread" title="${mT('Mark unread', 'Marquer non lu')}">✉️</button>
+                <button type="button" class="cmd-btn ml-bulk" data-op="star" title="${mT('Star', 'Favori')}">⭐</button>
                 <button type="button" class="cmd-btn ml-bulk" data-op="move" title="${mT('Move to folder', 'Déplacer')}">📁</button>
                 <button type="button" class="cmd-btn ml-bulk" data-op="delete" title="${mT('Delete', 'Supprimer')}">🗑️</button>
               </div>
@@ -154,7 +187,7 @@
             <div class="ml-empty-reader">
               <div style="font-size:2.6rem;margin-bottom:8px">📧</div>
               <div style="font-weight:600">${mT('Select a message to read', 'Sélectionnez un message à lire')}</div>
-              <small style="color:var(--win-muted)">${mT('Or configure an IMAP/SMTP account in ⚙️ Accounts', 'Ou configurez un compte IMAP/SMTP dans ⚙️ Comptes')}</small>
+              <small style="color:var(--win-muted)">${mT('Configure an account in ⚙️ Accounts (supports config-v1.1.xml auto-discovery)', 'Configurez un compte dans ⚙️ Comptes (autodétection config-v1.1.xml incluse)')}</small>
             </div>
           </div>
         </div>
@@ -163,23 +196,56 @@
 
     const b = meta.bodyEl;
     const accSel = b.querySelector('.ml-acc-sel');
-    const busyBar = b.querySelector('.ml-busy-bar');
+    const autoRefSel = b.querySelector('.ml-autorefresh-sel');
+    const topLedBox = b.querySelector('.ml-sync-led-box');
+    const topLed = topLedBox.querySelector('.ml-led');
+    const sideLed = b.querySelector('.ml-side-led');
+    const sideSyncTxt = b.querySelector('.ml-side-sync-txt');
     const foldersList = b.querySelector('.ml-folders-list');
     const msgListEl = b.querySelector('.ml-msg-list');
     const readerCol = b.querySelector('.ml-reader-col');
     const searchIn = b.querySelector('.ml-search-in');
     const selAllCb = b.querySelector('.ml-sel-all');
-    const bulkBar = b.querySelector('.ml-bulk-bar');
+    const bulkStrip = b.querySelector('.ml-bulk-strip');
+    const bulkCntEl = b.querySelector('.ml-bulk-cnt');
+    const emptyFolderBtn = b.querySelector('.ml-empty-folder');
     const pageLbl = b.querySelector('.ml-page-lbl');
 
-    function setBusy(flag) {
-      state.busy = flag;
-      busyBar.style.display = flag ? 'block' : 'none';
+    autoRefSel.value = String(state.refreshSec);
+
+    function setSyncState(mode, errMsg = '') {
+      state.busy = (mode === 'syncing');
+      [topLed, sideLed].forEach(led => {
+        led.classList.remove('ok', 'syncing', 'err');
+        led.classList.add(mode === 'syncing' ? 'syncing' : (mode === 'err' ? 'err' : 'ok'));
+      });
+      if (mode === 'syncing') {
+        const msg = mT('Syncing...', 'Synchro...');
+        sideSyncTxt.textContent = msg;
+        topLedBox.title = msg;
+      } else if (mode === 'err') {
+        const msg = errMsg || mT('Sync error', 'Erreur synchro');
+        sideSyncTxt.textContent = mT('Error', 'Erreur');
+        topLedBox.title = msg;
+      } else {
+        state.lastSyncAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        const msg = `${mT('Synced', 'Synchro')} ${state.lastSyncAt}`;
+        sideSyncTxt.textContent = msg;
+        topLedBox.title = msg;
+      }
     }
 
     function updateBulkBar() {
-      bulkBar.style.display = state.selectedUids.size > 0 ? 'flex' : 'none';
-      selAllCb.checked = state.messages.length > 0 && state.selectedUids.size === state.messages.length;
+      const n = state.selectedUids.size;
+      bulkStrip.style.display = n > 0 ? 'flex' : 'none';
+      bulkCntEl.textContent = `${n} ${mT('selected', 'sélectionné(s)')}`;
+      selAllCb.checked = state.messages.length > 0 && n === state.messages.length;
+    }
+
+    function updateFolderRoleButtons() {
+      const curF = state.folders.find(f => f.name === state.folder);
+      const canEmpty = Boolean(curF && (curF.role === 'trash' || curF.role === 'junk'));
+      emptyFolderBtn.style.display = canEmpty ? 'inline-flex' : 'none';
     }
 
     function renderAccountsSelect() {
@@ -193,6 +259,7 @@
     }
 
     function renderFolders() {
+      updateFolderRoleButtons();
       if (!state.folders.length) {
         foldersList.innerHTML = `<div style="padding:10px;color:var(--win-muted);font-size:.78rem">${mT('No folders', 'Aucun dossier')}</div>`;
         return;
@@ -212,6 +279,12 @@
           loadMessages();
         };
       });
+      // Update window title with total Inbox unread badge
+      const inbox = state.folders.find(f => f.role === 'inbox');
+      if (meta.titleEl) {
+        const cnt = inbox && inbox.unseen > 0 ? ` (${inbox.unseen})` : '';
+        meta.titleEl.textContent = `${mT('Mail', 'Messagerie')}${cnt}`;
+      }
     }
 
     function renderMessages() {
@@ -233,7 +306,7 @@
             <div class="ml-avatar">${escHtml(init)}</div>
             <div class="ml-msg-meta">
               <div class="ml-msg-top">
-                <span class="ml-msg-from">${escHtml(sender)}</span>
+                <span class="ml-msg-from">${m.high_priority ? '<span style="color:#ef4444" title="High priority">❗</span> ' : ''}${escHtml(sender)}</span>
                 <span class="ml-msg-date">${m.has_attachments ? '📎 ' : ''}${escHtml(m.date)}</span>
               </div>
               <div class="ml-msg-subj">${m.answered ? '↩ ' : ''}${escHtml(m.subject)}</div>
@@ -273,6 +346,34 @@
       });
     }
 
+    function openRawSourceModal(m) {
+      setSyncState('syncing');
+      mailApi('message_raw', { account_id: state.accountId, folder: m.folder, uid: m.uid }).then(res => {
+        if (!res.ok) { setSyncState('err', res.error); showToast(res.error || 'Error', 'err'); return; }
+        setSyncState('ok');
+        const old = document.getElementById('ml-raw-modal');
+        if (old) old.remove();
+        const modal = document.createElement('div');
+        modal.id = 'ml-raw-modal';
+        modal.className = 'win-modal-bg open';
+        modal.innerHTML = `
+          <div class="win-modal" style="max-width:860px;width:94vw;max-height:86vh;display:flex;flex-direction:column;gap:8px">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <h3 style="margin:0">&lt;/&gt; ${mT('Raw Source (.eml)', 'Source brute (.eml)')}</h3>
+              <div class="win-cmd-group">
+                <a class="btn-win" href="/api/mail.php?download_eml=1&account_id=${encodeURIComponent(state.accountId)}&folder=${encodeURIComponent(m.folder)}&uid=${encodeURIComponent(m.uid)}">⬇️ .eml</a>
+                <button type="button" class="btn-win sec" id="mr-close">✖</button>
+              </div>
+            </div>
+            <pre style="flex:1;overflow:auto;margin:0;padding:12px;border-radius:6px;background:var(--win-bg);border:1px solid var(--win-border);font-family:Consolas,monospace;font-size:.76rem;white-space:pre-wrap;word-break:break-all;user-select:text">${escHtml(res.raw || '')}</pre>
+          </div>
+        `;
+        modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+        modal.querySelector('#mr-close').onclick = () => modal.remove();
+        document.body.appendChild(modal);
+      });
+    }
+
     function renderReader() {
       const m = state.currentMsg;
       if (!m) {
@@ -302,25 +403,32 @@
         </div>` : '';
 
       const folderOpts = state.folders.filter(f => f.name !== m.folder).map(f => `<option value="${escHtml(f.name)}">${escHtml(f.display)}</option>`).join('');
+      const fromEmail = extractEmailOnly(m.from);
+      const alreadyContact = state.contacts.some(c => c.email.toLowerCase() === fromEmail.toLowerCase());
 
       readerCol.innerHTML = `
         <div class="ml-reader-head">
           <div class="ml-reader-actions">
-            <button type="button" class="cmd-btn primary ml-reply">↩️ ${mT('Reply', 'Répondre')}</button>
-            <button type="button" class="cmd-btn ml-replyall">↩️ ${mT('Reply All', 'Rép. à tous')}</button>
-            <button type="button" class="cmd-btn ml-fwd">↪️ ${mT('Forward', 'Transférer')}</button>
+            <button type="button" class="cmd-btn primary ml-reply" title="R">↩️ ${mT('Reply', 'Répondre')}</button>
+            <button type="button" class="cmd-btn ml-replyall" title="A">↩️ ${mT('All', 'Tous')}</button>
+            <button type="button" class="cmd-btn ml-fwd" title="F">↪️ ${mT('Fwd', 'Transf.')}</button>
             <div class="cmd-sep"></div>
-            <button type="button" class="cmd-btn ml-r-star">${m.starred ? '★' : '☆'}</button>
-            <button type="button" class="cmd-btn ml-r-unread" title="${mT('Mark unread', 'Marquer non lu')}">✉️</button>
-            ${folderOpts ? `<select class="ml-r-move" style="width:auto;padding:3px 6px;font-size:.76rem"><option value="">📁 ${mT('Move to...', 'Déplacer...')}</option>${folderOpts}</select>` : ''}
-            <button type="button" class="cmd-btn ml-r-del" title="${mT('Delete', 'Supprimer')}">🗑️</button>
+            <button type="button" class="cmd-btn ml-r-star" title="S">${m.starred ? '★' : '☆'}</button>
+            <button type="button" class="cmd-btn ml-r-unread" title="${mT('Mark unread (U)', 'Marquer non lu (U)')}">✉️</button>
+            ${folderOpts ? `<select class="ml-r-move" style="width:auto;padding:3px 6px;font-size:.76rem"><option value="">📁 ${mT('Move...', 'Déplacer...')}</option>${folderOpts}</select>` : ''}
+            <button type="button" class="cmd-btn ml-r-del" title="${mT('Delete (Del)', 'Supprimer (Suppr)')}">🗑️</button>
             <div class="cmd-sep"></div>
             ${hasHtml ? `<button type="button" class="cmd-btn ml-r-plain">${usePlain ? '🌐 HTML' : '📄 Text'}</button>` : ''}
+            <button type="button" class="cmd-btn ml-r-raw" title="${mT('View raw source (.eml)', 'Voir source brute (.eml)')}">&lt;/&gt;</button>
+            <a class="cmd-btn" href="/api/mail.php?download_eml=1&account_id=${encodeURIComponent(state.accountId)}&folder=${encodeURIComponent(m.folder)}&uid=${encodeURIComponent(m.uid)}" title="${mT('Download .eml', 'Télécharger .eml')}">⬇️ .eml</a>
             <button type="button" class="cmd-btn ml-r-print" title="${mT('Print', 'Imprimer')}">🖨️</button>
           </div>
           <h3 class="ml-reader-subj">${escHtml(m.subject)}</h3>
           <div class="ml-reader-meta">
-            <div><strong>${mT('From:', 'De :')}</strong> ${escHtml(m.from)}</div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span><strong>${mT('From:', 'De :')}</strong> ${escHtml(m.from)}</span>
+              ${fromEmail && !alreadyContact ? `<button type="button" class="cmd-btn ml-add-sender-contact" style="padding:1px 6px;font-size:.7rem">➕ ${mT('Add contact', 'Ajouter contact')}</button>` : ''}
+            </div>
             <div><strong>${mT('To:', 'À :')}</strong> ${escHtml(m.to)}</div>
             ${m.cc ? `<div><strong>Cc :</strong> ${escHtml(m.cc)}</div>` : ''}
             <div><strong>${mT('Date:', 'Date :')}</strong> ${escHtml(m.date)}</div>
@@ -348,10 +456,22 @@
       if (loadImgBtn) loadImgBtn.onclick = () => { state.allowRemoteImgs = true; renderReader(); };
       const plainBtn = readerCol.querySelector('.ml-r-plain');
       if (plainBtn) plainBtn.onclick = () => { state.showPlainText = !state.showPlainText; renderReader(); };
+      const addContactBtn = readerCol.querySelector('.ml-add-sender-contact');
+      if (addContactBtn) {
+        addContactBtn.onclick = async () => {
+          const res = await mailApi('contact_save', { payload: JSON.stringify({ name: senderNameOnly(m.from), email: fromEmail }) });
+          if (res.ok) {
+            await loadContacts();
+            renderReader();
+            showToast(mT('Contact saved!', 'Contact ajouté !'), 'ok');
+          } else showToast(res.error || 'Error', 'err');
+        };
+      }
 
       readerCol.querySelector('.ml-reply').onclick = () => openComposeModal({ mode: 'reply', msg: m });
       readerCol.querySelector('.ml-replyall').onclick = () => openComposeModal({ mode: 'replyall', msg: m });
       readerCol.querySelector('.ml-fwd').onclick = () => openComposeModal({ mode: 'forward', msg: m });
+      readerCol.querySelector('.ml-r-raw').onclick = () => openRawSourceModal(m);
       readerCol.querySelector('.ml-r-star').onclick = async () => {
         const op = m.starred ? 'unstar' : 'star';
         const res = await mailApi('message_action', { account_id: state.accountId, folder: m.folder, uids: m.uid, op });
@@ -367,7 +487,7 @@
         if (res.ok) {
           const lm = state.messages.find(x => x.uid === m.uid);
           if (lm) lm.seen = false;
-          renderMessages(); loadFolders();
+          renderMessages(); loadFolders(true);
           showToast(mT('Marked as unread', 'Marqué comme non lu'), 'ok');
         }
       };
@@ -379,7 +499,7 @@
           const res = await mailApi('message_action', { account_id: state.accountId, folder: m.folder, uids: m.uid, op: 'move', target_folder: target });
           if (res.ok) {
             state.currentMsg = null; renderReader();
-            loadFolders(); loadMessages();
+            await loadFolders(true); await loadMessages(true);
             showToast(mT('Message moved!', 'Message déplacé !'), 'ok');
           } else showToast(res.error || 'Error', 'err');
         };
@@ -388,7 +508,7 @@
         const res = await mailApi('message_action', { account_id: state.accountId, folder: m.folder, uids: m.uid, op: 'delete' });
         if (res.ok) {
           state.currentMsg = null; renderReader();
-          loadFolders(); loadMessages();
+          await loadFolders(true); await loadMessages(true);
           showToast(mT('Message deleted', 'Message supprimé'), 'ok');
         } else showToast(res.error || 'Error', 'err');
       };
@@ -401,7 +521,6 @@
         setTimeout(() => w.print(), 200);
       };
 
-      // Save attachment directly into IsrBox Samba share
       readerCol.querySelectorAll('.ml-att-save').forEach(btn => {
         btn.onclick = () => {
           const partId = btn.dataset.pid;
@@ -428,43 +547,68 @@
       });
     }
 
-    async function loadAccounts() {
-      setBusy(true);
+    async function loadContacts() {
       try {
-        const res = await mailApi('accounts_list');
-        if (!res.ok) { showToast(res.error || 'Error', 'err'); return; }
+        const res = await mailApi('contacts_list');
+        if (res.ok) state.contacts = res.contacts || [];
+      } catch (e) {}
+    }
+
+    async function loadAccounts() {
+      setSyncState('syncing');
+      try {
+        const [res] = await Promise.all([mailApi('accounts_list'), loadContacts()]);
+        if (!res.ok) { setSyncState('err', res.error); showToast(res.error || 'Error', 'err'); return; }
         state.accounts = res.accounts || [];
         if (!state.accountId || !state.accounts.some(a => String(a.id) === String(state.accountId))) {
           state.accountId = state.accounts.length ? state.accounts[0].id : null;
         }
         renderAccountsSelect();
         if (state.accountId) {
-          await loadFolders();
-          await loadMessages();
+          await loadFolders(false);
+          await loadMessages(false);
         } else {
           state.folders = []; state.messages = []; state.currentMsg = null;
           renderFolders(); renderMessages(); renderReader();
+          setSyncState('ok');
         }
-      } finally {
-        setBusy(false);
+      } catch (e) {
+        setSyncState('err', 'Network error');
       }
     }
 
-    async function loadFolders() {
+    async function loadFolders(silent = false) {
       if (!state.accountId) return;
-      const res = await mailApi('folders', { account_id: state.accountId });
-      if (!res.ok) { showToast(res.error || 'IMAP error', 'err'); return; }
-      state.folders = res.folders || [];
-      if (!state.folders.some(f => f.name === state.folder)) {
+      setSyncState('syncing');
+      try {
+        const res = await mailApi('folders', { account_id: state.accountId });
+        if (!res.ok) {
+          setSyncState('err', res.error);
+          if (!silent) showToast(res.error || 'IMAP error', 'err');
+          return;
+        }
+        state.folders = res.folders || [];
+        if (!state.folders.some(f => f.name === state.folder)) {
+          const inbox = state.folders.find(f => f.role === 'inbox');
+          state.folder = inbox ? inbox.name : (state.folders[0]?.name || 'INBOX');
+        }
         const inbox = state.folders.find(f => f.role === 'inbox');
-        state.folder = inbox ? inbox.name : (state.folders[0]?.name || 'INBOX');
+        const curUnseen = inbox ? (inbox.unseen || 0) : 0;
+        if (silent && state.lastInboxUnseen !== null && curUnseen > state.lastInboxUnseen) {
+          const diff = curUnseen - state.lastInboxUnseen;
+          showToast(mT(`📧 ${diff} new email(s) received!`, `📧 ${diff} nouveau(x) mail(s) reçu(s) !`), 'ok');
+        }
+        state.lastInboxUnseen = curUnseen;
+        renderFolders();
+        setSyncState('ok');
+      } catch (e) {
+        setSyncState('err', 'Network error');
       }
-      renderFolders();
     }
 
-    async function loadMessages() {
+    async function loadMessages(silent = false) {
       if (!state.accountId) return;
-      setBusy(true);
+      setSyncState('syncing');
       try {
         const res = await mailApi('messages', {
           account_id: state.accountId,
@@ -474,22 +618,27 @@
           query: state.query,
           filter: state.filter
         });
-        if (!res.ok) { showToast(res.error || 'IMAP error', 'err'); return; }
+        if (!res.ok) {
+          setSyncState('err', res.error);
+          if (!silent) showToast(res.error || 'IMAP error', 'err');
+          return;
+        }
         state.messages = res.messages || [];
         state.total = res.total || 0;
-        state.selectedUids.clear();
+        if (!silent) state.selectedUids.clear();
         renderMessages();
-      } finally {
-        setBusy(false);
+        setSyncState('ok');
+      } catch (e) {
+        setSyncState('err', 'Network error');
       }
     }
 
     async function openMessage(uid) {
       if (!state.accountId) return;
-      setBusy(true);
+      setSyncState('syncing');
       try {
         const res = await mailApi('message_read', { account_id: state.accountId, folder: state.folder, uid });
-        if (!res.ok) { showToast(res.error || 'Error', 'err'); return; }
+        if (!res.ok) { setSyncState('err', res.error); showToast(res.error || 'Error', 'err'); return; }
         state.currentMsg = res;
         state.allowRemoteImgs = false;
         state.showPlainText = false;
@@ -497,16 +646,98 @@
         if (lm && !lm.seen) {
           lm.seen = true;
           const fld = state.folders.find(f => f.name === state.folder);
-          if (fld && fld.unseen > 0) { fld.unseen--; renderFolders(); }
+          if (fld && fld.unseen > 0) {
+            fld.unseen--;
+            if (fld.role === 'inbox' && state.lastInboxUnseen !== null && state.lastInboxUnseen > 0) state.lastInboxUnseen--;
+            renderFolders();
+          }
         }
         renderMessages();
         renderReader();
-      } finally {
-        setBusy(false);
+        setSyncState('ok');
+      } catch (e) {
+        setSyncState('err', 'Network error');
       }
     }
 
-    // Compose / Reply / Forward Modal
+    // Contacts Book Modal
+    function openContactsModal() {
+      const old = document.getElementById('ml-contacts-modal');
+      if (old) old.remove();
+
+      const modal = document.createElement('div');
+      modal.id = 'ml-contacts-modal';
+      modal.className = 'win-modal-bg open';
+
+      function renderBody() {
+        const q = (modal.querySelector('#ct-search')?.value || '').trim().toLowerCase();
+        const filtered = state.contacts.filter(c => !q || c.name.toLowerCase().includes(q) || c.email.toLowerCase().includes(q) || (c.notes || '').toLowerCase().includes(q));
+        const listEl = modal.querySelector('#ct-list');
+        if (!filtered.length) {
+          listEl.innerHTML = `<div style="padding:12px;color:var(--win-muted);font-size:.82rem">${mT('No contacts yet.', 'Aucun contact enregistré.')}</div>`;
+          return;
+        }
+        listEl.innerHTML = filtered.map(c => `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-bottom:1px solid var(--win-border);font-size:.82rem">
+            <div style="min-width:0">
+              <div><strong>${escHtml(c.name)}</strong> &lt;${escHtml(c.email)}&gt;</div>
+              ${c.notes ? `<small style="color:var(--win-muted)">${escHtml(c.notes)}</small>` : ''}
+            </div>
+            <div class="win-cmd-group">
+              <button type="button" class="cmd-btn ct-mail" data-em="${escHtml(c.email)}" title="${mT('Write email', 'Écrire un mail')}">✉️</button>
+              <button type="button" class="cmd-btn ct-del" data-id="${c.id}" title="${mT('Delete', 'Supprimer')}">🗑️</button>
+            </div>
+          </div>
+        `).join('');
+        listEl.querySelectorAll('.ct-mail').forEach(btn => btn.onclick = () => {
+          modal.remove();
+          openComposeModal({ to: btn.dataset.em });
+        });
+        listEl.querySelectorAll('.ct-del').forEach(btn => btn.onclick = async () => {
+          const res = await mailApi('contact_delete', { contact_id: btn.dataset.id });
+          if (res.ok) { await loadContacts(); renderBody(); }
+        });
+      }
+
+      modal.innerHTML = `
+        <div class="win-modal" style="max-width:600px;width:94vw;max-height:86vh;display:flex;flex-direction:column;gap:8px">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <h3 style="margin:0">📇 ${mT('Contacts Book', 'Carnet d\'adresses')}</h3>
+            <button type="button" class="btn-win sec" id="ct-close">✖</button>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:6px">
+            <input type="text" id="ct-name" placeholder="${mT('Name', 'Nom')}">
+            <input type="email" id="ct-email" placeholder="email@domain.com">
+            <button type="button" class="btn-win" id="ct-add">➕</button>
+          </div>
+          <input type="text" id="ct-notes" placeholder="${mT('Notes (optional)', 'Notes (optionnel)')}">
+          <input type="text" id="ct-search" placeholder="🔍 ${mT('Filter contacts...', 'Filtrer les contacts...')}">
+          <div id="ct-list" class="np-open-list" style="flex:1;min-height:180px;max-height:320px;margin:0"></div>
+        </div>
+      `;
+      modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+      document.body.appendChild(modal);
+
+      modal.querySelector('#ct-close').onclick = () => modal.remove();
+      modal.querySelector('#ct-search').oninput = renderBody;
+      modal.querySelector('#ct-add').onclick = async () => {
+        const name = modal.querySelector('#ct-name').value.trim();
+        const email = modal.querySelector('#ct-email').value.trim();
+        const notes = modal.querySelector('#ct-notes').value.trim();
+        if (!email) return;
+        const res = await mailApi('contact_save', { payload: JSON.stringify({ name, email, notes }) });
+        if (!res.ok) { showToast(res.error || 'Error', 'err'); return; }
+        modal.querySelector('#ct-name').value = '';
+        modal.querySelector('#ct-email').value = '';
+        modal.querySelector('#ct-notes').value = '';
+        await loadContacts();
+        renderBody();
+        showToast(mT('Contact saved!', 'Contact enregistré !'), 'ok');
+      };
+      renderBody();
+    }
+
+    // Compose / Reply / Forward Modal with Contacts autocomplete & Priority
     function openComposeModal(opts = {}) {
       if (!state.accountId) {
         showToast(mT('Configure a mail account first.', 'Configurez d\'abord un compte mail.'), 'err');
@@ -517,7 +748,7 @@
       const old = document.getElementById('ml-compose-modal');
       if (old) old.remove();
 
-      let toVal = '', ccVal = '', subjVal = '', initHtml = '', inReplyTo = '';
+      let toVal = opts.to || '', ccVal = '', subjVal = '', initHtml = '', inReplyTo = '';
       if (opts.msg) {
         const orig = opts.msg;
         const quote = `<br><br><div style="border-left:2px solid #9ca3af;padding-left:10px;color:#64748b"><small>${escHtml(orig.date)} — ${escHtml(orig.from)}:</small><br>${orig.body_html ? U().sanitizeHtml(orig.body_html) : escHtml(orig.body_text).replace(/\n/g, '<br>')}</div>`;
@@ -543,20 +774,30 @@
 
       const pcFiles = [];
       const shareFiles = [];
+      const contactOpts = state.contacts.map(c => `<option value="${escHtml(c.email)}">${escHtml(c.name)} (${escHtml(c.email)})</option>`).join('');
 
       const modal = document.createElement('div');
       modal.id = 'ml-compose-modal';
       modal.className = 'win-modal-bg open';
       modal.innerHTML = `
-        <div class="win-modal" style="max-width:780px;width:94vw;display:flex;flex-direction:column;gap:8px;max-height:88vh">
+        <div class="win-modal" style="max-width:800px;width:94vw;display:flex;flex-direction:column;gap:8px;max-height:88vh">
           <div style="display:flex;justify-content:space-between;align-items:center">
             <h3 style="margin:0">✉️ ${mT('Compose Message', 'Nouveau message')}</h3>
             <small style="color:var(--win-muted)">${escHtml(acc?.email_address || '')}</small>
           </div>
-          <input type="text" id="mc-to" value="${escHtml(toVal)}" placeholder="${mT('To (comma-separated)...', 'À (séparés par des virgules)...')}">
+          <datalist id="mc-contacts-dl">${contactOpts}</datalist>
           <div style="display:flex;gap:6px">
-            <input type="text" id="mc-cc" value="${escHtml(ccVal)}" placeholder="Cc" style="flex:1">
-            <input type="text" id="mc-bcc" placeholder="Bcc / Cci" style="flex:1">
+            <input type="text" id="mc-to" list="mc-contacts-dl" value="${escHtml(toVal)}" placeholder="${mT('To (comma-separated)...', 'À (séparés par des virgules)...')}" style="flex:1">
+            ${state.contacts.length ? `<select id="mc-pick-ct" style="width:160px;font-size:.78rem"><option value="">📇 ${mT('+ Contact', '+ Contact')}</option>${contactOpts}</select>` : ''}
+          </div>
+          <div style="display:flex;gap:6px">
+            <input type="text" id="mc-cc" list="mc-contacts-dl" value="${escHtml(ccVal)}" placeholder="Cc" style="flex:1">
+            <input type="text" id="mc-bcc" list="mc-contacts-dl" placeholder="Bcc / Cci" style="flex:1">
+            <select id="mc-prio" title="${mT('Priority', 'Priorité')}" style="width:120px;font-size:.78rem">
+              <option value="normal">${mT('Normal', 'Normale')}</option>
+              <option value="high">🔴 ${mT('High', 'Haute')}</option>
+              <option value="low">🔵 ${mT('Low', 'Basse')}</option>
+            </select>
           </div>
           <input type="text" id="mc-subj" value="${escHtml(subjVal)}" placeholder="${mT('Subject', 'Objet')}">
           <div class="np-subbar" style="border:1px solid var(--win-border);border-radius:6px">
@@ -587,6 +828,16 @@
 
       const attListEl = modal.querySelector('#mc-att-list');
       const bodyEl = modal.querySelector('#mc-body');
+      const toInp = modal.querySelector('#mc-to');
+      const pickCt = modal.querySelector('#mc-pick-ct');
+      if (pickCt) {
+        pickCt.onchange = () => {
+          const em = pickCt.value;
+          pickCt.value = '';
+          if (!em) return;
+          toInp.value = toInp.value.trim() ? (toInp.value.trim().replace(/,\s*$/, '') + ', ' + em) : em;
+        };
+      }
 
       function renderComposeAtts() {
         const chips = [];
@@ -630,11 +881,13 @@
         const sendBtn = modal.querySelector('#mc-send');
         const draftBtn = modal.querySelector('#mc-draft');
         sendBtn.disabled = draftBtn.disabled = true;
+        setSyncState('syncing');
         const payload = {
-          to: modal.querySelector('#mc-to').value.trim(),
+          to: toInp.value.trim(),
           cc: modal.querySelector('#mc-cc').value.trim(),
           bcc: modal.querySelector('#mc-bcc').value.trim(),
           subject: modal.querySelector('#mc-subj').value.trim(),
+          priority: modal.querySelector('#mc-prio').value,
           body_html: U().sanitizeHtml(bodyEl.innerHTML),
           body_text: bodyEl.innerText || '',
           in_reply_to: inReplyTo,
@@ -649,11 +902,13 @@
         try {
           const r = await fetch('/api/mail.php', { method: 'POST', body: fd });
           const res = await r.json();
-          if (!res.ok) { showToast(res.error || 'Error', 'err'); return; }
+          if (!res.ok) { setSyncState('err', res.error); showToast(res.error || 'Error', 'err'); return; }
+          setSyncState('ok');
           modal.remove();
           showToast(isDraft ? mT('Draft saved!', 'Brouillon enregistré !') : mT('Message sent!', 'Message envoyé !'), 'ok');
-          loadFolders();
+          loadFolders(true);
         } catch (err) {
+          setSyncState('err', 'Network error');
           showToast(mT('Network error', 'Erreur réseau'), 'err');
         } finally {
           sendBtn.disabled = draftBtn.disabled = false;
@@ -665,18 +920,19 @@
       modal.querySelector('#mc-cancel').onclick = () => modal.remove();
     }
 
-    // Account Manager Modal (Presets + Add/Edit/Delete + Connection Test)
+    // Account Manager Modal with config-v1.1.xml Auto-Discovery
     function openAccountModal(editAcc = null) {
       const old = document.getElementById('ml-acc-modal');
       if (old) old.remove();
 
       const a = editAcc || { label: '', email_address: '', imap_host: '', imap_port: 993, imap_security: 'ssl', smtp_host: '', smtp_port: 465, smtp_security: 'ssl', login_user: '', signature: '', allow_self_signed: 0 };
+      let customMode = !editAcc;
 
       const modal = document.createElement('div');
       modal.id = 'ml-acc-modal';
       modal.className = 'win-modal-bg open';
       modal.innerHTML = `
-        <div class="win-modal" style="max-width:640px;width:94vw;max-height:88vh;overflow-y:auto">
+        <div class="win-modal" style="max-width:660px;width:94vw;max-height:88vh;overflow-y:auto">
           <h3>⚙️ ${mT('Mail Accounts (IMAP / SMTP)', 'Comptes Mail (IMAP / SMTP)')}</h3>
           ${state.accounts.length ? `
             <div style="display:flex;flex-direction:column;gap:4px;margin-bottom:12px">
@@ -694,9 +950,16 @@
             ${Object.entries(MAIL_PRESETS).map(([k, p]) => `<button type="button" class="preset-btn ma-pre" data-pk="${k}">${escHtml(p.label)}</button>`).join('')}
           </div>
           <div id="ma-hint" style="display:none;font-size:.76rem;color:#fcd34d;margin-bottom:8px;padding:6px 8px;border-radius:5px;background:rgba(245,158,11,0.16);border:1px solid #f59e0b"></div>
+          <div id="ma-autoconf-msg" style="display:none;font-size:.76rem;margin-bottom:8px;padding:6px 8px;border-radius:5px"></div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
             <label class="ep-fld">${mT('Display Name / Label', 'Nom affiché')}<input type="text" id="ma-lbl" value="${escHtml(a.label)}"></label>
-            <label class="ep-fld">${mT('Email Address', 'Adresse email')}<input type="email" id="ma-email" value="${escHtml(a.email_address)}" required></label>
+            <label class="ep-fld">
+              <span>${mT('Email Address', 'Adresse email')}</span>
+              <div style="display:flex;gap:4px">
+                <input type="email" id="ma-email" value="${escHtml(a.email_address)}" required style="flex:1">
+                <button type="button" class="cmd-btn primary" id="ma-discover" title="${mT('Auto-detect IMAP/SMTP via config-v1.1.xml', 'Auto-détecter IMAP/SMTP via config-v1.1.xml')}" style="white-space:nowrap">🔎 Auto</button>
+              </div>
+            </label>
             <label class="ep-fld">${mT('Login Username', 'Identifiant (souvent l\'email)')}<input type="text" id="ma-user" value="${escHtml(a.login_user)}"></label>
             <label class="ep-fld">${mT('Password / App Password', 'Mot de passe / App Password')}<input type="password" id="ma-pass" placeholder="${a.id ? mT('(unchanged)', '(inchangé)') : ''}"></label>
             <label class="ep-fld">IMAP Host<input type="text" id="ma-ihost" value="${escHtml(a.imap_host)}" placeholder="imap.example.com"></label>
@@ -724,12 +987,64 @@
       modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
       document.body.appendChild(modal);
 
+      const emailInp = modal.querySelector('#ma-email');
+      const discoverBtn = modal.querySelector('#ma-discover');
+      const autoMsg = modal.querySelector('#ma-autoconf-msg');
+
+      async function runAutoconfig(silentIfNotFound = false) {
+        const emailVal = emailInp.value.trim();
+        if (!/^[^@\s]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(emailVal)) {
+          if (!silentIfNotFound) showToast(mT('Enter a valid email address first.', 'Saisissez d\'abord une adresse email valide.'), 'err');
+          return;
+        }
+        discoverBtn.disabled = true;
+        discoverBtn.textContent = '⏳...';
+        autoMsg.style.display = 'none';
+        try {
+          const res = await mailApi('autoconfig', { email: emailVal });
+          if (res.ok && res.found && res.profile) {
+            const p = res.profile;
+            if (p.imap_host) modal.querySelector('#ma-ihost').value = p.imap_host;
+            if (p.imap_port) modal.querySelector('#ma-iport').value = p.imap_port;
+            if (p.imap_security) modal.querySelector('#ma-isec').value = p.imap_security;
+            if (p.smtp_host) modal.querySelector('#ma-shost').value = p.smtp_host;
+            if (p.smtp_port) modal.querySelector('#ma-sport').value = p.smtp_port;
+            if (p.smtp_security) modal.querySelector('#ma-ssec').value = p.smtp_security;
+            if (p.login_user && !modal.querySelector('#ma-user').value.trim()) modal.querySelector('#ma-user').value = p.login_user;
+            if (p.provider_name && !modal.querySelector('#ma-lbl').value.trim()) modal.querySelector('#ma-lbl').value = p.provider_name;
+            autoMsg.style.background = 'rgba(22,163,74,0.18)';
+            autoMsg.style.border = '1px solid var(--ok)';
+            autoMsg.style.color = '#86efac';
+            autoMsg.textContent = `✅ ${mT('Autoconfig profile found', 'Profil config-v1.1.xml trouvé')} (${p.provider_name || 'IMAP/SMTP'}) — ${p.source_url}`;
+            autoMsg.style.display = 'block';
+          } else if (!silentIfNotFound) {
+            autoMsg.style.background = 'rgba(245,158,11,0.16)';
+            autoMsg.style.border = '1px solid #f59e0b';
+            autoMsg.style.color = '#fcd34d';
+            autoMsg.textContent = `⚠️ ${mT('No config-v1.1.xml profile found for this domain. Please enter IMAP/SMTP manually.', 'Aucun profil config-v1.1.xml trouvé pour ce domaine. Saisissez IMAP/SMTP manuellement.')}`;
+            autoMsg.style.display = 'block';
+          }
+        } catch (e) {
+          if (!silentIfNotFound) showToast('Autoconfig error', 'err');
+        } finally {
+          discoverBtn.disabled = false;
+          discoverBtn.textContent = '🔎 Auto';
+        }
+      }
+
+      discoverBtn.onclick = () => runAutoconfig(false);
+      emailInp.addEventListener('blur', () => {
+        if (customMode && !modal.querySelector('#ma-ihost').value.trim() && emailInp.value.includes('@')) {
+          runAutoconfig(true);
+        }
+      });
+
       function collectPayload() {
         return {
           id: a.id || null,
           label: modal.querySelector('#ma-lbl').value.trim(),
-          email_address: modal.querySelector('#ma-email').value.trim(),
-          login_user: modal.querySelector('#ma-user').value.trim() || modal.querySelector('#ma-email').value.trim(),
+          email_address: emailInp.value.trim(),
+          login_user: modal.querySelector('#ma-user').value.trim() || emailInp.value.trim(),
           password: modal.querySelector('#ma-pass').value,
           imap_host: modal.querySelector('#ma-ihost').value.trim(),
           imap_port: parseInt(modal.querySelector('#ma-iport').value, 10) || 993,
@@ -743,8 +1058,10 @@
       }
 
       modal.querySelectorAll('.ma-pre').forEach(btn => btn.onclick = () => {
-        const p = MAIL_PRESETS[btn.dataset.pk];
+        const pk = btn.dataset.pk;
+        const p = MAIL_PRESETS[pk];
         if (!p) return;
+        customMode = (pk === 'custom');
         modal.querySelector('#ma-ihost').value = p.imap_host;
         modal.querySelector('#ma-iport').value = p.imap_port;
         modal.querySelector('#ma-isec').value = p.imap_security;
@@ -754,6 +1071,9 @@
         const hintEl = modal.querySelector('#ma-hint');
         if (p.hint) { hintEl.textContent = '💡 ' + p.hint; hintEl.style.display = 'block'; }
         else hintEl.style.display = 'none';
+        if (customMode && emailInp.value.includes('@')) {
+          runAutoconfig(false);
+        }
       });
       modal.querySelectorAll('.ma-edit').forEach(btn => btn.onclick = () => {
         const found = state.accounts.find(x => String(x.id) === btn.dataset.id);
@@ -784,23 +1104,74 @@
       modal.querySelector('#ma-close').onclick = () => modal.remove();
     }
 
-    // Bind main toolbar & list actions
+    // Configurable auto-refresh scheduler
+    let autoRefreshTimer = null;
+    function scheduleAutoRefresh() {
+      if (autoRefreshTimer) { clearInterval(autoRefreshTimer); autoRefreshTimer = null; }
+      if (state.refreshSec > 0) {
+        autoRefreshTimer = setInterval(async () => {
+          if (!meta.el || !meta.el.isConnected || !state.accountId || state.busy) return;
+          await loadFolders(true);
+          if (state.page === 1 && !state.query) {
+            await loadMessages(true);
+          }
+        }, state.refreshSec * 1000);
+      }
+    }
+
+    autoRefSel.onchange = () => {
+      state.refreshSec = Math.max(0, parseInt(autoRefSel.value, 10) || 0);
+      localStorage.setItem(refreshKey, String(state.refreshSec));
+      scheduleAutoRefresh();
+      showToast(
+        state.refreshSec > 0
+          ? mT(`Auto-refresh set to ${state.refreshSec}s`, `Actualisation auto : toutes les ${state.refreshSec}s`)
+          : mT('Auto-refresh disabled', 'Actualisation auto désactivée'),
+        'ok'
+      );
+    };
+
+    // Main toolbar & list bindings
     b.querySelector('.ml-compose-btn').onclick = () => openComposeModal();
     b.querySelector('.ml-acc-mgr').onclick = () => openAccountModal();
-    b.querySelector('.ml-refresh').onclick = async () => { await loadFolders(); await loadMessages(); };
+    b.querySelector('.ml-contacts-btn').onclick = () => openContactsModal();
+    b.querySelector('.ml-refresh').onclick = async () => { await loadFolders(false); await loadMessages(false); };
+    b.querySelector('.ml-keys-help').onclick = () => {
+      showToast(mT('Shortcuts: C=New, R=Reply, A=Reply All, F=Forward, J/K=Next/Prev, S=Star, U=Unread, Del=Delete, /=Search', 'Raccourcis : C=Nouveau, R=Répondre, A=Rép. tous, F=Transf., J/K=Suiv./Préc., S=Favori, U=Non lu, Suppr=Effacer, /=Chercher'), 'ok');
+    };
     accSel.onchange = async () => {
       state.accountId = accSel.value || null;
-      state.folder = 'INBOX'; state.page = 1; state.currentMsg = null;
+      state.folder = 'INBOX'; state.page = 1; state.currentMsg = null; state.lastInboxUnseen = null;
       renderReader();
-      if (state.accountId) { await loadFolders(); await loadMessages(); }
+      if (state.accountId) { await loadFolders(false); await loadMessages(false); }
     };
-    b.querySelector('.ml-search-go').onclick = () => { state.query = searchIn.value.trim(); state.page = 1; loadMessages(); };
-    searchIn.onkeydown = (e) => { if (e.key === 'Enter') { state.query = searchIn.value.trim(); state.page = 1; loadMessages(); } };
+    b.querySelector('.ml-search-go').onclick = () => { state.query = searchIn.value.trim(); state.page = 1; loadMessages(false); };
+    searchIn.onkeydown = (e) => { if (e.key === 'Enter') { state.query = searchIn.value.trim(); state.page = 1; loadMessages(false); } };
     b.querySelectorAll('.ml-flt').forEach(btn => btn.onclick = () => {
       state.filter = btn.dataset.f; state.page = 1;
       b.querySelectorAll('.ml-flt').forEach(x => x.classList.toggle('primary', x === btn));
-      loadMessages();
+      loadMessages(false);
     });
+    b.querySelector('.ml-mark-all-read').onclick = async () => {
+      if (!state.accountId) return;
+      setSyncState('syncing');
+      const res = await mailApi('folder_action', { account_id: state.accountId, folder: state.folder, op: 'mark_all_read' });
+      if (res.ok) {
+        await loadFolders(true); await loadMessages(true);
+        showToast(mT('Folder marked as read!', 'Dossier marqué comme lu !'), 'ok');
+      } else { setSyncState('err', res.error); showToast(res.error || 'Error', 'err'); }
+    };
+    emptyFolderBtn.onclick = async () => {
+      if (!state.accountId) return;
+      if (!confirm(mT(`Permanently empty "${state.folder}"?`, `Vider définitivement « ${state.folder} » ?`))) return;
+      setSyncState('syncing');
+      const res = await mailApi('folder_action', { account_id: state.accountId, folder: state.folder, op: 'empty_folder' });
+      if (res.ok) {
+        state.currentMsg = null; renderReader();
+        await loadFolders(true); await loadMessages(true);
+        showToast(mT('Folder emptied!', 'Dossier vidé !'), 'ok');
+      } else { setSyncState('err', res.error); showToast(res.error || 'Error', 'err'); }
+    };
     selAllCb.onchange = () => {
       state.selectedUids.clear();
       if (selAllCb.checked) state.messages.forEach(m => state.selectedUids.add(m.uid));
@@ -816,14 +1187,15 @@
         target = (prompt(mT(`Destination folder (${names}):`, `Dossier de destination (${names}) :`), '') || '').trim();
         if (!target) return;
       }
+      setSyncState('syncing');
       const res = await mailApi('message_action', { account_id: state.accountId, folder: state.folder, uids, op, target_folder: target });
       if (res.ok) {
         if (op === 'delete' || op === 'move') { state.currentMsg = null; renderReader(); }
-        await loadFolders(); await loadMessages();
-      } else showToast(res.error || 'Error', 'err');
+        await loadFolders(true); await loadMessages(true);
+      } else { setSyncState('err', res.error); showToast(res.error || 'Error', 'err'); }
     });
-    b.querySelector('.ml-prev-p').onclick = () => { if (state.page > 1) { state.page--; loadMessages(); } };
-    b.querySelector('.ml-next-p').onclick = () => { if (state.page * state.limit < state.total) { state.page++; loadMessages(); } };
+    b.querySelector('.ml-prev-p').onclick = () => { if (state.page > 1) { state.page--; loadMessages(false); } };
+    b.querySelector('.ml-next-p').onclick = () => { if (state.page * state.limit < state.total) { state.page++; loadMessages(false); } };
     b.querySelector('.ml-new-folder').onclick = async () => {
       if (!state.accountId) return;
       const fname = (prompt(mT('New folder name:', 'Nom du nouveau dossier :')) || '').trim();
@@ -833,13 +1205,44 @@
       else showToast(res.error || 'Error', 'err');
     };
 
-    // Background refresh every 60s when window is open
-    const pollTimer = setInterval(() => {
-      if (!meta.el || !meta.el.isConnected || !state.accountId || state.busy) return;
-      loadFolders();
-    }, 60000);
-    meta.cleanups.push(() => clearInterval(pollTimer));
+    // Keyboard shortcuts when Mail window is focused
+    const onKeyDown = (e) => {
+      if (typeof focusedWindowId !== 'undefined' && focusedWindowId !== meta.id) return;
+      if (meta.el.classList.contains('minimized')) return;
+      const tag = document.activeElement ? document.activeElement.tagName : '';
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) || (document.activeElement && document.activeElement.isContentEditable)) return;
+      if (document.querySelector('.win-modal-bg.open')) return;
 
+      const k = e.key.toLowerCase();
+      if (k === 'c') { e.preventDefault(); openComposeModal(); }
+      else if (k === '/') { e.preventDefault(); searchIn.focus(); searchIn.select(); }
+      else if ((k === 'j' || e.key === 'ArrowDown') && state.messages.length) {
+        e.preventDefault();
+        const curIdx = state.currentMsg ? state.messages.findIndex(x => x.uid === state.currentMsg.uid) : -1;
+        const nextIdx = Math.min(state.messages.length - 1, curIdx + 1);
+        openMessage(state.messages[nextIdx].uid);
+      } else if ((k === 'k' || e.key === 'ArrowUp') && state.messages.length) {
+        e.preventDefault();
+        const curIdx = state.currentMsg ? state.messages.findIndex(x => x.uid === state.currentMsg.uid) : 1;
+        const prevIdx = Math.max(0, curIdx - 1);
+        openMessage(state.messages[prevIdx].uid);
+      } else if (state.currentMsg) {
+        if (k === 'r') { e.preventDefault(); openComposeModal({ mode: 'reply', msg: state.currentMsg }); }
+        else if (k === 'a') { e.preventDefault(); openComposeModal({ mode: 'replyall', msg: state.currentMsg }); }
+        else if (k === 'f') { e.preventDefault(); openComposeModal({ mode: 'forward', msg: state.currentMsg }); }
+        else if (k === 's') { e.preventDefault(); readerCol.querySelector('.ml-r-star')?.click(); }
+        else if (k === 'u') { e.preventDefault(); readerCol.querySelector('.ml-r-unread')?.click(); }
+        else if (e.key === 'Delete') { e.preventDefault(); readerCol.querySelector('.ml-r-del')?.click(); }
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+
+    meta.cleanups.push(() => {
+      if (autoRefreshTimer) clearInterval(autoRefreshTimer);
+      document.removeEventListener('keydown', onKeyDown);
+    });
+
+    scheduleAutoRefresh();
     loadAccounts();
     return meta;
   }

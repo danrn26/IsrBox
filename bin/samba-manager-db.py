@@ -653,6 +653,18 @@ def ensure_schema(conn, force=False):
                 INDEX idx_mail_user (username)
             ) ENGINE=InnoDB
         """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS mail_contacts (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                username VARCHAR(64) NOT NULL,
+                name VARCHAR(120) NOT NULL,
+                email VARCHAR(255) NOT NULL,
+                notes VARCHAR(500) NOT NULL DEFAULT '',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE KEY uniq_user_email (username, email),
+                INDEX idx_mc_user (username)
+            ) ENGINE=InnoDB
+        """)
         defaults = {
             "retention_count": "10",
             "sched_days": "*",
@@ -2366,10 +2378,14 @@ def dispatch_command(argv, conn):
             return json.dumps(mh.mail_delete_account(conn, argv[2], argv[3]))
         elif cmd == "--api-mail-test":
             return json.dumps(mh.mail_test_connection(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-autoconfig":
+            return json.dumps(mh.mail_autoconfig(argv[2]))
         elif cmd == "--api-mail-folders":
             return json.dumps(mh.mail_list_folders(conn, argv[2], argv[3]))
         elif cmd == "--api-mail-folder-create":
             return json.dumps(mh.mail_create_folder(conn, argv[2], argv[3], argv[4]))
+        elif cmd == "--api-mail-folder-action":
+            return json.dumps(mh.mail_folder_action(conn, argv[2], argv[3], argv[4], argv[5]))
         elif cmd == "--api-mail-messages":
             return json.dumps(mh.mail_list_messages(
                 conn, argv[2], argv[3], argv[4],
@@ -2380,6 +2396,10 @@ def dispatch_command(argv, conn):
             ))
         elif cmd == "--api-mail-read":
             return json.dumps(mh.mail_read_message(conn, argv[2], argv[3], argv[4], argv[5]))
+        elif cmd == "--api-mail-raw":
+            return json.dumps(mh.mail_get_raw_eml(conn, argv[2], argv[3], argv[4], argv[5]))
+        elif cmd == "--api-mail-eml-download":
+            return json.dumps(mh.mail_stage_eml_download(conn, argv[2], argv[3], argv[4], argv[5]))
         elif cmd == "--api-mail-action":
             return json.dumps(mh.mail_message_action(
                 conn, argv[2], argv[3], argv[4], argv[5], argv[6],
@@ -2392,6 +2412,12 @@ def dispatch_command(argv, conn):
                 conn, argv[2], argv[3], argv[4], argv[5], argv[6], argv[7], argv[8],
                 resolve_safe_path, _write_staged_file_as_user
             ))
+        elif cmd == "--api-mail-contacts":
+            return json.dumps(mh.mail_list_contacts(conn, argv[2]))
+        elif cmd == "--api-mail-contact-save":
+            return json.dumps(mh.mail_save_contact(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-contact-del":
+            return json.dumps(mh.mail_delete_contact(conn, argv[2], argv[3]))
         elif cmd in ("--api-mail-send", "--api-mail-draft"):
             def _resolve_share_att(c, u, sh_k, sh_rel):
                 info, base_real, target_p = resolve_safe_path(c, u, sh_k, sh_rel)
