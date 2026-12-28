@@ -105,8 +105,8 @@ DB_NAME=${DB_NAME}
 DB_USER=${DB_USER}
 DB_PASS=${DB_PASS}
 CFG
-chown root:www-data "${APP_BASE}/config/mariadb.cnf"
-chmod 640 "${APP_BASE}/config/mariadb.cnf"
+chown root:root "${APP_BASE}/config/mariadb.cnf"
+chmod 600 "${APP_BASE}/config/mariadb.cnf"
 
 echo "🌐 [4/6] Configuring Apache2 on port ${WEB_PORT}..."
 PHP_VER="$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')"

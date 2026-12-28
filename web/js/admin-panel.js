@@ -73,7 +73,7 @@ function renderAdminHub(meta) {
       }
       if (meta._monPollBusy) return;
       meta._monPollBusy = true;
-      refreshAdminStatus(meta, { silent: true }).finally(() => {
+      refreshAdminMonitoring(meta).finally(() => {
         meta._monPollBusy = false;
       });
     }, 3000);
@@ -577,24 +577,24 @@ function renderAdminHub(meta) {
         </table>
       </div>
       <div class="card">
-    <div class="card-header"><h2>🌐 Statistiques réseau</h2></div>
+    <div class="card-header"><h2>🌐 ${escHtml(t('mon_net_h'))}</h2></div>
     <table class="win-table" style="table-layout:fixed;width:100%;margin-bottom:14px">
       <colgroup><col style="width:40%"><col style="width:30%"><col style="width:30%"></colgroup>
       <thead><tr><th>Interface</th><th>RX</th><th>TX</th></tr></thead>
       <tbody>${(((mon && mon.network && mon.network.interfaces) || []).length
         ? (mon.network.interfaces).map(it => `<tr><td><strong>${escHtml(it.iface || '')}</strong></td><td style="white-space:nowrap">${escHtml(smFmtNetBytes(it.rx_bytes))}</td><td style="white-space:nowrap">${escHtml(smFmtNetBytes(it.tx_bytes))}</td></tr>`).join('')
-        : `<tr><td colspan="3" class="muted">Aucune interface active</td></tr>`)}</tbody>
+        : `<tr><td colspan="3" class="muted">${escHtml(t('mon_no_iface'))}</td></tr>`)}</tbody>
     </table>
     <table class="win-table" style="table-layout:fixed;width:100%">
       <colgroup><col style="width:14%"><col style="width:20%"><col style="width:15%"><col style="width:16%"><col style="width:17%"><col style="width:9%"><col style="width:9%"></colgroup>
-      <thead><tr><th>Utilisateur</th><th>Peer</th><th>AllowedIPs</th><th>Endpoint</th><th>Handshake</th><th>RX</th><th>TX</th></tr></thead>
+      <thead><tr><th>${escHtml(t('mon_user'))}</th><th>Peer</th><th>AllowedIPs</th><th>Endpoint</th><th>Handshake</th><th>RX</th><th>TX</th></tr></thead>
       <tbody>${(((mon && mon.network && mon.network.peers) || []).length
         ? (mon.network.peers).map(pr => {
             const hs = pr.latest_handshake ? escHtml(new Date(Number(pr.latest_handshake) * 1000).toLocaleString()) : '—';
             const pk = escHtml(((pr.public_key || '').slice(0, 12)) + ((pr.public_key || '').length > 12 ? '…' : ''));
             return `<tr><td><strong>${escHtml(pr.username || '—')}</strong></td><td><code>${pk}</code></td><td>${escHtml(pr.allowed_ips || '')}</td><td>${escHtml(pr.endpoint || '')}</td><td>${hs}</td><td style="white-space:nowrap">${escHtml(smFmtNetBytes(pr.rx_bytes))}</td><td style="white-space:nowrap">${escHtml(smFmtNetBytes(pr.tx_bytes))}</td></tr>`;
           }).join('')
-        : `<tr><td colspan="7" class="muted">Aucun peer WireGuard</td></tr>`)}</tbody>
+        : `<tr><td colspan="7" class="muted">${escHtml(t('mon_no_wg'))}</td></tr>`)}</tbody>
     </table>
   </div>
       <div class="card">
@@ -606,22 +606,6 @@ function renderAdminHub(meta) {
         </table>
       </div>`;
   }
-}
-
-
-
-function showWgConfigModal(wgData) {
-  document.getElementById('wg-qr-title').textContent = `🔒 WireGuard — ${wgData.username} (${wgData.ip})`;
-  const svgBox = document.getElementById('wg-qr-svg');
-  if (wgData.qr_svg) {
-    svgBox.innerHTML = wgData.qr_svg;
-    svgBox.style.display = 'inline-flex';
-  } else {
-    svgBox.style.display = 'none';
-  }
-  document.getElementById('wg-qr-conf').textContent = wgData.config_text || '';
-  document.getElementById('wg-qr-dl').href = `?download_wg=${encodeURIComponent(wgData.username)}`;
-  openModal('modal-wg-qr');
 }
 
 async function checkAppUpdate(meta, silent = false) {
@@ -636,23 +620,23 @@ async function checkAppUpdate(meta, silent = false) {
     const r = await fetch('/api/admin.php', { method: 'POST', body: fd });
     const j = await r.json();
     if (!j.ok) {
-      if (!silent) showToast(j.error || 'Erreur vérification MAJ', 'err');
+      if (!silent) showToast(j.error || 'Error', 'err');
       return;
     }
     if (verBadge && j.current_version) verBadge.textContent = 'v' + j.current_version;
     if (j.update_available && bar && msgEl) {
-      msgEl.innerHTML = `🚀 <strong>Nouvelle version disponible : v${escHtml(j.remote_version)}</strong> (actuelle : v${escHtml(j.current_version)})`;
+      msgEl.innerHTML = `🚀 <strong>${escHtml(t('upd_new_avail'))} : v${escHtml(j.remote_version)}</strong> (${escHtml(t('upd_current'))} : v${escHtml(j.current_version)})`;
       bar.style.display = 'flex';
-      if (!silent) showToast(`Mise à jour v${j.remote_version} disponible !`, 'ok');
+      if (!silent) showToast(`${t('upd_new_avail')} : v${j.remote_version}`, 'ok');
     } else {
       if (bar) bar.style.display = 'none';
       if (!silent) {
-        if (j.error) showToast('Vérification impossible : ' + j.error, 'err');
-        else showToast(`Application à jour (v${j.current_version})`, 'ok');
+        if (j.error) showToast(j.error, 'err');
+        else showToast(`${t('upd_uptodate')} (v${j.current_version})`, 'ok');
       }
     }
   } catch (e) {
-    if (!silent) showToast('Erreur réseau lors de la vérification', 'err');
+    if (!silent) showToast('Network error', 'err');
   }
 }
 
@@ -676,6 +660,19 @@ async function refreshAdminStatus(meta, opts = {}) {
   }
 }
 
+async function refreshAdminMonitoring(meta) {
+  try {
+    const r = await fetch('/api/admin.php?ajax_admin_monitoring=1');
+    const j = await r.json();
+    if (j.ok && j.monitoring) {
+      if (!adminStatusData || typeof adminStatusData !== 'object') adminStatusData = {};
+      adminStatusData.monitoring = j.monitoring;
+      if (Array.isArray(j.logs)) adminStatusData.logs = j.logs;
+      if (meta && meta.adminActiveTab === 'monitoring') renderAdminHub(meta);
+    }
+  } catch (e) {}
+}
+
 window.openAdminWindow = openAdminWindow;
 
 
@@ -686,7 +683,7 @@ function fwStartEditRow(btn, num, proto, port, srcIp, iface, ifacesList) {
   const cleanSrc = (!srcIp || srcIp === '0.0.0.0/0') ? '' : srcIp;
   const curIf = (!iface || iface === '*') ? '' : iface;
   const allIfs = Array.from(new Set(['', ...(Array.isArray(ifacesList) ? ifacesList : []), curIf].filter(Boolean)));
-  const ifOpts = ['<option value="">Toutes (*)</option>', ...allIfs.map(n => `<option value="${escHtml(n)}" ${curIf === n ? 'selected' : ''}>${escHtml(n)}</option>`)].join('');
+  const ifOpts = [`<option value="">${escHtml(t('fw_all_ifaces'))}</option>`, ...allIfs.map(n => `<option value="${escHtml(n)}" ${curIf === n ? 'selected' : ''}>${escHtml(n)}</option>`)].join('');
   tr.innerHTML = `
     <td><strong>${escHtml(String(num))}</strong></td>
     <td><span class="tag">ACCEPT</span></td>
@@ -700,15 +697,15 @@ function fwStartEditRow(btn, num, proto, port, srcIp, iface, ifacesList) {
       <select class="fw-edit-iface" style="width:105px;padding:4px 6px">${ifOpts}</select>
     </td>
     <td>
-      <input type="text" class="fw-edit-src" value="${escHtml(cleanSrc)}" placeholder="0.0.0.0/0 ou CIDR" style="width:100%;padding:4px 6px">
+      <input type="text" class="fw-edit-src" value="${escHtml(cleanSrc)}" placeholder="0.0.0.0/0 / CIDR" style="width:100%;padding:4px 6px">
     </td>
     <td>
       <input type="number" class="fw-edit-port" min="1" max="65535" value="${escHtml(String(port || '8088'))}" placeholder="Port" style="width:95px;padding:4px 6px">
     </td>
     <td style="white-space:nowrap">
       <div class="act-row" style="gap:6px;flex-wrap:nowrap">
-        <button type="button" class="btn-win" onclick="fwSaveEditRow(this, ${escHtml(JSON.stringify(String(num)))})">Enregistrer</button>
-        <button type="button" class="btn-win sec" onclick="fwCancelEditRow(this)">Annuler</button>
+        <button type="button" class="btn-win" onclick="fwSaveEditRow(this, ${escHtml(JSON.stringify(String(num)))})">${escHtml(t('btn_save'))}</button>
+        <button type="button" class="btn-win sec" onclick="fwCancelEditRow(this)">${escHtml(t('btn_cancel'))}</button>
       </div>
     </td>`;
 }
@@ -728,7 +725,7 @@ function fwSaveEditRow(btn, num) {
   const port = parseInt(tr.querySelector('.fw-edit-port')?.value || '0', 10);
   const srcIp = (tr.querySelector('.fw-edit-src')?.value || '').trim();
   if (!port || port < 1 || port > 65535) {
-    showToast('Port invalide (1-65535)', 'err');
+    showToast(t('fw_invalid_port'), 'err');
     return;
   }
   const form = document.createElement('form');
@@ -758,7 +755,7 @@ function renderFirewallTab(d) {
   const rules = fw.rules || [];
   const ifaces = Array.isArray(fw.interfaces) && fw.interfaces.length ? fw.interfaces : ['eth0'];
   window.__fwInterfacesCache = ifaces;
-  const ifaceOptions = ['<option value="">Interface: Toutes (*)</option>', ...ifaces.map(n => `<option value="${escHtml(n)}">${escHtml(n)}</option>`)].join('');
+  const ifaceOptions = [`<option value="">${escHtml(t('fw_iface_all_opt'))}</option>`, ...ifaces.map(n => `<option value="${escHtml(n)}">${escHtml(n)}</option>`)].join('');
 
   const rows = rules.map(r => {
     const raw = r.raw || '';
@@ -769,6 +766,7 @@ function renderFirewallTab(d) {
     const mIn = raw.match(/\bin\s+([^\s]+)/);
     const sugIface = r.iface || (mIn ? mIn[1] : '*');
     const isSsh = /dpt:22\b|dports\s+[^\s]*\b22\b/.test(raw);
+    const sshTitle = escHtml(t('fw_ssh_protected'));
     return `
     <tr>
       <td><strong>${escHtml(r.num || '')}</strong></td>
@@ -779,11 +777,11 @@ function renderFirewallTab(d) {
       <td><code style="font-size:.78rem">${escHtml(raw)}</code></td>
       <td style="white-space:nowrap">
         <div class="act-row" style="gap:6px;flex-wrap:nowrap">
-          <button type="button" class="btn-win sec" ${isSsh ? 'disabled title="SSH 22 protégé"' : ''} onclick="fwStartEditRow(this,${escHtml(JSON.stringify(String(r.num || '')))},${escHtml(JSON.stringify(sugProto))},${escHtml(JSON.stringify(String(sugPort)))},${escHtml(JSON.stringify(sugSrc))},${escHtml(JSON.stringify(sugIface))},window.__fwInterfacesCache)">Modifier</button>
+          <button type="button" class="btn-win sec" ${isSsh ? `disabled title="${sshTitle}"` : ''} onclick="fwStartEditRow(this,${escHtml(JSON.stringify(String(r.num || '')))},${escHtml(JSON.stringify(sugProto))},${escHtml(JSON.stringify(String(sugPort)))},${escHtml(JSON.stringify(sugSrc))},${escHtml(JSON.stringify(sugIface))},window.__fwInterfacesCache)">${escHtml(t('fw_btn_edit'))}</button>
           <form onsubmit="handleAdminForm(event, this)" style="display:inline;margin:0">
             <input type="hidden" name="sub_action" value="fw_del">
             <input type="hidden" name="fw_rule_num" value="${escHtml(r.num || '')}">
-            <button type="submit" class="btn-win danger" ${isSsh ? 'disabled title="SSH 22 protégé"' : ''}>Supprimer</button>
+            <button type="submit" class="btn-win danger" ${isSsh ? `disabled title="${sshTitle}"` : ''}>${escHtml(t('cmd_del'))}</button>
           </form>
         </div>
       </td>
@@ -794,7 +792,7 @@ function renderFirewallTab(d) {
   <div class="card">
     <div class="card-header">
       <h2>🔥 Firewall (iptables INPUT: ${escHtml(fw.policy || 'DROP')})</h2>
-      <span class="tag">${rules.length} règle(s)</span>
+      <span class="tag">${rules.length} ${escHtml(t('fw_rules_cnt'))}</span>
     </div>
     <form onsubmit="handleAdminForm(event, this)" class="act-row" style="gap:8px;flex-wrap:wrap;margin-bottom:12px">
       <input type="hidden" name="sub_action" value="fw_add">
@@ -802,10 +800,10 @@ function renderFirewallTab(d) {
         <option value="tcp">TCP</option>
         <option value="udp">UDP</option>
       </select>
-      <input type="number" name="fw_port" min="1" max="65535" placeholder="Port (ex: 8088)" required style="width:145px">
+      <input type="number" name="fw_port" min="1" max="65535" placeholder="${escHtml(t('fw_port_ph'))}" required style="width:145px">
       <select name="fw_iface" style="width:175px">${ifaceOptions}</select>
-      <input type="text" name="fw_source" placeholder="Source CIDR optionnel (ex: 10.66.66.0/24)" style="flex:1;min-width:190px">
-      <button type="submit" class="btn-win">Ajouter &amp; Sauvegarder</button>
+      <input type="text" name="fw_source" placeholder="${escHtml(t('fw_src_ph'))}" style="flex:1;min-width:190px">
+      <button type="submit" class="btn-win">${escHtml(t('fw_add_save'))}</button>
     </form>
     <table class="win-table">
       <colgroup>
@@ -824,11 +822,11 @@ function renderFirewallTab(d) {
           <th>Proto</th>
           <th>Interface</th>
           <th>Source</th>
-          <th>Règle</th>
+          <th>${escHtml(t('fw_col_rule'))}</th>
           <th>Actions</th>
         </tr>
       </thead>
-      <tbody>${rows || '<tr><td colspan="7">Aucune règle</td></tr>'}</tbody>
+      <tbody>${rows || `<tr><td colspan="7">${escHtml(t('fw_no_rules'))}</td></tr>`}</tbody>
     </table>
   </div>`;
 }

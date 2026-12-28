@@ -609,20 +609,47 @@ def init_db(conn):
     sync_system_to_db(conn)
     sync_wg_config(conn)
 
+def cleanup_stale_tmp_files(max_age_sec=86400):
+    now = datetime.datetime.now().timestamp()
+    for base in (UPLOAD_TMP_DIR, "/tmp/samba-manager-uploads"):
+        if not os.path.isdir(base):
+            continue
+        try:
+            for name in os.listdir(base):
+                if not name.startswith(("dl_", "up_", "cb_", "imp_", "bkp_")):
+                    continue
+                fp = os.path.join(base, name)
+                try:
+                    if now - os.path.getmtime(fp) > max_age_sec:
+                        if os.path.isdir(fp) and not os.path.islink(fp):
+                            shutil.rmtree(fp, ignore_errors=True)
+                        else:
+                            os.unlink(fp)
+                except OSError:
+                    pass
+        except OSError:
+            pass
+
 def sync_system_to_db(conn):
     data_dir = get_data_dir(conn)
     mp = get_mount_pt(data_dir)
     run(["quotaon", "-ug", mp])
+    u_used = {}
     u_quotas = {}
     for line in run(["repquota", "-u", "-O", "csv", mp]).stdout.splitlines()[1:]:
         p = [x.strip('"') for x in line.split(",")]
         if len(p) >= 6 and p[0]:
-            u_quotas[p[0]] = int(round(int(p[5]) / 1048576))
+            used_kb, hard_kb = int(p[3]), int(p[5])
+            u_used[p[0]] = {"used_kb": used_kb, "hard_kb": hard_kb}
+            u_quotas[p[0]] = int(round(hard_kb / 1048576))
+    g_used = {}
     g_quotas = {}
     for line in run(["repquota", "-g", "-O", "csv", mp]).stdout.splitlines()[1:]:
         p = [x.strip('"') for x in line.split(",")]
         if len(p) >= 6 and p[0]:
-            g_quotas[p[0]] = int(round(int(p[5]) / 1048576))
+            used_kb, hard_kb = int(p[3]), int(p[5])
+            g_used[p[0]] = {"used_kb": used_kb, "hard_kb": hard_kb}
+            g_quotas[p[0]] = int(round(hard_kb / 1048576))
 
     wg_changed = False
     with conn.cursor() as cur:
@@ -673,6 +700,7 @@ def sync_system_to_db(conn):
 
     if wg_changed:
         sync_wg_config(conn)
+    return u_used, g_used
 
 def ensure_quotas_on_mount(mp):
     try:
@@ -887,6 +915,7 @@ def run_full_backup(conn, mode="manual"):
         log_audit(conn, "BACKUP", arc_name, f"Mode={mode}, Disk={bdir}, Data={data_sz}")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+        cleanup_stale_tmp_files()
 
 def restore_single_samba_account(tmp_dir, username, smb_lines):
     existing = [l.split(":")[0] for l in run(["pdbedit", "-L"]).stdout.splitlines() if ":" in l]
@@ -2011,8 +2040,41 @@ def get_system_monitoring(conn=None):
         "shares": shares
     }
 
+def api_monitoring(conn):
+    with conn.cursor() as cur:
+        cur.execute("SELECT action, target, details, DATE_FORMAT(created_at, '%Y-%m-%d %H:%i') AS dt FROM audit_logs ORDER BY id DESC LIMIT 20")
+        db_logs = cur.fetchall()
+    return {
+        "monitoring": get_system_monitoring(conn=conn),
+        "logs": db_logs
+    }
+
+def api_backup_resolve_download(conn, backup_id):
+    with conn.cursor() as cur:
+        cur.execute("SELECT name, archive_blob, conf_bytes FROM backups WHERE id=%s", (int(backup_id),))
+        row = cur.fetchone()
+    if not row or not row.get("archive_blob"):
+        raise RuntimeError("Archive not found.")
+    base = os.path.basename(row["name"] or "backup")
+    m = re.search(r"(\d{4})-(\d{2})-(\d{2})_(\d{2})(\d{2})", base)
+    if m:
+        fname = f"backup_{m.group(3)}-{m.group(2)}-{m.group(1)}_{m.group(4)}-{m.group(5)}.tar.gz"
+    else:
+        fname = re.sub(r"\.tar\.gz$", "", base) + ".tar.gz"
+    os.makedirs(UPLOAD_TMP_DIR, exist_ok=True)
+    os.chmod(UPLOAD_TMP_DIR, 0o775)
+    staged = os.path.join(UPLOAD_TMP_DIR, "bkp_" + os.urandom(12).hex() + ".tar.gz")
+    blob = row["archive_blob"]
+    if isinstance(blob, str):
+        blob = blob.encode("latin-1")
+    with open(staged, "wb") as f:
+        f.write(blob)
+    os.chown(staged, pwd.getpwnam("www-data").pw_uid, grp.getgrnam("www-data").gr_gid)
+    os.chmod(staged, 0o640)
+    return {"path": staged, "name": fname, "size": os.path.getsize(staged)}
+
 def api_status(conn):
-    sync_system_to_db(conn)
+    u_used, g_used = sync_system_to_db(conn)
     st = get_settings(conn)
     data_dir = get_data_dir(conn)
     bdir = get_backup_dir(conn)
@@ -2020,18 +2082,6 @@ def api_status(conn):
     mp = get_mount_pt(data_dir)
     total, used, free = shutil.disk_usage(data_dir) if os.path.exists(data_dir) else (0, 0, 0)
     b_total, b_used, b_free = shutil.disk_usage(bdir) if os.path.exists(bdir) else (0, 0, 0)
-
-    u_used = {}
-    for line in run(["repquota", "-u", "-O", "csv", mp]).stdout.splitlines()[1:]:
-        p = [x.strip('"') for x in line.split(",")]
-        if len(p) >= 6 and p[0]:
-            u_used[p[0]] = {"used_kb": int(p[3]), "hard_kb": int(p[5])}
-
-    g_used = {}
-    for line in run(["repquota", "-g", "-O", "csv", mp]).stdout.splitlines()[1:]:
-        p = [x.strip('"') for x in line.split(",")]
-        if len(p) >= 6 and p[0]:
-            g_used[p[0]] = {"used_kb": int(p[3]), "hard_kb": int(p[5])}
 
     with conn.cursor() as cur:
         cur.execute("SELECT username, quota_gb FROM smb_users ORDER BY username")
@@ -2095,6 +2145,7 @@ def api_status(conn):
     b_used_pct = min(100, round((b_used / b_total) * 100)) if b_total > 0 else 0
     wg_subnet = st.get("wg_subnet", DEFAULT_WG_SUBNET)
     bdir_mp = get_mount_pt(bdir)
+    wg_active = run(["systemctl", "is-active", "wg-quick@wg0"]).stdout.strip() == "active"
 
     return {
         "version": get_local_version(),
@@ -2106,7 +2157,7 @@ def api_status(conn):
             "smbd": run(["systemctl", "is-active", "smbd"]).stdout.strip() == "active",
             "wsdd": run(["systemctl", "is-active", "wsdd-server"]).stdout.strip() == "active",
             "avahi": run(["systemctl", "is-active", "avahi-daemon"]).stdout.strip() == "active",
-            "wg": run(["systemctl", "is-active", "wg-quick@wg0"]).stdout.strip() == "active"
+            "wg": wg_active
         },
         "disk": {
             "path": data_dir,
@@ -2128,7 +2179,7 @@ def api_status(conn):
         "retention": {"count": int(st.get("retention_count", 10))},
         "schedule": {"days": st.get("sched_days", "*"), "time": st.get("sched_time", "02:30")},
         "wireguard": {
-            "active": run(["systemctl", "is-active", "wg-quick@wg0"]).stdout.strip() == "active",
+            "active": wg_active,
             "server_pub": srv_pub,
             "server_ip": f"{wg_subnet}.1",
             "subnet": wg_subnet,
@@ -2146,15 +2197,7 @@ def api_status(conn):
         "firewall": _fw_list_rules()
     }
 
-def main(custom_argv=None, shared_conn=None):
-    conn = shared_conn if shared_conn is not None else get_db()
-    if custom_argv is not None:
-        argv = ["samba-manager-db.py"] + [str(a) for a in custom_argv]
-    elif len(sys.argv) > 1 and sys.argv[1] == "--stdin-json":
-        argv = ["samba-manager-db.py"] + json.loads(sys.stdin.read())
-    else:
-        argv = sys.argv
-
+def dispatch_command(argv, conn):
     cmd = argv[1] if len(argv) > 1 else ""
 
     if cmd == "--api-fw-add":
@@ -2162,17 +2205,13 @@ def main(custom_argv=None, shared_conn=None):
         port_raw = argv[3] if len(argv) > 3 else ""
         src_raw = argv[4] if len(argv) > 4 else ""
         iface_raw = argv[5] if len(argv) > 5 else ""
-        try:
-            proto, port, src_ip, iface = _validate_fw_rule_params(proto_raw, port_raw, src_raw, iface_raw)
-        except ValueError as ve:
-            sys.exit(str(ve))
+        proto, port, src_ip, iface = _validate_fw_rule_params(proto_raw, port_raw, src_raw, iface_raw)
         cmd_fw = ["iptables", "-I", "INPUT", "3"] + _build_fw_rule_spec(proto, port, src_ip, iface)
         r = run(cmd_fw)
         if r.returncode != 0:
-            sys.exit(r.stderr or r.stdout)
+            raise RuntimeError((r.stderr or r.stdout or "iptables error").strip())
         _fw_save()
-        print("OK")
-        return
+        return "OK"
 
     if cmd == "--api-fw-edit":
         fw_num = argv[2] if len(argv) > 2 else ""
@@ -2181,87 +2220,82 @@ def main(custom_argv=None, shared_conn=None):
         src_raw = argv[5] if len(argv) > 5 else ""
         iface_raw = argv[6] if len(argv) > 6 else ""
         if not fw_num.isdigit() or int(fw_num) < 1:
-            sys.exit("Invalid rule number for fw-edit")
-        try:
-            proto, port, src_ip, iface = _validate_fw_rule_params(proto_raw, port_raw, src_raw, iface_raw)
-        except ValueError as ve:
-            sys.exit(str(ve))
+            raise RuntimeError("Invalid rule number for fw-edit")
+        proto, port, src_ip, iface = _validate_fw_rule_params(proto_raw, port_raw, src_raw, iface_raw)
         rules_now = _fw_list_rules().get("rules", [])
         line_txt = next((x["raw"] for x in rules_now if x["num"] == fw_num), "")
         if not line_txt:
-            sys.exit("Firewall rule not found")
+            raise RuntimeError("Firewall rule not found")
         if re.search(r"\bdpt:22\b", line_txt) or re.search(r"\bdports\s+[^\s]*\b22\b", line_txt):
-            sys.exit("Refusing to edit SSH port 22 rule")
+            raise RuntimeError("Refusing to edit SSH port 22 rule")
         cmd_fw = ["iptables", "-R", "INPUT", fw_num] + _build_fw_rule_spec(proto, port, src_ip, iface)
         r_rep = run(cmd_fw)
         if r_rep.returncode != 0:
-            sys.exit(r_rep.stderr or r_rep.stdout)
+            raise RuntimeError((r_rep.stderr or r_rep.stdout or "iptables error").strip())
         _fw_save()
-        print("OK")
-        return
+        return "OK"
 
     if cmd == "--api-fw-del":
         fw_rule_num = argv[2] if len(argv) > 2 else ""
         if not fw_rule_num.isdigit() or int(fw_rule_num) < 1:
-            sys.exit("Invalid rule number")
+            raise RuntimeError("Invalid rule number")
         line_txt = next((x["raw"] for x in _fw_list_rules()["rules"] if x["num"] == fw_rule_num), "")
         if re.search(r"\bdpt:22\b", line_txt) or re.search(r"\bdports\s+[^\s]*\b22\b", line_txt):
-            sys.exit("Refusing to delete SSH port 22 rule")
+            raise RuntimeError("Refusing to delete SSH port 22 rule")
         r = run(["iptables", "-D", "INPUT", fw_rule_num])
         if r.returncode != 0:
-            sys.exit(r.stderr or r.stdout)
+            raise RuntimeError((r.stderr or r.stdout or "iptables error").strip())
         _fw_save()
-        print("OK")
-        return
+        return "OK"
 
     ensure_schema(conn)
     if cmd == "--init-db":
         init_db(conn)
-        print("OK")
+        return "OK"
     elif cmd == "--apply-timers":
         apply_systemd_timers(conn)
-        print("OK")
+        return "OK"
     elif cmd == "--cron-backup":
         run_full_backup(conn, "auto")
-        print("OK")
+        return "OK"
     elif cmd == "--api-auth":
-        print(json.dumps(auth_samba_user(conn, argv[2], argv[3])))
+        return json.dumps(auth_samba_user(conn, argv[2], argv[3]))
     elif cmd == "--api-user-passwd":
         api_user_change_own_password(conn, argv[2], argv[3], argv[4])
-        print("OK")
+        return "OK"
     elif cmd == "--api-files-list":
-        print(json.dumps(api_files_list(conn, argv[2], argv[3], argv[4])))
+        return json.dumps(api_files_list(conn, argv[2], argv[3], argv[4]))
     elif cmd == "--api-files-mkdir":
         api_files_mkdir(conn, argv[2], argv[3], argv[4], argv[5])
-        print("OK")
+        return "OK"
     elif cmd == "--api-files-rename":
         api_files_rename(conn, argv[2], argv[3], argv[4], argv[5])
-        print("OK")
+        return "OK"
     elif cmd == "--api-files-paste":
         api_files_paste(conn, argv[2], argv[3], argv[4], argv[5], argv[6], argv[7])
-        print("OK")
+        return "OK"
     elif cmd == "--api-files-upload":
         api_files_upload(conn, argv[2], argv[3], argv[4], argv[5], argv[6])
-        print("OK")
+        return "OK"
     elif cmd == "--api-files-delete":
         api_files_delete(conn, argv[2], argv[3], argv[4])
-        print("OK")
+        return "OK"
     elif cmd == "--api-files-download":
-        print(json.dumps(api_files_resolve_download(conn, argv[2], argv[3], argv[4])))
+        return json.dumps(api_files_resolve_download(conn, argv[2], argv[3], argv[4]))
     elif cmd == "--api-files-read":
-        print(json.dumps(api_files_read(conn, argv[2], argv[3], argv[4])))
+        return json.dumps(api_files_read(conn, argv[2], argv[3], argv[4]))
     elif cmd == "--api-files-write":
-        print(json.dumps(api_files_write(conn, argv[2], argv[3], argv[4], argv[5])))
+        return json.dumps(api_files_write(conn, argv[2], argv[3], argv[4], argv[5]))
     elif cmd == "--api-epub-read":
-        print(json.dumps(api_epub_read(conn, argv[2], argv[3], argv[4])))
+        return json.dumps(api_epub_read(conn, argv[2], argv[3], argv[4]))
     elif cmd == "--api-epub-save":
-        print(json.dumps(api_epub_save(conn, argv[2], argv[3], argv[4], argv[5])))
+        return json.dumps(api_epub_save(conn, argv[2], argv[3], argv[4], argv[5]))
     elif cmd == "--api-epub-convert":
-        print(json.dumps(api_epub_convert(conn, argv[2], argv[3], argv[4], argv[5], argv[6], argv[7])))
+        return json.dumps(api_epub_convert(conn, argv[2], argv[3], argv[4], argv[5], argv[6], argv[7]))
     elif cmd == "--api-epub-import":
-        print(json.dumps(api_epub_import(conn, argv[2], argv[3], argv[4])))
+        return json.dumps(api_epub_import(conn, argv[2], argv[3], argv[4]))
     elif cmd == "--api-wg-user-config":
-        print(json.dumps(api_wg_user_config(conn, argv[2])))
+        return json.dumps(api_wg_user_config(conn, argv[2]))
     elif cmd == "--api-wg-regen":
         u = re.sub(r"[^a-zA-Z0-9._-]", "", argv[2])
         with conn.cursor() as cur:
@@ -2269,7 +2303,7 @@ def main(custom_argv=None, shared_conn=None):
         ensure_wg_peer(conn, u)
         sync_wg_config(conn)
         log_audit(conn, "WG_REGEN", u, "WireGuard keys regenerated")
-        print("OK")
+        return "OK"
     elif cmd == "--api-wg-toggle":
         u = re.sub(r"[^a-zA-Z0-9._-]", "", argv[2])
         en = 1 if argv[3] == "1" else 0
@@ -2277,7 +2311,7 @@ def main(custom_argv=None, shared_conn=None):
             cur.execute("UPDATE wg_peers SET enabled=%s WHERE username=%s", (en, u))
         sync_wg_config(conn)
         log_audit(conn, "WG_TOGGLE", u, f"Enabled={bool(en)}")
-        print("OK")
+        return "OK"
     elif cmd == "--api-wg-internet":
         u = re.sub(r"[^a-zA-Z0-9._-]", "", argv[2] if len(argv) > 2 else "")
         inet = 1 if (len(argv) > 3 and str(argv[3]).strip() in ("1", "true", "True", "yes", "on")) else 0
@@ -2285,7 +2319,7 @@ def main(custom_argv=None, shared_conn=None):
             cur.execute("UPDATE wg_peers SET internet_access=%s WHERE username=%s", (inet, u))
         sync_wg_internet_firewall(conn)
         log_audit(conn, "WG_INTERNET", u, f"Internet={bool(inet)}")
-        print("OK")
+        return "OK"
     elif cmd == "--api-wg-settings":
         raw_ep = argv[2].strip()
         host_part = raw_ep.split(":", 1)[0] if re.match(r"^[^:]+:\d{1,5}$", raw_ep) else raw_ep
@@ -2294,7 +2328,7 @@ def main(custom_argv=None, shared_conn=None):
         allowed = re.sub(r"[^0-9a-fA-F:.,/ ]", "", argv[4].strip()) or f"{DEFAULT_WG_SUBNET}.0/24"
         dns = re.sub(r"[^0-9., ]", "", argv[5].strip()) if len(argv) > 5 else "1.1.1.1"
         if not ep:
-            sys.exit("Endpoint cannot be empty.")
+            raise RuntimeError("Endpoint cannot be empty.")
         with conn.cursor() as cur:
             cur.execute("""
                 REPLACE INTO settings (k, v) VALUES
@@ -2302,20 +2336,24 @@ def main(custom_argv=None, shared_conn=None):
             """, (ep, port, allowed, dns))
         sync_wg_config(conn)
         log_audit(conn, "WG_CONFIG", f"{ep}:{port}", f"AllowedIPs={allowed}")
-        print("OK")
+        return "OK"
     elif cmd == "--api-check-update":
-        print(json.dumps(api_check_update(conn)))
+        return json.dumps(api_check_update(conn))
     elif cmd == "--api-do-update":
-        print(json.dumps(api_do_update(conn)))
+        return json.dumps(api_do_update(conn))
+    elif cmd == "--api-monitoring":
+        return json.dumps(api_monitoring(conn))
+    elif cmd == "--api-backup-download":
+        return json.dumps(api_backup_resolve_download(conn, int(argv[2])))
     elif cmd == "--api-status":
-        print(json.dumps(api_status(conn)))
+        return json.dumps(api_status(conn))
     elif cmd == "--api-add-user":
         data_dir = get_data_dir(conn)
         u = re.sub(r"[^a-zA-Z0-9._-]", "", argv[2])
         p = argv[3]
         q = int(argv[4]) if len(argv) > 4 and argv[4].isdigit() else 0
         if not u or not p:
-            sys.exit("Missing parameters")
+            raise RuntimeError("Missing parameters")
         if run(["id", u]).returncode != 0:
             run(["useradd", "-M", "-s", "/usr/sbin/nologin", u])
         run(["usermod", "-aG", "smbusers", u])
@@ -2329,13 +2367,13 @@ def main(custom_argv=None, shared_conn=None):
         run(["systemctl", "restart", "smbd", "nmbd"])
         sync_system_to_db(conn)
         log_audit(conn, "ADD_USER", u, f"Quota={q} GB + WireGuard peer")
-        print("OK")
+        return "OK"
     elif cmd == "--api-passwd":
         u = re.sub(r"[^a-zA-Z0-9._-]", "", argv[2])
         p = argv[3]
         run(["smbpasswd", "-s", u], input_text=f"{p}\n{p}\n")
         log_audit(conn, "PASSWD", u, "Password updated by admin")
-        print("OK")
+        return "OK"
     elif cmd == "--api-user-quota":
         data_dir = get_data_dir(conn)
         u = re.sub(r"[^a-zA-Z0-9._-]", "", argv[2])
@@ -2343,26 +2381,35 @@ def main(custom_argv=None, shared_conn=None):
         set_user_quota(u, q, data_dir)
         sync_system_to_db(conn)
         log_audit(conn, "QUOTA_USER", u, f"Quota={q} GB")
-        print("OK")
+        return "OK"
     elif cmd == "--api-del-user":
         data_dir = get_data_dir(conn)
         u = re.sub(r"[^a-zA-Z0-9._-]", "", argv[2])
         del_d = argv[3] == "1"
         run(["smbpasswd", "-x", u])
         run(["gpasswd", "-d", u, "smbusers"])
+        try:
+            with open("/etc/group") as fg:
+                for line in fg:
+                    if line.startswith(GROUP_PREFIX):
+                        parts = line.strip().split(":")
+                        if len(parts) >= 4 and u in parts[3].split(","):
+                            run(["gpasswd", "-d", u, parts[0]])
+        except OSError:
+            pass
         set_user_quota(u, 0, data_dir)
         if del_d and os.path.isdir(f"{data_dir}/users/{u}"):
             shutil.rmtree(f"{data_dir}/users/{u}", ignore_errors=True)
         run(["systemctl", "restart", "smbd", "nmbd"])
         sync_system_to_db(conn)
         log_audit(conn, "DEL_USER", u, f"Delete folder={del_d}")
-        print("OK")
+        return "OK"
     elif cmd == "--api-add-group":
         data_dir = get_data_dir(conn)
         g = re.sub(r"[^a-zA-Z0-9_-]", "", argv[2])
         q = int(argv[3]) if len(argv) > 3 and argv[3].isdigit() else 0
         if not g or g.lower() in RESERVED_SAMBA_GROUPS:
-            sys.exit("Invalid or reserved group name")
+            raise RuntimeError("Invalid or reserved group name")
         sys_g = GROUP_PREFIX + g
         gdir = f"{data_dir}/groups/{g}"
         run(["groupadd", "-f", sys_g])
@@ -2379,7 +2426,7 @@ def main(custom_argv=None, shared_conn=None):
         run(["systemctl", "restart", "smbd", "nmbd"])
         sync_system_to_db(conn)
         log_audit(conn, "ADD_GROUP", g, f"Quota={q} GB")
-        print("OK")
+        return "OK"
     elif cmd == "--api-group-member":
         mode = argv[2]
         g = re.sub(r"[^a-zA-Z0-9_-]", "", argv[3])
@@ -2392,7 +2439,7 @@ def main(custom_argv=None, shared_conn=None):
         run(["systemctl", "restart", "smbd", "nmbd"])
         sync_system_to_db(conn)
         log_audit(conn, "GROUP_MEMBER", g, f"{mode} {u}")
-        print("OK")
+        return "OK"
     elif cmd == "--api-group-quota":
         data_dir = get_data_dir(conn)
         g = re.sub(r"[^a-zA-Z0-9_-]", "", argv[2])
@@ -2400,12 +2447,12 @@ def main(custom_argv=None, shared_conn=None):
         set_group_quota(g, q, data_dir)
         sync_system_to_db(conn)
         log_audit(conn, "QUOTA_GROUP", g, f"Quota={q} GB")
-        print("OK")
+        return "OK"
     elif cmd == "--api-del-group":
         data_dir = get_data_dir(conn)
         g = re.sub(r"[^a-zA-Z0-9_-]", "", argv[2])
         if not g or g.lower() in RESERVED_SAMBA_GROUPS:
-            sys.exit("Invalid or reserved group name")
+            raise RuntimeError("Invalid or reserved group name")
         del_d = argv[3] == "1"
         sys_g = GROUP_PREFIX + g
         set_group_quota(g, 0, data_dir)
@@ -2429,10 +2476,10 @@ def main(custom_argv=None, shared_conn=None):
         run(["systemctl", "restart", "smbd", "nmbd"])
         sync_system_to_db(conn)
         log_audit(conn, "DEL_GROUP", g, f"Delete folder={del_d}")
-        print("OK")
+        return "OK"
     elif cmd == "--api-backup-manual":
         run_full_backup(conn, "manual")
-        print("OK")
+        return "OK"
     elif cmd == "--api-restore":
         bid = int(argv[2])
         choice = argv[3] if len(argv) > 3 else "all"
@@ -2444,7 +2491,7 @@ def main(custom_argv=None, shared_conn=None):
             restore_backup(conn, bid, scope="group", target=choice.split(":", 1)[1])
         else:
             restore_backup(conn, bid, scope="all", target="")
-        print("OK")
+        return "OK"
     elif cmd == "--api-del-backup":
         bid = int(argv[2])
         cur_bdir = get_backup_dir(conn)
@@ -2460,34 +2507,34 @@ def main(custom_argv=None, shared_conn=None):
                 cur.execute("DELETE FROM backups WHERE id=%s", (bid,))
                 log_audit(conn, "DEL_BACKUP", format_backup_display_name(row["name"]), "Backup deleted")
         refresh_latest_symlink(cur_bdir)
-        print("OK")
+        return "OK"
     elif cmd == "--api-set-retention":
         cnt = max(1, int(argv[2]))
         with conn.cursor() as cur:
             cur.execute("REPLACE INTO settings (k, v) VALUES ('retention_count', %s)", (str(cnt),))
         purge_planned_backups(conn)
         log_audit(conn, "RETENTION", f"{cnt} max scheduled backups", "Retention applied")
-        print("OK")
+        return "OK"
     elif cmd == "--api-set-schedule":
         s_days = re.sub(r"[^a-zA-Z,*]", "", argv[2]) or "*"
         s_time = argv[3].strip()
         if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", s_time):
-            sys.exit("Invalid time format (HH:MM expected).")
+            raise RuntimeError("Invalid time format (HH:MM expected).")
         with conn.cursor() as cur:
             cur.execute("REPLACE INTO settings (k, v) VALUES ('sched_days', %s), ('sched_time', %s)", (s_days, s_time))
         apply_systemd_timers(conn)
         log_audit(conn, "SCHEDULE", f"{s_days} at {s_time}", "Backup schedule saved")
-        print("OK")
+        return "OK"
     elif cmd == "--api-set-data-dir":
         move_flag = len(argv) > 3 and argv[3] == "1"
         api_set_data_dir(conn, argv[2], move_flag)
-        print("OK")
+        return "OK"
     elif cmd == "--api-set-backup-dir":
         raw_dir = os.path.normpath(argv[2].strip()).rstrip("/")
         move_flag = len(argv) > 3 and argv[3] == "1"
         data_dir = get_data_dir(conn)
         if is_forbidden_system_dir(raw_dir) or raw_dir == data_dir or raw_dir.startswith(data_dir + "/"):
-            sys.exit("Invalid path. Choose a dedicated folder (e.g., /mnt/backup-data).")
+            raise RuntimeError("Invalid path. Choose a dedicated folder (e.g., /mnt/backup-data).")
         old_dir = get_backup_dir(conn)
         os.makedirs(raw_dir, exist_ok=True)
         os.chmod(raw_dir, 0o755)
@@ -2496,7 +2543,7 @@ def main(custom_argv=None, shared_conn=None):
             old_real = os.path.realpath(old_dir)
             new_real = os.path.realpath(raw_dir)
             if new_real == old_real or new_real.startswith(old_real + os.sep):
-                sys.exit("Cannot move backup directory into itself.")
+                raise RuntimeError("Cannot move backup directory into itself.")
             snaps_to_move = [
                 d for d in os.listdir(old_dir)
                 if os.path.isdir(os.path.join(old_dir, d)) and re.match(r"^(auto-|manual-)20\d{2}-", d)
@@ -2504,7 +2551,7 @@ def main(custom_argv=None, shared_conn=None):
             if snaps_to_move:
                 res = run(["rsync", "-aH", "--include=auto-20*/***", "--include=manual-20*/***", "--exclude=*", f"{old_dir}/", f"{raw_dir}/"])
                 if res.returncode != 0:
-                    sys.exit(f"Move error (rsync): {res.stderr or res.stdout}")
+                    raise RuntimeError(f"Move error (rsync): {res.stderr or res.stdout}")
                 for d in snaps_to_move:
                     shutil.rmtree(os.path.join(old_dir, d), ignore_errors=True)
                 old_latest = os.path.join(old_dir, "latest")
@@ -2519,19 +2566,55 @@ def main(custom_argv=None, shared_conn=None):
             cur.execute("REPLACE INTO settings (k, v) VALUES ('backup_dir', %s)", (raw_dir,))
         refresh_latest_symlink(raw_dir)
         log_audit(conn, "BACKUP_DIR", raw_dir, moved_msg)
-        print("OK")
+        return "OK"
     elif cmd == "--api-set-admins":
         raw_admins = [re.sub(r"[^a-zA-Z0-9._-]", "", x.strip()) for x in argv[2].split(",") if x.strip()]
         raw_admins = [x for x in raw_admins if x]
         if not raw_admins:
-            sys.exit("At least one administrator is required.")
+            raise RuntimeError("At least one administrator is required.")
         val = ",".join(dict.fromkeys(raw_admins))
         with conn.cursor() as cur:
             cur.execute("REPLACE INTO settings (k, v) VALUES ('admin_users', %s)", (val,))
         log_audit(conn, "ADMIN_USERS", val, "Web admins updated")
-        print("OK")
+        return "OK"
     else:
-        sys.exit("Unknown command")
+        raise RuntimeError("Unknown command")
+
+def execute_api(args, shared_conn=None):
+    own_conn = shared_conn is None
+    conn = shared_conn if shared_conn is not None else get_db()
+    try:
+        argv = ["samba-manager-db.py"] + [str(a) for a in args]
+        out = dispatch_command(argv, conn)
+        return 0, str(out if out is not None else "")
+    except SystemExit as se:
+        if isinstance(se.code, int):
+            return se.code, ""
+        return 1, str(se.code or "Error")
+    except Exception as e:
+        return 1, str(e)
+    finally:
+        if own_conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+def main(custom_argv=None, shared_conn=None):
+    if custom_argv is not None:
+        args = [str(a) for a in custom_argv]
+    elif len(sys.argv) > 1 and sys.argv[1] == "--stdin-json":
+        args = json.loads(sys.stdin.read())
+    else:
+        args = sys.argv[1:]
+    rc, out = execute_api(args, shared_conn=shared_conn)
+    if rc == 0:
+        if out:
+            print(out)
+    else:
+        if out:
+            print(out, file=sys.stderr)
+        sys.exit(rc)
 
 if __name__ == "__main__":
     try:

@@ -1,60 +1,47 @@
 #!/usr/bin/env python3
-import os, sys, io, json, pwd, grp, threading, contextlib, importlib.util, socketserver
+import os, sys, json, pwd, grp, signal, threading, importlib.util, socketserver
 
 SOCK_PATH = "/run/samba-manager.sock"
-BIN_SCRIPT = "/opt/samba-manager/bin/samba-manager-db.py"
+BIN_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "samba-manager-db.py")
+MAX_REQ_BYTES = 64 * 1024 * 1024
 
 spec = importlib.util.spec_from_file_location("samba_manager_db", BIN_SCRIPT)
 db_mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(db_mod)
 
-EXEC_LOCK = threading.Lock()
-DB_CONN = None
+# Commands that mutate shared system configuration (smb.conf, iptables, wg0.conf, backups, users/groups)
+MUTATING_CMDS = {
+    "--api-fw-add", "--api-fw-edit", "--api-fw-del",
+    "--api-wg-regen", "--api-wg-toggle", "--api-wg-internet", "--api-wg-settings",
+    "--api-add-user", "--api-passwd", "--api-user-quota", "--api-del-user",
+    "--api-add-group", "--api-group-member", "--api-group-quota", "--api-del-group",
+    "--api-backup-manual", "--api-restore", "--api-del-backup",
+    "--api-set-retention", "--api-set-schedule", "--api-set-data-dir",
+    "--api-set-backup-dir", "--api-set-admins", "--api-do-update",
+}
 
-def get_shared_conn():
-    global DB_CONN
-    if DB_CONN is None:
-        DB_CONN = db_mod.get_db()
-    else:
-        try:
-            DB_CONN.ping(reconnect=True)
-        except Exception:
-            DB_CONN = db_mod.get_db()
-    return DB_CONN
+MUTATE_LOCK = threading.Lock()
 
 class ThreadedUnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = True
+    allow_reuse_address = True
 
 class APIHandler(socketserver.StreamRequestHandler):
     def handle(self):
         try:
-            raw = self.rfile.readline(10 * 1024 * 1024)
+            raw = self.rfile.readline(MAX_REQ_BYTES)
             if not raw:
                 return
             args = json.loads(raw.decode("utf-8").strip())
             if not isinstance(args, list) or not args or not str(args[0]).startswith("--api-"):
                 resp = {"rc": 1, "out": "Command not allowed."}
             else:
-                out_buf = io.StringIO()
-                err_buf = io.StringIO()
-                rc = 0
-                with EXEC_LOCK:
-                    conn = get_shared_conn()
-                    with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
-                        try:
-                            db_mod.main(custom_argv=[str(a) for a in args], shared_conn=conn)
-                        except SystemExit as se:
-                            if isinstance(se.code, int):
-                                rc = se.code
-                            elif se.code:
-                                rc = 1
-                                err_buf.write(str(se.code))
-                        except Exception as e:
-                            rc = 1
-                            err_buf.write(str(e))
-                stdout_s = out_buf.getvalue()
-                stderr_s = err_buf.getvalue()
-                out = (stdout_s + ("\n" + stderr_s if stderr_s else "")).strip()
+                cmd = str(args[0])
+                if cmd in MUTATING_CMDS:
+                    with MUTATE_LOCK:
+                        rc, out = db_mod.execute_api(args)
+                else:
+                    rc, out = db_mod.execute_api(args)
                 resp = {"rc": rc, "out": out}
             self.wfile.write((json.dumps(resp) + "\n").encode("utf-8"))
         except Exception as e:
@@ -63,10 +50,33 @@ class APIHandler(socketserver.StreamRequestHandler):
             except Exception:
                 pass
 
-if os.path.exists(SOCK_PATH):
-    os.unlink(SOCK_PATH)
+def main():
+    if hasattr(db_mod, "cleanup_stale_tmp_files"):
+        db_mod.cleanup_stale_tmp_files()
 
-srv = ThreadedUnixServer(SOCK_PATH, APIHandler)
-os.chown(SOCK_PATH, pwd.getpwnam("root").pw_uid, grp.getgrnam("www-data").gr_gid)
-os.chmod(SOCK_PATH, 0o660)
-srv.serve_forever()
+    if os.path.exists(SOCK_PATH):
+        os.unlink(SOCK_PATH)
+
+    srv = ThreadedUnixServer(SOCK_PATH, APIHandler)
+    os.chown(SOCK_PATH, pwd.getpwnam("root").pw_uid, grp.getgrnam("www-data").gr_gid)
+    os.chmod(SOCK_PATH, 0o660)
+
+    def _shutdown_handler(signum, frame):
+        threading.Thread(target=srv.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, _shutdown_handler)
+    signal.signal(signal.SIGINT, _shutdown_handler)
+
+    try:
+        srv.serve_forever()
+    finally:
+        srv.server_close()
+        if os.path.exists(SOCK_PATH):
+            try:
+                os.unlink(SOCK_PATH)
+            except OSError:
+                pass
+
+
+if __name__ == "__main__":
+    main()

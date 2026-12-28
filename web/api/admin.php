@@ -3,6 +3,9 @@ declare(strict_types=1);
 require_once __DIR__ . '/_common.php';
 
 $ctx = api_require_admin();
+if (session_status() === PHP_SESSION_ACTIVE) {
+    @session_write_close();
+}
 
 function sanitize_username(string $u): string {
     $u = trim($u);
@@ -110,6 +113,19 @@ function validate_ipv4_or_cidr(string $val, bool $allowCommaList = false): ?stri
         }
     }
     return implode(',', $items);
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['ajax_admin_monitoring'])) {
+    [$mRc, $mJson] = call_mgr(['--api-monitoring']);
+    if ($mRc !== 0) {
+        api_json(['ok' => false, 'error' => $mJson]);
+    }
+    $decoded = json_decode($mJson, true) ?: [];
+    api_json([
+        'ok' => true,
+        'monitoring' => $decoded['monitoring'] ?? [],
+        'logs' => $decoded['logs'] ?? [],
+    ]);
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['ajax_admin_status'])) {

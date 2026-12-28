@@ -15,7 +15,6 @@ set_time_limit(300);
 if (empty($_SESSION['csrf'])) { $_SESSION['csrf'] = bin2hex(random_bytes(16)); }
 
 const APP_BASE = '/opt/samba-manager';
-const CFG_FILE = APP_BASE . '/config/mariadb.cnf';
 const TMP_UPLOAD_DIR = APP_BASE . '/tmp';
 const DEFAULT_UI_LANG = 'en';
 $app_version = is_file(APP_BASE . '/VERSION') ? trim(file_get_contents(APP_BASE . '/VERSION')) : '3.0.0';
@@ -33,9 +32,20 @@ function call_mgr(array $args): array {
 }
 
 $hostname = trim(gethostname() ?: 'srv1');
-$ip_addr = trim(shell_exec("hostname -I | awk '{print \$1}'") ?: '');
 
 if (isset($_GET['logout'])) {
+    $_SESSION = [];
+    if (ini_get('session.use_cookies')) {
+        $params = session_get_cookie_params();
+        setcookie(session_name(), '', [
+            'expires' => time() - 42000,
+            'path' => $params['path'] ?: '/',
+            'domain' => $params['domain'] ?: '',
+            'secure' => (bool)$params['secure'],
+            'httponly' => (bool)$params['httponly'],
+            'samesite' => $params['samesite'] ?: 'Lax',
+        ]);
+    }
     session_destroy();
     header('Location: /');
     exit;
@@ -149,11 +159,12 @@ setLoginLang(localStorage.getItem('win_ui_lang') || DEF_LANG || 'en');
 $cur_user = $_SESSION['smb_user'];
 $is_admin = !empty($_SESSION['is_admin']);
 
-if (isset($_GET['ajax_admin_status'])) {
+if (isset($_GET['ajax_admin_status']) || isset($_GET['ajax_admin_monitoring'])) {
     require_once __DIR__ . '/api/admin.php';
 }
 
 if (isset($_GET['ajax_list'])) {
+    @session_write_close();
     header('Content-Type: application/json; charset=utf-8');
     $sh = $_GET['share'] ?? 'home';
     $pt = $_GET['path'] ?? '';
@@ -169,6 +180,7 @@ if (isset($_GET['ajax_list'])) {
 }
 
 if (isset($_GET['download_file'])) {
+    @session_write_close();
     ignore_user_abort(true);
     $f_share = $_GET['share'] ?? 'home';
     $f_rel = $_GET['download_file'];
@@ -205,6 +217,7 @@ if (isset($_GET['download_file'])) {
 }
 
 if (isset($_GET['download_wg'])) {
+    @session_write_close();
     $reqUser = trim($_GET['download_wg']);
     $targetUser = ($is_admin && $reqUser !== '' && $reqUser !== '1') ? $reqUser : $cur_user;
     [$rc, $out] = call_mgr(['--api-wg-user-config', $targetUser]);
@@ -222,35 +235,21 @@ if (isset($_GET['download_wg'])) {
 }
 
 if (isset($_GET['download_id'])) {
+    @session_write_close();
     if (!$is_admin) { http_response_code(403); exit('Admin access required.'); }
+    ignore_user_abort(true);
     $id = (int)$_GET['download_id'];
-    try {
-        $cfg = is_readable(CFG_FILE) ? parse_ini_file(CFG_FILE) : false;
-        if (!is_array($cfg)) {
-            throw new RuntimeException('Database configuration unavailable.');
-        }
-        $pdo = new PDO("mysql:host={$cfg['DB_HOST']};port={$cfg['DB_PORT']};dbname={$cfg['DB_NAME']};charset=utf8mb4", $cfg['DB_USER'], $cfg['DB_PASS'], [
-            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-        ]);
-        $stmt = $pdo->prepare("SELECT name, archive_blob, conf_bytes FROM backups WHERE id = ?");
-        $stmt->execute([$id]);
-        $row = $stmt->fetch(PDO::FETCH_ASSOC);
-    } catch (Throwable $e) {
-        error_log('Backup download DB error: ' . $e->getMessage());
-        http_response_code(500);
-        exit('Unable to retrieve archive.');
-    }
-    if ($row && !empty($row['archive_blob'])) {
-        $base = basename($row['name']);
-        if (preg_match('/(\d{4})-(\d{2})-(\d{2})_(\d{2})(\d{2})/', $base, $m)) {
-            $fname = "backup_{$m[3]}-{$m[2]}-{$m[1]}_{$m[4]}-{$m[5]}.tar.gz";
-        } else {
-            $fname = preg_replace('/\.tar\.gz$/', '', $base) . '.tar.gz';
-        }
+    if ($id <= 0) { http_response_code(400); exit('Invalid archive ID.'); }
+    [$rc, $out] = call_mgr(['--api-backup-download', (string)$id]);
+    $meta = json_decode($out, true);
+    if ($rc === 0 && !empty($meta['path']) && is_file($meta['path'])) {
+        register_shutdown_function(function() use ($meta) {
+            if (is_file($meta['path'])) @unlink($meta['path']);
+        });
         header('Content-Type: application/gzip');
-        header('Content-Disposition: attachment; filename="' . str_replace(['"', "\r", "\n"], '', $fname) . '"');
-        header('Content-Length: ' . (int)$row['conf_bytes']);
-        echo $row['archive_blob'];
+        header('Content-Disposition: attachment; filename="' . str_replace(['"', "\r", "\n"], '', $meta['name']) . '"');
+        header('Content-Length: ' . (int)$meta['size']);
+        readfile($meta['path']);
         exit;
     }
     http_response_code(404);
@@ -266,6 +265,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && str_starts_with($_POST['action'] ??
 
 $flash = $_SESSION['flash'] ?? null;
 unset($_SESSION['flash']);
+$csrf_token = (string)$_SESSION['csrf'];
+@session_write_close();
 
 $init_share = $_GET['share'] ?? 'home';
 $init_path = $_GET['path'] ?? '';
@@ -279,6 +280,7 @@ if ($is_admin) {
     if ($stRc !== 0 && !$flash) $flash = ['err', $rawJson];
     $data = json_decode($rawJson, true) ?: [];
 }
+$ip_addr = (string)($data['ip'] ?? '') ?: trim(shell_exec("hostname -I | awk '{print \$1}'") ?: '');
 
 $week_days = ['Mon'=>'Lun / Mon', 'Tue'=>'Mar / Tue', 'Wed'=>'Mer / Wed', 'Thu'=>'Jeu / Thu', 'Fri'=>'Ven / Fri', 'Sat'=>'Sam / Sat', 'Sun'=>'Dim / Sun'];
 $cur_days = ($data['schedule']['days'] ?? '*') === '*' ? array_keys($week_days) : explode(',', $data['schedule']['days']);
@@ -605,86 +607,25 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
   </div>
 </template>
 
-<template id="tpl-notepad-body">
-  <div class="np-wrap">
-    <div class="np-toolbar">
-      <div class="win-cmd-group">
-        <button type="button" class="cmd-btn np-new" title="New (Ctrl+Alt+N)">📄 <span data-i18n="np_new">Nouveau</span></button>
-        <button type="button" class="cmd-btn np-open" title="Open from Server">📂 <span data-i18n="np_open">Ouvrir</span></button>
-        <button type="button" class="cmd-btn primary np-save" title="Save (Ctrl+S)">💾 <span data-i18n="np_save">Enregistrer</span></button>
-        <button type="button" class="cmd-btn np-saveas" title="Save As">📁 <span data-i18n="np_saveas">Sous...</span></button>
-        <div class="cmd-sep"></div>
-        <button type="button" class="cmd-btn np-undo" title="Undo">↩️</button>
-        <button type="button" class="cmd-btn np-redo" title="Redo">↪️</button>
-        <div class="cmd-sep"></div>
-        <button type="button" class="cmd-btn np-find-toggle" title="Find & Replace (Ctrl+F)">🔍 <span data-i18n="np_find">Rechercher</span></button>
-        <button type="button" class="cmd-btn np-goto" title="Go to line (Ctrl+G)">⤵️ <span data-i18n="np_goto">Ligne</span></button>
-      </div>
-      <div class="win-cmd-group">
-        <button type="button" class="cmd-btn np-print" title="Print">🖨️</button>
-        <button type="button" class="cmd-btn np-dl-local" title="Download">⬇️</button>
-      </div>
-    </div>
-    <div class="np-subbar">
-      <button type="button" class="preset-btn np-nums-toggle active-toggle" title="Line numbers">#</button>
-      <button type="button" class="preset-btn np-wrap-toggle active-toggle" title="Word Wrap">↩ Wrap</button>
-      <select class="np-font-sel" style="width:auto;padding:2px 6px;font-size:.78rem">
-        <option value="mono">Monospace</option>
-        <option value="sans">Sans-serif</option>
-        <option value="serif">Serif</option>
-      </select>
-      <button type="button" class="preset-btn np-font-dec">A-</button>
-      <button type="button" class="preset-btn np-font-inc">A+</button>
-      <div class="cmd-sep"></div>
-      <button type="button" class="preset-btn np-date" title="F5">🕒 Date</button>
-      <button type="button" class="preset-btn np-upper" title="UPPERCASE">AA</button>
-      <button type="button" class="preset-btn np-lower" title="lowercase">aa</button>
-      <button type="button" class="preset-btn np-sort" title="Sort lines">↕ A-Z</button>
-      <button type="button" class="preset-btn np-trim" title="Trim spaces">✂ Trim</button>
-      <button type="button" class="preset-btn np-dup" title="Duplicate line (Ctrl+D)">⧉ Dup</button>
-    </div>
-    <div class="np-findbar">
-      <input type="text" class="np-find-inp" data-i18n-ph="np_find_ph" placeholder="Rechercher...">
-      <input type="text" class="np-repl-inp" data-i18n-ph="np_repl_ph" placeholder="Remplacer par...">
-      <label style="font-size:.78rem;display:flex;align-items:center;gap:3px;cursor:pointer"><input type="checkbox" class="np-find-case"> Aa</label>
-      <label style="font-size:.78rem;display:flex;align-items:center;gap:3px;cursor:pointer"><input type="checkbox" class="np-find-regex"> .*</label>
-      <span class="np-match-cnt"></span>
-      <button type="button" class="btn-win sec np-find-prev" title="Previous">◀</button>
-      <button type="button" class="btn-win sec np-find-next" title="Next">▶</button>
-      <button type="button" class="btn-win sec np-repl-one" data-i18n="np_replace">Remplacer</button>
-      <button type="button" class="btn-win sec np-repl-all" data-i18n="np_replace_all">Tout</button>
-      <button type="button" class="cmd-btn np-find-close">✕</button>
-    </div>
-    <div class="np-body-split">
-      <div class="np-gutter">1</div>
-      <textarea class="np-editor" spellcheck="false"></textarea>
-    </div>
-    <div class="np-statusbar">
-      <span class="np-path-lbl">Sans titre</span>
-      <span class="np-stats-lbl">Ln 1, Col 1 | 0 mots | 0 car. | UTF-8</span>
-    </div>
-  </div>
-</template>
-
 <?php if ($is_admin): ?>
 <template id="tpl-admin-hub">
   <div class="admin-tabs-bar">
     <button type="button" class="admin-tab-btn" data-atab="users">👤 <span data-i18n="tab_users">Users</span></button>
     <button type="button" class="admin-tab-btn" data-atab="groups">👥 <span data-i18n="tab_groups">Groups</span></button>
     <button type="button" class="admin-tab-btn" data-atab="backups">💾 <span data-i18n="tab_backups">Backups</span></button>
-<button type="button" class="admin-tab-btn" data-atab="disk">💿 <span data-i18n="tab_disk">Disk</span></button>
+    <button type="button" class="admin-tab-btn" data-atab="disk">💿 <span data-i18n="tab_disk">Disk</span></button>
     <button type="button" class="admin-tab-btn" data-atab="vpn">🔒 <span data-i18n="tab_vpn">VPN</span></button>
     <button type="button" class="admin-tab-btn" data-atab="monitoring">📊 <span data-i18n="tab_monitoring">Monitoring</span></button>
     <button type="button" class="admin-tab-btn" data-atab="firewall">🔥 <span data-i18n="tab_firewall">Firewall</span></button>
     <div style="margin-left:auto;display:flex;align-items:center;gap:6px">
       <span class="tag admin-ver-badge" style="margin:0">v<?= htmlspecialchars($app_version) ?></span>
-      <button type="button" class="cmd-btn admin-chk-upd-btn" title="Vérifier les mises à jour">☁️ MAJ</button>
+      <button type="button" class="cmd-btn admin-chk-upd-btn" title="Check for updates">☁️ <span data-i18n="adm_upd_btn">MAJ</span></button>
       <button type="button" class="cmd-btn admin-refresh-btn" title="Refresh">🔄</button>
     </div>
   </div>
   <div class="admin-update-bar" style="display:none;padding:8px 14px;background:rgba(22,163,74,0.18);border-bottom:1px solid var(--ok);align-items:center;justify-content:space-between;gap:10px;flex-shrink:0;font-size:.84rem">
     <span class="admin-update-msg"></span>
-    <button type="button" class="btn-win admin-do-upd-btn">⬆️ Installer la mise à jour</button>
+    <button type="button" class="btn-win admin-do-upd-btn" data-i18n="adm_upd_install">⬆️ Installer la mise à jour</button>
   </div>
   <div class="admin-busy-bar">⏳ <span data-i18n="adm_busy">Traitement en cours...</span></div>
   <div class="admin-pad admin-tab-content"></div>
@@ -742,43 +683,6 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
   </div>
 </div>
 
-<div id="modal-saveas" class="win-modal-bg" onclick="if(event.target===this) closeModal('modal-saveas')">
-  <div class="win-modal">
-    <h3 data-i18n="np_saveas">Enregistrer sous</h3>
-    <form onsubmit="submitNotepadSaveAs(event)" class="act-stack">
-      <input id="saveas-win-id" type="hidden" value="">
-      <div>
-        <small style="color:var(--win-muted)" data-i18n="side_shares">Partages réseau</small>
-        <select id="saveas-share"></select>
-      </div>
-      <div>
-        <small style="color:var(--win-muted)" data-i18n="np_rel_path">Chemin / nom du fichier (ex: notes.txt ou dossier/note.txt)</small>
-        <input id="saveas-path" type="text" required placeholder="notes.txt">
-      </div>
-      <div class="act-row" style="justify-content:flex-end;margin-top:8px">
-        <button type="button" class="btn-win sec" onclick="closeModal('modal-saveas')" data-i18n="btn_cancel">Annuler</button>
-        <button type="submit" class="btn-win" data-i18n="btn_save">Enregistrer</button>
-      </div>
-    </form>
-  </div>
-</div>
-
-<div id="modal-np-open" class="win-modal-bg" onclick="if(event.target===this) closeModal('modal-np-open')">
-  <div class="win-modal" style="max-width:520px">
-    <h3 data-i18n="np_open_title">Ouvrir un fichier serveur</h3>
-    <input id="np-open-win-id" type="hidden" value="">
-    <div class="act-row" style="margin-bottom:6px">
-      <select id="np-open-share" style="width:auto;flex:1" onchange="loadNpOpenBrowser(this.value, '')"></select>
-      <button type="button" class="btn-win sec" id="np-open-up-btn">⬆️</button>
-    </div>
-    <small id="np-open-curpath" style="color:var(--win-muted)">/</small>
-    <div id="np-open-list" class="np-open-list"></div>
-    <div class="act-row" style="justify-content:flex-end">
-      <button type="button" class="btn-win sec" onclick="closeModal('modal-np-open')" data-i18n="btn_cancel">Annuler</button>
-    </div>
-  </div>
-</div>
-
 <div id="modal-wg-qr" class="win-modal-bg" onclick="if(event.target===this) closeModal('modal-wg-qr')">
   <div class="win-modal" style="max-width:460px;text-align:center">
     <h3 id="wg-qr-title">WireGuard VPN</h3>
@@ -793,7 +697,7 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
 </div>
 <?php $jsonFlags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT; ?>
 <script>
-const CSRF_TOKEN = <?= json_encode($_SESSION['csrf'], $jsonFlags) ?>;
+const CSRF_TOKEN = <?= json_encode($csrf_token, $jsonFlags) ?>;
 const CUR_USER = <?= json_encode($cur_user, $jsonFlags) ?>;
 const HOSTNAME = <?= json_encode($hostname, $jsonFlags) ?>;
 const DEFAULT_LANG = <?= json_encode(DEFAULT_UI_LANG, $jsonFlags) ?>;
@@ -827,7 +731,9 @@ function updateClock() {
 <script src="/js/i18n.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/desktop-core.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/notepad-pro.js?v=<?= htmlspecialchars($app_version) ?>"></script>
+<?php if ($is_admin): ?>
 <script src="/js/admin-panel.js?v=<?= htmlspecialchars($app_version) ?>"></script>
+<?php endif; ?>
 <script>
 applyTranslations(document);
 updateClock();
@@ -838,8 +744,5 @@ openExplorerWindow(<?= json_encode($init_share, $jsonFlags) ?>, <?= json_encode(
 const initFlash = document.getElementById('desktop-flash');
 if (initFlash) setTimeout(() => { initFlash.style.display = 'none'; }, 5000);
 </script>
-
-<?php if ($is_admin): ?>
-<?php endif; ?>
 </body>
 </html>

@@ -114,8 +114,8 @@ DB_USER=samba_mgr
 DB_PASS=${DB_PASS}
 EOF_MY
 fi
-chown root:www-data "$DB_CONF"
-chmod 640 "$DB_CONF"
+chown root:root "$DB_CONF"
+chmod 600 "$DB_CONF"
 source "$DB_CONF"
 
 mariadb -u root << EOF_SQL
@@ -347,6 +347,10 @@ Listen 8088
     php_value session.cookie_httponly 1
     php_value session.cookie_secure 1
     php_value session.cookie_samesite Lax
+
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "SAMEORIGIN"
+    Header always set Referrer-Policy "same-origin"
 
     <Directory ${WEB_DIR}>
         Options -Indexes +FollowSymLinks

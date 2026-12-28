@@ -281,7 +281,7 @@ function renderDesktopShortcuts() {
     el.onclick = () => {
       if (sc.is_dir) {
         openExplorerWindow(sc.share, sc.rel, sc.name);
-      } else if (isTxtFile(sc.name)) {
+      } else if (isTxtFile(sc.name) || (window.isEpubFile && window.isEpubFile(sc.name))) {
         openNotepadWithFile(sc.share, sc.rel, sc.name);
       } else if (isPreviewable(sc.name)) {
         openViewerWindow(sc.share, sc.rel, sc.name);
@@ -624,516 +624,7 @@ function showToast(msg, kind = 'ok') {
   el._timer = setTimeout(() => { el.style.display = 'none'; }, 4500);
 }
 
-/* ==================== NOTEPAD (FULL-FEATURED) ==================== */
-let npOpenCurShare = 'home';
-let npOpenCurPath = '';
-
-function openNotepadWindow(fileInfo = null) {
-  const singleton = fileInfo ? ('np_' + fileInfo.share + '::' + fileInfo.rel) : null;
-  const initTitle = fileInfo ? fileInfo.name : t('np_untitled');
-  const meta = createOSWindow({
-    title: `${t('desk_notepad')} — ${initTitle}`,
-    icon: '📝',
-    width: 860,
-    height: 590,
-    type: 'notepad',
-    singletonKey: singleton
-  });
-  if (meta.bodyEl.hasChildNodes()) {
-    if (fileInfo && meta.npState) meta.npState.loadContent(fileInfo);
-    return meta;
-  }
-
-  const tpl = document.getElementById('tpl-notepad-body');
-  meta.bodyEl.appendChild(tpl.content.cloneNode(true));
-  applyTranslations(meta.el);
-
-  const b = meta.bodyEl;
-  const editor = b.querySelector('.np-editor');
-  const gutter = b.querySelector('.np-gutter');
-  const pathLbl = b.querySelector('.np-path-lbl');
-  const statsLbl = b.querySelector('.np-stats-lbl');
-  const findBar = b.querySelector('.np-findbar');
-  const findInp = b.querySelector('.np-find-inp');
-  const replInp = b.querySelector('.np-repl-inp');
-  const chkCase = b.querySelector('.np-find-case');
-  const chkRegex = b.querySelector('.np-find-regex');
-  const matchCnt = b.querySelector('.np-match-cnt');
-
-  const st = {
-    share: fileInfo ? fileInfo.share : null,
-    shareLabel: fileInfo ? (fileInfo.share_label || fileInfo.share) : '',
-    rel: fileInfo ? fileInfo.rel : null,
-    name: initTitle,
-    dirty: false,
-    fontSize: 14,
-    wrap: true,
-    showNums: true,
-    history: [''],
-    histIdx: 0
-  };
-
-  const pushHistory = () => {
-    if (st.history[st.histIdx] === editor.value) return;
-    st.history = st.history.slice(0, st.histIdx + 1);
-    st.history.push(editor.value);
-    if (st.history.length > 80) st.history.shift();
-    st.histIdx = st.history.length - 1;
-  };
-
-  const updateGutter = () => {
-    const lines = editor.value.split('\n').length;
-    let out = '';
-    for (let i = 1; i <= lines; i++) out += i + '\n';
-    gutter.textContent = out;
-    gutter.scrollTop = editor.scrollTop;
-  };
-
-  const updateTitleAndStatus = () => {
-    const mark = st.dirty ? ' •' : '';
-    meta.titleEl.textContent = `${t('desk_notepad')} — ${st.name}${mark}`;
-    meta.taskLabelEl.textContent = `${st.name}${mark}`;
-    pathLbl.textContent = st.rel ? `${st.shareLabel || st.share} / ${st.rel}${mark}` : `${t('np_untitled')}${mark}`;
-
-    const txt = editor.value;
-    const pos = editor.selectionStart || 0;
-    const selLen = Math.abs((editor.selectionEnd || 0) - pos);
-    const before = txt.slice(0, pos);
-    const curLine = before.split('\n').length;
-    const curCol = pos - before.lastIndexOf('\n');
-    const totalLines = txt ? txt.split('\n').length : 1;
-    const words = txt.trim() ? txt.trim().split(/\s+/).length : 0;
-    const selPart = selLen > 0 ? ` (${selLen} sel)` : '';
-    statsLbl.textContent = `Ln ${curLine}/${totalLines}, Col ${curCol}${selPart} | ${words} mots | ${txt.length} car. | UTF-8`;
-    updateGutter();
-  };
-
-  const buildFindRegex = (global = true) => {
-    const q = findInp.value;
-    if (!q) return null;
-    const flags = (global ? 'g' : '') + (chkCase.checked ? '' : 'i');
-    try {
-      return new RegExp(chkRegex.checked ? q : q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), flags);
-    } catch (e) {
-      return null;
-    }
-  };
-
-  const getAllMatches = () => {
-    const re = buildFindRegex(true);
-    if (!re) { matchCnt.textContent = ''; return []; }
-    const res = [];
-    let m;
-    while ((m = re.exec(editor.value)) !== null) {
-      if (m[0].length === 0) { re.lastIndex++; continue; }
-      res.push([m.index, m.index + m[0].length]);
-      if (res.length > 5000) break;
-    }
-    matchCnt.textContent = res.length ? `${res.length}` : '0';
-    return res;
-  };
-
-  const findStep = (dir = 1) => {
-    const matches = getAllMatches();
-    if (!matches.length) return;
-    const curPos = dir > 0 ? editor.selectionEnd : editor.selectionStart;
-    let chosenIdx = -1;
-    if (dir > 0) {
-      chosenIdx = matches.findIndex(([s]) => s >= curPos);
-      if (chosenIdx === -1) chosenIdx = 0;
-    } else {
-      for (let i = matches.length - 1; i >= 0; i--) {
-        if (matches[i][1] <= curPos) { chosenIdx = i; break; }
-      }
-      if (chosenIdx === -1) chosenIdx = matches.length - 1;
-    }
-    const [s, e] = matches[chosenIdx];
-    matchCnt.textContent = `${chosenIdx + 1}/${matches.length}`;
-    editor.focus();
-    editor.setSelectionRange(s, e);
-    updateTitleAndStatus();
-  };
-
-  st.loadContent = (info) => {
-    st.share = info.share;
-    st.shareLabel = info.share_label || info.share;
-    st.rel = info.rel;
-    st.name = info.name;
-    st.dirty = false;
-    editor.value = info.content ?? '';
-    st.history = [editor.value];
-    st.histIdx = 0;
-    updateTitleAndStatus();
-  };
-
-  st.saveCurrent = async () => {
-    if (!st.share || !st.rel) {
-      openNotepadSaveAsModal(meta);
-      return;
-    }
-    const res = await postExplorerAction({
-      action: 'ajax_write_file',
-      share: st.share,
-      item_rel: st.rel,
-      content: editor.value
-    });
-    if (!res.ok) {
-      showAjaxError(res.error || 'Save error');
-    } else {
-      st.dirty = false;
-      st.name = res.name || st.name;
-      st.rel = res.rel || st.rel;
-      st.shareLabel = res.share_label || st.shareLabel;
-      updateTitleAndStatus();
-      showToast(t('np_saved_ok').replace(/^✅\s*/, ''), 'ok');
-      reloadAllExplorerWindows();
-    }
-  };
-
-  const replaceSelectionOrAll = (transformFn) => {
-    pushHistory();
-    const s = editor.selectionStart, e = editor.selectionEnd;
-    if (s !== e) {
-      const rep = transformFn(editor.value.slice(s, e));
-      editor.value = editor.value.slice(0, s) + rep + editor.value.slice(e);
-      editor.setSelectionRange(s, s + rep.length);
-    } else {
-      editor.value = transformFn(editor.value);
-    }
-    st.dirty = true;
-    pushHistory();
-    updateTitleAndStatus();
-  };
-
-  const duplicateCurrentLine = () => {
-    pushHistory();
-    const val = editor.value;
-    const pos = editor.selectionStart;
-    const ls = val.lastIndexOf('\n', pos - 1) + 1;
-    let le = val.indexOf('\n', pos);
-    if (le === -1) le = val.length;
-    const lineTxt = val.slice(ls, le);
-    editor.value = val.slice(0, le) + '\n' + lineTxt + val.slice(le);
-    editor.setSelectionRange(le + 1, le + 1 + lineTxt.length);
-    st.dirty = true;
-    pushHistory();
-    updateTitleAndStatus();
-  };
-
-  const insertDateTime = () => {
-    pushHistory();
-    const now = new Date();
-    const str = now.toLocaleString(currentLang === 'en' ? 'en-GB' : 'fr-FR');
-    const s = editor.selectionStart, e = editor.selectionEnd;
-    editor.value = editor.value.slice(0, s) + str + editor.value.slice(e);
-    editor.setSelectionRange(s + str.length, s + str.length);
-    st.dirty = true;
-    pushHistory();
-    updateTitleAndStatus();
-  };
-
-  const gotoLinePrompt = () => {
-    const total = editor.value.split('\n').length;
-    const ans = prompt(`${t('np_goto')} (1 - ${total}) :`, '1');
-    const n = parseInt(ans, 10);
-    if (!n || n < 1) return;
-    const lines = editor.value.split('\n');
-    const target = Math.min(lines.length, n);
-    let offset = 0;
-    for (let i = 0; i < target - 1; i++) offset += lines[i].length + 1;
-    editor.focus();
-    editor.setSelectionRange(offset, offset + (lines[target - 1] || '').length);
-    updateTitleAndStatus();
-  };
-
-  meta.npState = st;
-
-  // Confirm unsaved changes on window close
-  const closeBtn = meta.el.querySelector('.act-close');
-  closeBtn.addEventListener('click', (e) => {
-    if (st.dirty && !confirm(t('np_unsaved'))) {
-      e.stopImmediatePropagation();
-      e.preventDefault();
-    }
-  }, true);
-
-  if (fileInfo) st.loadContent(fileInfo);
-  else updateTitleAndStatus();
-
-  editor.addEventListener('input', () => {
-    st.dirty = true;
-    pushHistory();
-    updateTitleAndStatus();
-    if (findBar.classList.contains('open')) getAllMatches();
-  });
-  editor.addEventListener('click', updateTitleAndStatus);
-  editor.addEventListener('keyup', updateTitleAndStatus);
-  editor.addEventListener('scroll', () => { gutter.scrollTop = editor.scrollTop; });
-
-  editor.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-      e.preventDefault();
-      if (e.shiftKey) openNotepadSaveAsModal(meta);
-      else st.saveCurrent();
-    } else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'f' || e.key.toLowerCase() === 'h')) {
-      e.preventDefault();
-      findBar.classList.add('open');
-      findInp.focus(); findInp.select();
-      getAllMatches();
-    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'g') {
-      e.preventDefault();
-      gotoLinePrompt();
-    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
-      e.preventDefault();
-      duplicateCurrentLine();
-    } else if (e.key === 'F5') {
-      e.preventDefault();
-      insertDateTime();
-    } else if (e.key === 'Tab') {
-      e.preventDefault();
-      pushHistory();
-      const s = editor.selectionStart, end = editor.selectionEnd;
-      if (e.shiftKey) {
-        const ls = editor.value.lastIndexOf('\n', s - 1) + 1;
-        if (editor.value.slice(ls, ls + 4) === '    ') {
-          editor.value = editor.value.slice(0, ls) + editor.value.slice(ls + 4);
-          editor.setSelectionRange(Math.max(ls, s - 4), Math.max(ls, end - 4));
-        }
-      } else {
-        editor.value = editor.value.substring(0, s) + '    ' + editor.value.substring(end);
-        editor.setSelectionRange(s + 4, s + 4);
-      }
-      st.dirty = true;
-      pushHistory();
-      updateTitleAndStatus();
-    }
-  });
-
-  b.querySelector('.np-new').onclick = () => {
-    if (st.dirty && !confirm(t('np_unsaved'))) return;
-    st.share = null; st.shareLabel = ''; st.rel = null; st.name = t('np_untitled'); st.dirty = false;
-    editor.value = '';
-    st.history = ['']; st.histIdx = 0;
-    updateTitleAndStatus();
-    editor.focus();
-  };
-  b.querySelector('.np-open').onclick = () => openNotepadFilePicker(meta);
-  b.querySelector('.np-save').onclick = () => st.saveCurrent();
-  b.querySelector('.np-saveas').onclick = () => openNotepadSaveAsModal(meta);
-
-  b.querySelector('.np-undo').onclick = () => {
-    if (st.histIdx > 0) {
-      st.histIdx--;
-      editor.value = st.history[st.histIdx];
-      st.dirty = true;
-      updateTitleAndStatus();
-    }
-  };
-  b.querySelector('.np-redo').onclick = () => {
-    if (st.histIdx < st.history.length - 1) {
-      st.histIdx++;
-      editor.value = st.history[st.histIdx];
-      st.dirty = true;
-      updateTitleAndStatus();
-    }
-  };
-
-  b.querySelector('.np-find-toggle').onclick = () => {
-    findBar.classList.toggle('open');
-    if (findBar.classList.contains('open')) { findInp.focus(); findInp.select(); getAllMatches(); }
-  };
-  b.querySelector('.np-find-close').onclick = () => findBar.classList.remove('open');
-  findInp.addEventListener('input', getAllMatches);
-  chkCase.addEventListener('change', getAllMatches);
-  chkRegex.addEventListener('change', getAllMatches);
-  findInp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); findStep(e.shiftKey ? -1 : 1); } });
-
-  b.querySelector('.np-find-next').onclick = () => findStep(1);
-  b.querySelector('.np-find-prev').onclick = () => findStep(-1);
-  b.querySelector('.np-repl-one').onclick = () => {
-    const re = buildFindRegex(false);
-    if (!re) return;
-    const sel = editor.value.substring(editor.selectionStart, editor.selectionEnd);
-    if (re.test(sel)) {
-      pushHistory();
-      const s = editor.selectionStart;
-      editor.value = editor.value.substring(0, s) + replInp.value + editor.value.substring(editor.selectionEnd);
-      editor.setSelectionRange(s, s + replInp.value.length);
-      st.dirty = true;
-      pushHistory();
-      updateTitleAndStatus();
-      getAllMatches();
-    } else {
-      findStep(1);
-    }
-  };
-  b.querySelector('.np-repl-all').onclick = () => {
-    const re = buildFindRegex(true);
-    if (!re) return;
-    pushHistory();
-    editor.value = editor.value.replace(re, replInp.value);
-    st.dirty = true;
-    pushHistory();
-    updateTitleAndStatus();
-    getAllMatches();
-  };
-
-  b.querySelector('.np-goto').onclick = gotoLinePrompt;
-  b.querySelector('.np-date').onclick = insertDateTime;
-  b.querySelector('.np-upper').onclick = () => replaceSelectionOrAll(s => s.toUpperCase());
-  b.querySelector('.np-lower').onclick = () => replaceSelectionOrAll(s => s.toLowerCase());
-  b.querySelector('.np-sort').onclick = () => replaceSelectionOrAll(s => s.split('\n').sort((a, bL) => a.localeCompare(bL, currentLang, { numeric: true })).join('\n'));
-  b.querySelector('.np-trim').onclick = () => replaceSelectionOrAll(s => s.split('\n').map(l => l.replace(/[ \t]+$/g, '')).join('\n'));
-  b.querySelector('.np-dup').onclick = duplicateCurrentLine;
-
-  b.querySelector('.np-nums-toggle').onclick = (e) => {
-    st.showNums = !st.showNums;
-    gutter.classList.toggle('hidden', !st.showNums);
-    e.currentTarget.classList.toggle('active-toggle', st.showNums);
-  };
-  b.querySelector('.np-wrap-toggle').onclick = (e) => {
-    st.wrap = !st.wrap;
-    editor.classList.toggle('nowrap', !st.wrap);
-    e.currentTarget.classList.toggle('active-toggle', st.wrap);
-  };
-  b.querySelector('.np-font-sel').onchange = (e) => {
-    editor.classList.remove('sans', 'serif');
-    if (e.target.value !== 'mono') editor.classList.add(e.target.value);
-  };
-  b.querySelector('.np-font-dec').onclick = () => {
-    st.fontSize = Math.max(10, st.fontSize - 1);
-    editor.style.fontSize = st.fontSize + 'px';
-    gutter.style.fontSize = st.fontSize + 'px';
-  };
-  b.querySelector('.np-font-inc').onclick = () => {
-    st.fontSize = Math.min(28, st.fontSize + 1);
-    editor.style.fontSize = st.fontSize + 'px';
-    gutter.style.fontSize = st.fontSize + 'px';
-  };
-  b.querySelector('.np-print').onclick = () => {
-    const w = window.open('', '_blank', 'width=800,height=600');
-    if (!w) return;
-    w.document.write(`<pre style="font-family:monospace;white-space:pre-wrap;font-size:13px">${escHtml(editor.value)}</pre>`);
-    w.document.close();
-    w.print();
-  };
-  b.querySelector('.np-dl-local').onclick = () => {
-    const blob = new Blob([editor.value], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = st.name.includes('.') ? st.name : (st.name + '.txt');
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  editor.focus();
-  return meta;
-}
-
-function openNotepadFilePicker(meta) {
-  document.getElementById('np-open-win-id').value = meta.id;
-  const sel = document.getElementById('np-open-share');
-  sel.innerHTML = '';
-  const shares = (INITIAL_FDATA && INITIAL_FDATA.shares) || [{ key: 'home', label: `Home (${CUR_USER})` }, { key: 'public', label: 'Public' }];
-  shares.forEach(s => {
-    const opt = document.createElement('option');
-    opt.value = s.key;
-    opt.textContent = s.label;
-    sel.appendChild(opt);
-  });
-  const initSh = (meta.npState && meta.npState.share) || 'home';
-  sel.value = initSh;
-  document.getElementById('np-open-up-btn').onclick = () => {
-    if (!npOpenCurPath) return;
-    const p = npOpenCurPath.split('/');
-    p.pop();
-    loadNpOpenBrowser(npOpenCurShare, p.join('/'));
-  };
-  openModal('modal-np-open');
-  loadNpOpenBrowser(initSh, '');
-}
-
-async function loadNpOpenBrowser(share, path) {
-  npOpenCurShare = share;
-  npOpenCurPath = path;
-  document.getElementById('np-open-curpath').textContent = `${share} / ${path}`;
-  const listEl = document.getElementById('np-open-list');
-  listEl.innerHTML = '<div style="padding:12px;color:var(--win-muted)">...</div>';
-  try {
-    const r = await fetch(`/?ajax_list=1&share=${encodeURIComponent(share)}&path=${encodeURIComponent(path)}`);
-    const j = await r.json();
-    if (!j.ok) { listEl.innerHTML = `<div style="padding:12px;color:var(--danger)">${escHtml(j.error || 'Error')}</div>`; return; }
-    listEl.innerHTML = '';
-    const entries = j.entries || [];
-    if (!entries.length) {
-      listEl.innerHTML = `<div style="padding:12px;color:var(--win-muted)">${escHtml(t('empty_dir'))}</div>`;
-      return;
-    }
-    entries.forEach(ent => {
-      const row = document.createElement('div');
-      row.className = 'np-open-row';
-      row.innerHTML = `<span>${getFileIcon(ent.name, ent.is_dir)} ${escHtml(ent.name)}</span><small style="color:var(--win-muted)">${ent.is_dir ? '' : formatBytes(ent.size)}</small>`;
-      row.onclick = async () => {
-        if (ent.is_dir) {
-          loadNpOpenBrowser(share, ent.rel);
-        } else {
-          const winId = document.getElementById('np-open-win-id').value;
-          const targetMeta = windowsRegistry.get(winId);
-          const res = await postExplorerAction({ action: 'ajax_read_file', share, item_rel: ent.rel });
-          closeModal('modal-np-open');
-          if (!res.ok) { showAjaxError(res.error || 'Cannot open file'); return; }
-          if (targetMeta && targetMeta.npState) targetMeta.npState.loadContent(res);
-          else openNotepadWindow(res);
-        }
-      };
-      listEl.appendChild(row);
-    });
-  } catch (e) {
-    listEl.innerHTML = '<div style="padding:12px;color:var(--danger)">Network error</div>';
-  }
-}
-
-async function openNotepadWithFile(share, rel, name) {
-  const res = await postExplorerAction({ action: 'ajax_read_file', share, item_rel: rel });
-  if (!res.ok) {
-    showAjaxError(res.error || 'Cannot open file');
-    return;
-  }
-  openNotepadWindow(res);
-}
-
-function openNotepadSaveAsModal(meta) {
-  document.getElementById('saveas-win-id').value = meta.id;
-  const sel = document.getElementById('saveas-share');
-  sel.innerHTML = '';
-  const shares = (INITIAL_FDATA && INITIAL_FDATA.shares) || [{ key: 'home', label: `Home (${CUR_USER})` }, { key: 'public', label: 'Public' }];
-  shares.forEach(s => {
-    const opt = document.createElement('option');
-    opt.value = s.key;
-    opt.textContent = s.label;
-    sel.appendChild(opt);
-  });
-  const st = meta.npState;
-  if (st.share) sel.value = st.share;
-  document.getElementById('saveas-path').value = st.rel || (st.name === t('np_untitled') ? 'notes.txt' : st.name);
-  openModal('modal-saveas');
-}
-
-async function submitNotepadSaveAs(e) {
-  e.preventDefault();
-  const winId = document.getElementById('saveas-win-id').value;
-  const meta = windowsRegistry.get(winId);
-  if (!meta || !meta.npState) { closeModal('modal-saveas'); return; }
-  const share = document.getElementById('saveas-share').value;
-  let rel = document.getElementById('saveas-path').value.trim();
-  if (!rel) return;
-  closeModal('modal-saveas');
-  meta.npState.share = share;
-  meta.npState.rel = rel;
-  await meta.npState.saveCurrent();
-}
-
+/* ==================== NOTEPAD & WIREGUARD HELPERS ==================== */
 function triggerOpenNotepadSelected() {
   const meta = getActiveExplorerMeta();
   if (!meta) return;
@@ -1143,25 +634,29 @@ function triggerOpenNotepadSelected() {
   openNotepadWithFile(meta.explorerState.data.current_share || 'home', selList[0].rel, selList[0].name);
 }
 
-/* ==================== WIREGUARD USER & QR HELPERS ==================== */
-
+function showWgConfigModal(wgData) {
+  document.getElementById('wg-qr-title').textContent = `🔒 WireGuard — ${wgData.username} (${wgData.ip})`;
+  const svgBox = document.getElementById('wg-qr-svg');
+  if (wgData.qr_svg) {
+    svgBox.innerHTML = wgData.qr_svg;
+    svgBox.style.display = 'inline-flex';
+  } else {
+    svgBox.style.display = 'none';
+  }
+  document.getElementById('wg-qr-conf').textContent = wgData.config_text || '';
+  document.getElementById('wg-qr-dl').href = `?download_wg=${encodeURIComponent(wgData.username)}`;
+  openModal('modal-wg-qr');
+}
 
 function copyWgModalConf() {
   const txt = document.getElementById('wg-qr-conf').textContent;
   navigator.clipboard?.writeText(txt).then(() => showToast('Config copied / Copiée', 'ok'));
 }
 
-
-
-
-
 /* ==================== UNIFIED ADMIN HUB (AJAX, PERSISTENT WINDOW) ==================== */
 
-
-
-
 async function runAppUpdate(meta) {
-  if (!confirm('Installer la mise à jour maintenant ? L\'interface va se recharger.')) return;
+  if (!confirm(t('upd_confirm'))) return;
   const busy = meta && meta.bodyEl.querySelector('.admin-busy-bar');
   if (busy) busy.style.display = 'block';
   try {
@@ -2079,7 +1574,7 @@ function triggerOpenSelected() {
   const curShare = meta.explorerState.data.current_share || 'home';
   hideContextMenus();
   if (item.is_dir) navigateExplorerWindowTab(meta, meta.explorerState.activeTabId, curShare, item.rel);
-  else if (isTxtFile(item.name)) openNotepadWithFile(curShare, item.rel, item.name);
+  else if (isTxtFile(item.name) || (window.isEpubFile && window.isEpubFile(item.name))) openNotepadWithFile(curShare, item.rel, item.name);
   else if (isPreviewable(item.name)) openViewerWindow(curShare, item.rel, item.name);
   else window.location.href = `/?share=${encodeURIComponent(curShare)}&download_file=${encodeURIComponent(item.rel)}`;
 }
@@ -2205,20 +1700,46 @@ function traverseEntry(entry, prefix, queue) {
     } else resolve();
   });
 }
+function uploadFormDataWithProgress(url, fd, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url, true);
+    if (xhr.upload && typeof onProgress === 'function') {
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable) onProgress(ev.loaded, ev.total);
+      };
+    }
+    xhr.onload = () => {
+      try {
+        const res = JSON.parse(xhr.responseText || '{}');
+        resolve(res);
+      } catch (e) {
+        reject(new Error(`HTTP ${xhr.status}`));
+      }
+    };
+    xhr.onerror = () => reject(new Error('Network error'));
+    xhr.onabort = () => reject(new Error('Upload aborted'));
+    xhr.send(fd);
+  });
+}
+
 async function uploadQueueToWindow(meta, queue) {
   const b = meta.bodyEl;
   const prog = b.querySelector('.upload-progress');
   const txt = b.querySelector('.upload-status-text');
   const fill = b.querySelector('.upload-bar-fill');
   prog.style.display = 'block';
+  fill.style.width = '0%';
 
   const curShare = meta.explorerState.data.current_share || 'home';
   const curPath = meta.explorerState.data.rel_path || '';
+  const totalBytes = queue.reduce((sum, it) => sum + ((it.file && it.file.size) || 0), 0);
+  let completedBytes = 0;
 
   for (let i = 0; i < queue.length; i++) {
     const item = queue[i];
-    txt.textContent = `⏳ (${i + 1}/${queue.length}) : ${item.relPath}`;
-    fill.style.width = Math.round(((i + 1) / queue.length) * 100) + '%';
+    const fileSize = (item.file && item.file.size) || 0;
+    txt.textContent = `⏳ (${i + 1}/${queue.length}) 0% : ${item.relPath}`;
 
     const fd = new FormData();
     fd.append('csrf', CSRF_TOKEN);
@@ -2229,8 +1750,19 @@ async function uploadQueueToWindow(meta, queue) {
     fd.append('file', item.file);
 
     try {
-      const resp = await fetch('/', { method: 'POST', body: fd });
-      const res = await resp.json();
+      const res = await uploadFormDataWithProgress('/', fd, (loaded, total) => {
+        const filePct = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
+        const overallPct = totalBytes > 0
+          ? Math.min(100, Math.round(((completedBytes + Math.min(loaded, fileSize)) / totalBytes) * 100))
+          : Math.min(100, Math.round(((i + (total > 0 ? loaded / total : 0)) / queue.length) * 100));
+        fill.style.width = overallPct + '%';
+        txt.textContent = `⏳ (${i + 1}/${queue.length}) ${filePct}% (${formatBytes(loaded)} / ${formatBytes(total)}) : ${item.relPath}`;
+      });
+      completedBytes += fileSize;
+      const donePct = totalBytes > 0
+        ? Math.min(100, Math.round((completedBytes / totalBytes) * 100))
+        : Math.round(((i + 1) / queue.length) * 100);
+      fill.style.width = donePct + '%';
       if (!res.ok) { showAjaxError(res.error || `Error: ${item.relPath}`); break; }
     } catch (err) {
       showAjaxError(`Network error: ${item.relPath}`);
@@ -2348,9 +1880,7 @@ if (typeof openCalculatorWindow === 'function') window.openCalculatorWindow = op
 if (typeof openSettingsWindow === 'function') window.openSettingsWindow = openSettingsWindow;
 if (typeof isTxtFile === 'function') window.isTxtFile = isTxtFile;
 if (typeof openViewerWindow === 'function') window.openViewerWindow = openViewerWindow;
-if (typeof openNotepadWindow === 'function' && !window.__notepadProLoaded) window.openNotepadWindow = openNotepadWindow;
-if (typeof openNotepadFilePicker === 'function') window.openNotepadFilePicker = openNotepadFilePicker;
-if (typeof openNotepadWithFile === 'function' && !window.__notepadProLoaded) window.openNotepadWithFile = openNotepadWithFile;
+if (typeof showWgConfigModal === 'function') window.showWgConfigModal = showWgConfigModal;
 if (typeof openExplorerWindow === 'function') window.openExplorerWindow = openExplorerWindow;
 if (typeof bindExplorerWindowEvents === 'function') window.bindExplorerWindowEvents = bindExplorerWindowEvents;
 if (typeof renderExplorerTabsInWindow === 'function') window.renderExplorerTabsInWindow = renderExplorerTabsInWindow;

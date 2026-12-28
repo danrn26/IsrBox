@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 TARGET_DIR="${1:-/data}"
+REAL_DIR=$(realpath -m "$TARGET_DIR" 2>/dev/null || printf '%s' "$TARGET_DIR")
 USER_NAME=$(id -un)
-if [[ "$TARGET_DIR" == */groups/* ]]; then
-   GRP_SHORT=$(basename "$TARGET_DIR")
+if [[ "$REAL_DIR" == */groups/* ]]; then
+   GRP_SHORT=$(printf '%s\n' "$REAL_DIR" | sed -n 's|.*/groups/\([^/]*\).*|\1|p')
    SYS_GRP="smbgrp_${GRP_SHORT}"
-   if getent group "$SYS_GRP" >/dev/null 2>&1; then
+   if [[ -n "$GRP_SHORT" ]] && getent group "$SYS_GRP" >/dev/null 2>&1; then
       GQUOTA_LINE=$(quota -g -w -p "$SYS_GRP" 2>/dev/null | awk 'NR==3 {print $2, $3, $4}')
       if [[ -n "$GQUOTA_LINE" ]]; then
          read -r GUSED_KB GSOFT_KB GHARD_KB <<< "$GQUOTA_LINE"
