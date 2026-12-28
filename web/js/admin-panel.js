@@ -676,35 +676,166 @@ async function refreshAdminMonitoring(meta) {
 window.openAdminWindow = openAdminWindow;
 
 
-function fwStartEditRow(btn, num, proto, port, srcIp, iface, ifacesList) {
+function fwTri(en, fr, es) {
+  if (typeof window.i18nTri === 'function') return window.i18nTri(en, fr, es);
+  const l = (typeof currentLang !== 'undefined' ? currentLang : 'en');
+  return l === 'fr' ? fr : (l === 'es' ? (es || en) : en);
+}
+
+function fwSubmitQuick(payload) {
+  const form = document.createElement('form');
+  form.style.display = 'none';
+  for (const [k, v] of Object.entries(payload)) {
+    const inp = document.createElement('input');
+    inp.type = 'hidden';
+    inp.name = k;
+    inp.value = String(v ?? '');
+    form.appendChild(inp);
+  }
+  document.body.appendChild(form);
+  handleAdminForm(new Event('submit', { cancelable: true }), form);
+  setTimeout(() => form.remove(), 1000);
+}
+
+function fwSelectChain(chain) {
+  window.__fwActiveChain = chain;
+  const adminWin = Array.from(windowsRegistry.values()).find(m => m.type === 'admin');
+  if (adminWin && typeof renderAdminTab === 'function') {
+    renderAdminTab(adminWin, 'firewall');
+  }
+}
+
+function fwOnProtoChange(sel) {
+  const form = sel.closest('form') || sel.closest('tr');
+  if (!form) return;
+  const portInp = form.querySelector('input[name="fw_port"], .fw-edit-port');
+  if (!portInp) return;
+  const p = (sel.value || 'tcp').toLowerCase();
+  const needsPort = (p === 'tcp' || p === 'udp' || p === 'tcp+udp');
+  portInp.disabled = !needsPort;
+  portInp.required = needsPort;
+  if (!needsPort) portInp.value = '';
+}
+
+function fwFillService(proto, port, comment) {
+  const form = document.getElementById('fw-add-form');
+  if (!form) return;
+  const pSel = form.querySelector('select[name="fw_proto"]');
+  const pInp = form.querySelector('input[name="fw_port"]');
+  const cInp = form.querySelector('input[name="fw_comment"]');
+  const aSel = form.querySelector('select[name="fw_action"]');
+  if (aSel) aSel.value = 'ACCEPT';
+  if (pSel) { pSel.value = proto; fwOnProtoChange(pSel); }
+  if (pInp && port) pInp.value = String(port);
+  if (cInp) cInp.value = comment || '';
+  if (pInp && !pInp.disabled) pInp.focus();
+}
+
+function fwFocusIface(ifName) {
+  const form = document.getElementById('fw-add-form');
+  if (!form) return;
+  const sel = form.querySelector('select[name="fw_iface"]');
+  if (sel) {
+    sel.value = ifName;
+    sel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    sel.focus();
+  }
+}
+
+function fwApplyDefaultProfile(profile) {
+  const msgs = {
+    standard: fwTri(
+      'Apply recommended IsrBox firewall rules? (INPUT=DROP, allows SSH, Web HTTPS, Samba SMB, WireGuard VPN, Loopback & Ping)',
+      'Appliquer les règles pare-feu par défaut IsrBox ? (INPUT=DROP, autorise SSH, Web HTTPS, Samba SMB, WireGuard VPN, Loopback & Ping)',
+      '¿Aplicar las reglas predeterminadas de IsrBox? (INPUT=DROP, permite SSH, Web HTTPS, Samba SMB, WireGuard VPN, Loopback y Ping)'
+    ),
+    strict: fwTri(
+      'Apply strict IsrBox rules? (Samba SMB restricted to LAN/VPN RFC1918 subnets only)',
+      'Appliquer les règles IsrBox Strictes ? (Samba SMB limité uniquement aux réseaux locaux/VPN privés)',
+      '¿Aplicar reglas estrictas de IsrBox? (Samba SMB restringido solo a redes LAN/VPN privadas)'
+    ),
+    open: fwTri(
+      'Reset INPUT firewall to ACCEPT all traffic and flush custom INPUT rules?',
+      'Réinitialiser le pare-feu INPUT en mode TOUT AUTORISER (ACCEPT) et vider les règles INPUT ?',
+      '¿Restablecer el firewall INPUT a ACCEPT y limpiar las reglas personalizadas?'
+    ),
+  };
+  if (!confirm(msgs[profile] || msgs.standard)) return;
+  fwSubmitQuick({ sub_action: 'fw_defaults', fw_profile: profile });
+}
+
+function fwChangePolicy(chain, policy) {
+  if (policy === 'DROP' && chain === 'INPUT') {
+    const ok = confirm(fwTri(
+      'Set INPUT default policy to DROP? (SSH, Web UI, Loopback and Established connections are automatically protected against lockout.)',
+      'Passer la politique par défaut INPUT en DROP (bloquer tout sauf règles) ? (SSH, interface Web, Loopback et connexions établies seront automatiquement protégés.)',
+      '¿Establecer política predeterminada INPUT en DROP? (SSH, Web, Loopback y conexiones establecidas se protegerán automáticamente.)'
+    ));
+    if (!ok) return;
+  }
+  fwSubmitQuick({ sub_action: 'fw_policy', fw_chain: chain, fw_policy: policy });
+}
+
+function fwMoveRule(chain, num, dir) {
+  fwSubmitQuick({ sub_action: 'fw_move', fw_chain: chain, fw_rule_num: String(num), fw_dir: dir });
+}
+
+function fwZeroCounters(chain) {
+  fwSubmitQuick({ sub_action: 'fw_zero', fw_chain: chain || '' });
+}
+
+function fwToggleRawDump() {
+  const el = document.getElementById('fw-raw-dump-box');
+  if (el) el.classList.toggle('open');
+}
+
+function fwStartEditRow(btn, num, chain, action, proto, port, srcIp, dstIp, iface, comment, ifacesList) {
   const tr = btn.closest('tr');
   if (!tr) return;
   if (!tr.dataset.origHtml) tr.dataset.origHtml = tr.innerHTML;
   const cleanSrc = (!srcIp || srcIp === '0.0.0.0/0') ? '' : srcIp;
+  const cleanDst = (!dstIp || dstIp === '0.0.0.0/0') ? '' : dstIp;
   const curIf = (!iface || iface === '*') ? '' : iface;
+  const curProto = ['tcp', 'udp', 'icmp', 'all'].includes(proto) ? proto : 'tcp';
+  const curAct = ['ACCEPT', 'DROP', 'REJECT'].includes(action) ? action : 'ACCEPT';
   const allIfs = Array.from(new Set(['', ...(Array.isArray(ifacesList) ? ifacesList : []), curIf].filter(Boolean)));
   const ifOpts = [`<option value="">${escHtml(t('fw_all_ifaces'))}</option>`, ...allIfs.map(n => `<option value="${escHtml(n)}" ${curIf === n ? 'selected' : ''}>${escHtml(n)}</option>`)].join('');
+  const needsPort = (curProto === 'tcp' || curProto === 'udp');
+
   tr.innerHTML = `
     <td><strong>${escHtml(String(num))}</strong></td>
-    <td><span class="tag">ACCEPT</span></td>
     <td>
-      <select class="fw-edit-proto" style="width:78px;padding:4px 6px">
-        <option value="tcp" ${proto === 'tcp' ? 'selected' : ''}>TCP</option>
-        <option value="udp" ${proto === 'udp' ? 'selected' : ''}>UDP</option>
+      <select class="fw-edit-action" style="width:88px;padding:4px 5px">
+        <option value="ACCEPT" ${curAct === 'ACCEPT' ? 'selected' : ''}>ACCEPT</option>
+        <option value="DROP" ${curAct === 'DROP' ? 'selected' : ''}>DROP</option>
+        <option value="REJECT" ${curAct === 'REJECT' ? 'selected' : ''}>REJECT</option>
       </select>
     </td>
     <td>
-      <select class="fw-edit-iface" style="width:105px;padding:4px 6px">${ifOpts}</select>
+      <select class="fw-edit-proto" style="width:74px;padding:4px 5px" onchange="fwOnProtoChange(this)">
+        <option value="tcp" ${curProto === 'tcp' ? 'selected' : ''}>TCP</option>
+        <option value="udp" ${curProto === 'udp' ? 'selected' : ''}>UDP</option>
+        <option value="icmp" ${curProto === 'icmp' ? 'selected' : ''}>ICMP</option>
+        <option value="all" ${curProto === 'all' ? 'selected' : ''}>ALL</option>
+      </select>
+    </td>
+    <td><select class="fw-edit-iface" style="width:96px;padding:4px 5px">${ifOpts}</select></td>
+    <td>
+      <div style="display:flex;flex-direction:column;gap:4px">
+        <input type="text" class="fw-edit-src" value="${escHtml(cleanSrc)}" placeholder="Src CIDR" style="width:100%;padding:3px 6px">
+        <input type="text" class="fw-edit-dst" value="${escHtml(cleanDst)}" placeholder="Dst CIDR" style="width:100%;padding:3px 6px">
+      </div>
     </td>
     <td>
-      <input type="text" class="fw-edit-src" value="${escHtml(cleanSrc)}" placeholder="0.0.0.0/0 / CIDR" style="width:100%;padding:4px 6px">
+      <div style="display:flex;gap:4px;flex-wrap:wrap">
+        <input type="text" class="fw-edit-port" value="${escHtml(needsPort ? String(port || '') : '')}" ${needsPort ? '' : 'disabled'} placeholder="Port / a:b" style="width:88px;padding:3px 6px">
+        <input type="text" class="fw-edit-cmt" value="${escHtml(comment || '')}" placeholder="${escHtml(fwTri('Comment', 'Commentaire', 'Comentario'))}" style="flex:1;min-width:110px;padding:3px 6px">
+      </div>
     </td>
-    <td>
-      <input type="number" class="fw-edit-port" min="1" max="65535" value="${escHtml(String(port || '8088'))}" placeholder="Port" style="width:95px;padding:4px 6px">
-    </td>
+    <td>—</td>
     <td style="white-space:nowrap">
-      <div class="act-row" style="gap:6px;flex-wrap:nowrap">
-        <button type="button" class="btn-win" onclick="fwSaveEditRow(this, ${escHtml(JSON.stringify(String(num)))})">${escHtml(t('btn_save'))}</button>
+      <div class="act-row" style="gap:5px;flex-wrap:nowrap">
+        <button type="button" class="btn-win" onclick="fwSaveEditRow(this, ${escHtml(JSON.stringify(String(num)))}, ${escHtml(JSON.stringify(chain))})">${escHtml(t('btn_save'))}</button>
         <button type="button" class="btn-win sec" onclick="fwCancelEditRow(this)">${escHtml(t('btn_cancel'))}</button>
       </div>
     </td>`;
@@ -717,103 +848,260 @@ function fwCancelEditRow(btn) {
   }
 }
 
-function fwSaveEditRow(btn, num) {
+function fwSaveEditRow(btn, num, chain) {
   const tr = btn.closest('tr');
   if (!tr) return;
+  const action = (tr.querySelector('.fw-edit-action')?.value || 'ACCEPT').trim().toUpperCase();
   const proto = (tr.querySelector('.fw-edit-proto')?.value || 'tcp').trim().toLowerCase();
   const iface = (tr.querySelector('.fw-edit-iface')?.value || '').trim();
-  const port = parseInt(tr.querySelector('.fw-edit-port')?.value || '0', 10);
+  const port = (tr.querySelector('.fw-edit-port')?.value || '').trim();
   const srcIp = (tr.querySelector('.fw-edit-src')?.value || '').trim();
-  if (!port || port < 1 || port > 65535) {
+  const dstIp = (tr.querySelector('.fw-edit-dst')?.value || '').trim();
+  const comment = (tr.querySelector('.fw-edit-cmt')?.value || '').trim();
+  if ((proto === 'tcp' || proto === 'udp') && !/^\d{1,5}(?::\d{1,5})?$/.test(port)) {
     showToast(t('fw_invalid_port'), 'err');
     return;
   }
-  const form = document.createElement('form');
-  form.style.display = 'none';
-  const payload = {
+  fwSubmitQuick({
     sub_action: 'fw_edit',
     fw_rule_num: String(num),
+    fw_chain: chain || 'INPUT',
+    fw_action: action,
     fw_proto: proto,
-    fw_port: String(port),
+    fw_port: (proto === 'tcp' || proto === 'udp') ? port : '',
     fw_source: srcIp,
-    fw_iface: iface
-  };
-  for (const [k, v] of Object.entries(payload)) {
-    const inp = document.createElement('input');
-    inp.type = 'hidden';
-    inp.name = k;
-    inp.value = v;
-    form.appendChild(inp);
-  }
-  document.body.appendChild(form);
-  handleAdminForm(new Event('submit', { cancelable: true }), form);
-  setTimeout(() => form.remove(), 1000);
+    fw_dest: dstIp,
+    fw_iface: iface,
+    fw_comment: comment
+  });
 }
 
 function renderFirewallTab(d) {
-  const fw = (d && (d.firewall || (d.data && d.data.firewall) || (d.status && d.status.firewall))) || { policy: 'DROP', rules: [], interfaces: [] };
-  const rules = fw.rules || [];
-  const ifaces = Array.isArray(fw.interfaces) && fw.interfaces.length ? fw.interfaces : ['eth0'];
+  const fw = (d && (d.firewall || (d.data && d.data.firewall) || (d.status && d.status.firewall))) || { policy: 'ACCEPT', rules: [], interfaces: [], network_cards: [], chains: {} };
+  const chains = fw.chains && fw.chains.INPUT ? fw.chains : {
+    INPUT: { policy: fw.policy || 'ACCEPT', pkts: '0', bytes: '0', rules: fw.rules || [] },
+    OUTPUT: { policy: 'ACCEPT', pkts: '0', bytes: '0', rules: [] },
+    FORWARD: { policy: 'ACCEPT', pkts: '0', bytes: '0', rules: [] },
+  };
+  const activeChain = ['INPUT', 'OUTPUT', 'FORWARD'].includes(window.__fwActiveChain) ? window.__fwActiveChain : 'INPUT';
+  const curChainData = chains[activeChain] || chains.INPUT;
+  const rules = curChainData.rules || [];
+  const curPol = (curChainData.policy || 'ACCEPT').toUpperCase();
+  const ifaces = Array.isArray(fw.interfaces) && fw.interfaces.length ? fw.interfaces : [];
+  const cards = Array.isArray(fw.network_cards) ? fw.network_cards : [];
+  const det = fw.detected_ports || { web: 8443, ssh: 22, wg: 51820, smb: [445, 139] };
   window.__fwInterfacesCache = ifaces;
+
   const ifaceOptions = [`<option value="">${escHtml(t('fw_iface_all_opt'))}</option>`, ...ifaces.map(n => `<option value="${escHtml(n)}">${escHtml(n)}</option>`)].join('');
 
-  const rows = rules.map(r => {
+  // 1. Network Interface Cards HTML
+  const kindIcon = (k) => k === 'wifi' ? '📶' : (k === 'vpn' ? '🛡️' : (k === 'bridge' ? '🔀' : (k === 'loopback' ? '🔁' : (k === 'virtual' ? '🧩' : '🔌'))));
+  const kindLabel = (k) => ({
+    ethernet: 'Ethernet',
+    wifi: 'Wi-Fi',
+    vpn: 'VPN WireGuard',
+    bridge: fwTri('Bridge', 'Pont / Bridge', 'Puente / Bridge'),
+    virtual: fwTri('Virtual', 'Virtuel', 'Virtual'),
+    loopback: 'Loopback'
+  }[k] || k);
+
+  const nicCardsHtml = cards.length ? cards.map(c => {
+    const stCls = c.state === 'UP' ? 'up' : (c.state === 'DOWN' ? 'down' : 'other');
+    const v4Str = (c.ipv4 && c.ipv4.length) ? c.ipv4.join(', ') : fwTri('No IPv4', 'Aucune IPv4', 'Sin IPv4');
+    const v6Str = (c.ipv6 && c.ipv6.length) ? c.ipv6[0] : '';
+    const spdStr = c.speed_mbps > 0 ? (c.speed_mbps >= 1000 ? `${(c.speed_mbps / 1000).toFixed(c.speed_mbps % 1000 ? 1 : 0)} Gbps` : `${c.speed_mbps} Mbps`) : '';
+    const rxStr = typeof formatBytes === 'function' ? formatBytes(c.rx_bytes || 0) : `${c.rx_bytes || 0} B`;
+    const txStr = typeof formatBytes === 'function' ? formatBytes(c.tx_bytes || 0) : `${c.tx_bytes || 0} B`;
+    return `
+      <div class="nic-card ${c.is_default ? 'is-default' : ''}">
+        <div class="nic-head">
+          <div class="nic-name">
+            <span>${kindIcon(c.kind)}</span>
+            <span>${escHtml(c.name)}</span>
+            ${c.is_default ? `<span class="tag" style="font-size:.66rem;padding:1px 6px">⭐ ${escHtml(fwTri('Default', 'Défaut', 'Predet.'))}</span>` : ''}
+          </div>
+          <span class="nic-state ${stCls}">${escHtml(c.state)}</span>
+        </div>
+        <div class="nic-meta">
+          <div>${escHtml(kindLabel(c.kind))}${spdStr ? ` &bull; <strong>${escHtml(spdStr)}</strong>` : ''}${c.mtu ? ` &bull; MTU ${c.mtu}` : ''}</div>
+          <div>IPv4 : <code>${escHtml(v4Str)}</code></div>
+          ${v6Str ? `<div>IPv6 : <code style="font-size:.71rem">${escHtml(v6Str)}</code></div>` : ''}
+          ${c.gateway ? `<div>${escHtml(fwTri('Gateway', 'Passerelle', 'Puerta de enlace'))} : <code>${escHtml(c.gateway)}</code></div>` : ''}
+          ${c.mac ? `<div>MAC : <code>${escHtml(c.mac)}</code>${c.driver ? ` (${escHtml(c.driver)})` : ''}</div>` : ''}
+        </div>
+        <div class="nic-foot">
+          <span>⬇️ ${escHtml(rxStr)} &nbsp; ⬆️ ${escHtml(txStr)}</span>
+          ${c.name !== 'lo' ? `<button type="button" class="fw-chip" style="padding:2px 7px;font-size:.7rem" onclick="fwFocusIface(${escHtml(JSON.stringify(c.name))})">+ ${escHtml(fwTri('Rule', 'Règle', 'Regla'))}</button>` : ''}
+        </div>
+      </div>`;
+  }).join('') : `<div style="color:var(--win-muted);font-size:.82rem">${escHtml(fwTri('No network interfaces detected.', 'Aucune carte réseau détectée.', 'No se detectaron tarjetas de red.'))}</div>`;
+
+  // 2. Rules Table HTML
+  const protectedPorts = new Set([22, Number(det.ssh || 22), Number(det.web || 8443)]);
+  const rows = rules.map((r, idx) => {
     const raw = r.raw || '';
-    const mPort = raw.match(/dpt:(\d+)|dports\s+([0-9,]+)/);
-    const sugPort = mPort ? (mPort[1] || mPort[2].split(',')[0]) : '';
-    const sugProto = (r.prot || 'tcp').toLowerCase();
+    const sugPort = r.port || ((raw.match(/dpts?:(\d+(?::\d+)?)/) || [])[1] || '');
+    const sugProto = (r.prot || 'all').toLowerCase();
     const sugSrc = r.src || '0.0.0.0/0';
-    const mIn = raw.match(/\bin\s+([^\s]+)/);
-    const sugIface = r.iface || (mIn ? mIn[1] : '*');
-    const isSsh = /dpt:22\b|dports\s+[^\s]*\b22\b/.test(raw);
-    const sshTitle = escHtml(t('fw_ssh_protected'));
+    const sugDst = r.dst || '0.0.0.0/0';
+    const sugIface = r.iface || '*';
+    const sugAct = (r.target || 'ACCEPT').toUpperCase();
+    const actCls = sugAct === 'ACCEPT' ? 'accept' : (sugAct === 'DROP' ? 'drop' : (sugAct === 'REJECT' ? 'reject' : 'other'));
+    let isProtected = false;
+    if (activeChain === 'INPUT') {
+      for (const pp of protectedPorts) {
+        if (new RegExp(`\\bdpt:${pp}\\b|\\bdports\\s+[^\\s]*\\b${pp}\\b`).test(raw)) {
+          isProtected = true;
+          break;
+        }
+      }
+    }
+    const lockTitle = escHtml(fwTri(
+      'Protected SSH / IsrBox Web UI rule (anti-lockout)',
+      'Règle SSH / Interface Web IsrBox protégée (anti-coupure)',
+      'Regla SSH / Web IsrBox protegida (antibloqueo)'
+    ));
+    const detailHtml = `
+      <div style="display:flex;flex-direction:column;gap:2px">
+        <div>
+          ${sugPort ? `<strong>Port ${escHtml(sugPort)}</strong> ` : ''}
+          ${r.comment ? `<span class="tag" style="font-size:.7rem;padding:1px 6px">💬 ${escHtml(r.comment)}</span>` : ''}
+        </div>
+        <code style="font-size:.72rem;color:var(--win-muted);word-break:break-all">${escHtml(r.extra || raw)}</code>
+      </div>`;
+    const srcDstStr = (sugDst && sugDst !== '0.0.0.0/0') ? `${sugSrc} → ${sugDst}` : sugSrc;
+    const isComplex = /ctstate|state\s+RELATED|state\s+ESTABLISHED|lo\b/.test(raw) && !sugPort;
+
     return `
     <tr>
       <td><strong>${escHtml(r.num || '')}</strong></td>
-      <td><span class="tag">${escHtml(r.target || '')}</span></td>
-      <td><code>${escHtml(r.prot || '')}</code></td>
+      <td><span class="fw-badge ${actCls}">${escHtml(sugAct)}</span></td>
+      <td><code>${escHtml(sugProto.toUpperCase())}</code></td>
       <td><code>${escHtml(sugIface)}</code></td>
-      <td><code>${escHtml(sugSrc)}</code></td>
-      <td><code style="font-size:.78rem">${escHtml(raw)}</code></td>
+      <td><code style="font-size:.76rem">${escHtml(srcDstStr)}</code></td>
+      <td>${detailHtml}</td>
+      <td style="font-size:.74rem;color:var(--win-muted);white-space:nowrap">${escHtml(r.pkts || '0')} / ${escHtml(r.bytes || '0')}</td>
       <td style="white-space:nowrap">
-        <div class="act-row" style="gap:6px;flex-wrap:nowrap">
-          <button type="button" class="btn-win sec" ${isSsh ? `disabled title="${sshTitle}"` : ''} onclick="fwStartEditRow(this,${escHtml(JSON.stringify(String(r.num || '')))},${escHtml(JSON.stringify(sugProto))},${escHtml(JSON.stringify(String(sugPort)))},${escHtml(JSON.stringify(sugSrc))},${escHtml(JSON.stringify(sugIface))},window.__fwInterfacesCache)">${escHtml(t('fw_btn_edit'))}</button>
+        <div class="act-row" style="gap:4px;flex-wrap:nowrap">
+          <button type="button" class="btn-win sec" style="padding:3px 6px" ${idx === 0 ? 'disabled' : ''} title="${escHtml(fwTri('Move up', 'Monter', 'Subir'))}" onclick="fwMoveRule(${escHtml(JSON.stringify(activeChain))}, ${escHtml(JSON.stringify(String(r.num || '')))}, 'up')">▲</button>
+          <button type="button" class="btn-win sec" style="padding:3px 6px" ${idx === rules.length - 1 ? 'disabled' : ''} title="${escHtml(fwTri('Move down', 'Descendre', 'Bajar'))}" onclick="fwMoveRule(${escHtml(JSON.stringify(activeChain))}, ${escHtml(JSON.stringify(String(r.num || '')))}, 'down')">▼</button>
+          <button type="button" class="btn-win sec" style="padding:3px 7px" ${(isProtected || isComplex) ? `disabled title="${isProtected ? lockTitle : escHtml(fwTri('System stateful rule', 'Règle système', 'Regla del sistema'))}"` : ''} onclick="fwStartEditRow(this,${escHtml(JSON.stringify(String(r.num || '')))},${escHtml(JSON.stringify(activeChain))},${escHtml(JSON.stringify(sugAct))},${escHtml(JSON.stringify(sugProto))},${escHtml(JSON.stringify(String(sugPort)))},${escHtml(JSON.stringify(sugSrc))},${escHtml(JSON.stringify(sugDst))},${escHtml(JSON.stringify(sugIface))},${escHtml(JSON.stringify(r.comment || ''))},window.__fwInterfacesCache)">✏️</button>
           <form onsubmit="handleAdminForm(event, this)" style="display:inline;margin:0">
             <input type="hidden" name="sub_action" value="fw_del">
+            <input type="hidden" name="fw_chain" value="${escHtml(activeChain)}">
             <input type="hidden" name="fw_rule_num" value="${escHtml(r.num || '')}">
-            <button type="submit" class="btn-win danger" ${isSsh ? `disabled title="${sshTitle}"` : ''}>${escHtml(t('cmd_del'))}</button>
+            <button type="submit" class="btn-win danger" style="padding:3px 7px" ${(isProtected && curPol === 'DROP') ? `disabled title="${lockTitle}"` : ''} title="${escHtml(t('cmd_del'))}">🗑️</button>
           </form>
         </div>
       </td>
     </tr>`;
   }).join('');
 
+  const chBtn = (name, icon, lbl) => {
+    const cd = chains[name] || { policy: 'ACCEPT', rules: [] };
+    const polCls = cd.policy === 'DROP' ? 'drop' : 'accept';
+    return `<button type="button" class="fw-chain-tab ${activeChain === name ? 'active' : ''}" onclick="fwSelectChain('${name}')">
+      <span>${icon} ${escHtml(lbl)}</span>
+      <span class="tag" style="font-size:.69rem;padding:1px 6px">${(cd.rules || []).length}</span>
+      <span class="fw-badge ${polCls}" style="font-size:.66rem;padding:1px 5px">${escHtml(cd.policy || 'ACCEPT')}</span>
+    </button>`;
+  };
+
   return `
-  <div class="card">
+  <div class="card" style="margin-bottom:12px">
     <div class="card-header">
-      <h2>🔥 Firewall (iptables INPUT: ${escHtml(fw.policy || 'DROP')})</h2>
-      <span class="tag">${rules.length} ${escHtml(t('fw_rules_cnt'))}</span>
+      <h2>🌐 ${escHtml(fwTri('Server Network Cards', 'Cartes réseau du serveur', 'Tarjetas de red del servidor'))}</h2>
+      <span class="tag">${cards.length} ${escHtml(fwTri('interface(s)', 'interface(s)', 'interfaz(ces)'))}</span>
     </div>
-    <form onsubmit="handleAdminForm(event, this)" class="act-row" style="gap:8px;flex-wrap:wrap;margin-bottom:12px">
+    <div class="nic-grid">${nicCardsHtml}</div>
+  </div>
+
+  <div class="card" style="margin-bottom:12px">
+    <div class="card-header">
+      <h2>🛡️ ${escHtml(fwTri('IsrBox Default Firewall Profiles', 'Règles par défaut adaptées à IsrBox', 'Reglas predeterminadas para IsrBox'))}</h2>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;font-size:.75rem">
+        <span class="tag">Web :${escHtml(String(det.web || 8443))}</span>
+        <span class="tag">SSH :${escHtml(String(det.ssh || 22))}</span>
+        <span class="tag">SMB :445/139</span>
+        <span class="tag">VPN :${escHtml(String(det.wg || 51820))}</span>
+      </div>
+    </div>
+    <div class="act-row" style="gap:8px;flex-wrap:wrap;justify-content:space-between">
+      <div class="act-row" style="gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn-win" onclick="fwApplyDefaultProfile('standard')">🛡️ ${escHtml(fwTri('Apply IsrBox Defaults (Recommended)', 'Appliquer règles IsrBox (Recommandé)', 'Aplicar reglas IsrBox (Recomendado)'))}</button>
+        <button type="button" class="btn-win sec" onclick="fwApplyDefaultProfile('strict')">🔒 ${escHtml(fwTri('IsrBox Strict (LAN/VPN SMB only)', 'IsrBox Strict (SMB LAN/VPN uniquement)', 'IsrBox Estricto (SMB solo LAN/VPN)'))}</button>
+        <button type="button" class="btn-win danger" onclick="fwApplyDefaultProfile('open')">🔓 ${escHtml(fwTri('Reset Open (ACCEPT all)', 'Réinitialiser (Tout autoriser)', 'Restablecer abierto (ACCEPT)'))}</button>
+      </div>
+      <div class="act-row" style="gap:6px;flex-wrap:wrap">
+        <button type="button" class="btn-win sec" onclick="fwZeroCounters(${escHtml(JSON.stringify(activeChain))})">📊 ${escHtml(fwTri('Zero counters', 'Compteurs à 0', 'Poner a 0'))}</button>
+        <button type="button" class="btn-win sec" onclick="fwToggleRawDump()">📄 iptables-save</button>
+      </div>
+    </div>
+    <pre id="fw-raw-dump-box" class="fw-raw-dump">${escHtml(fw.iptables_save || '(empty)')}</pre>
+  </div>
+
+  <div class="card">
+    <div class="card-header" style="flex-wrap:wrap;gap:8px">
+      <h2>🔥 Firewall — ${escHtml(activeChain)}</h2>
+      <div class="act-row" style="gap:8px;align-items:center">
+        <span style="font-size:.78rem;color:var(--win-muted)">${escHtml(fwTri('Default Policy:', 'Politique par défaut :', 'Política predeterminada:'))}</span>
+        <button type="button" class="btn-win ${curPol === 'ACCEPT' ? '' : 'sec'}" style="padding:4px 10px;font-size:.76rem" onclick="fwChangePolicy('${activeChain}','ACCEPT')">✅ ACCEPT</button>
+        <button type="button" class="btn-win ${curPol === 'DROP' ? 'danger' : 'sec'}" style="padding:4px 10px;font-size:.76rem" onclick="fwChangePolicy('${activeChain}','DROP')">🚫 DROP</button>
+      </div>
+    </div>
+
+    <div class="fw-chain-tabs">
+      ${chBtn('INPUT', '📥', fwTri('Inbound (INPUT)', 'Entrant (INPUT)', 'Entrante (INPUT)'))}
+      ${chBtn('OUTPUT', '📤', fwTri('Outbound (OUTPUT)', 'Sortant (OUTPUT)', 'Saliente (OUTPUT)'))}
+      ${chBtn('FORWARD', '🔀', fwTri('Forward / VPN (FORWARD)', 'Routage / VPN (FORWARD)', 'Reenvío / VPN (FORWARD)'))}
+    </div>
+
+    <div class="fw-presets-bar">
+      <span style="font-size:.74rem;color:var(--win-muted);font-weight:600">⚡ ${escHtml(fwTri('Quick fill:', 'Accès rapide :', 'Relleno rápido:'))}</span>
+      <button type="button" class="fw-chip" onclick="fwFillService('tcp','80','HTTP Web')">HTTP 80</button>
+      <button type="button" class="fw-chip" onclick="fwFillService('tcp','443','HTTPS Web')">HTTPS 443</button>
+      <button type="button" class="fw-chip" onclick="fwFillService('tcp',${JSON.stringify(String(det.web || 8443))},'IsrBox Web')">IsrBox ${escHtml(String(det.web || 8443))}</button>
+      <button type="button" class="fw-chip" onclick="fwFillService('tcp','445','Samba SMB')">SMB 445</button>
+      <button type="button" class="fw-chip" onclick="fwFillService('udp',${JSON.stringify(String(det.wg || 51820))},'WireGuard VPN')">VPN ${escHtml(String(det.wg || 51820))}</button>
+      <button type="button" class="fw-chip" onclick="fwFillService('tcp+udp','53','DNS')">DNS 53</button>
+      <button type="button" class="fw-chip" onclick="fwFillService('tcp','993','IMAPS Mail')">IMAPS 993</button>
+      <button type="button" class="fw-chip" onclick="fwFillService('tcp','587','SMTP Mail')">SMTP 587</button>
+      <button type="button" class="fw-chip" onclick="fwFillService('icmp','','ICMP Ping')">Ping ICMP</button>
+    </div>
+
+    <form id="fw-add-form" onsubmit="handleAdminForm(event, this)" class="act-row" style="gap:7px;flex-wrap:wrap;margin-bottom:12px">
       <input type="hidden" name="sub_action" value="fw_add">
-      <select name="fw_proto" style="width:105px">
+      <input type="hidden" name="fw_chain" value="${escHtml(activeChain)}">
+      <select name="fw_action" style="width:104px">
+        <option value="ACCEPT">✅ ACCEPT</option>
+        <option value="DROP">🚫 DROP</option>
+        <option value="REJECT">⛔ REJECT</option>
+      </select>
+      <select name="fw_proto" style="width:110px" onchange="fwOnProtoChange(this)">
         <option value="tcp">TCP</option>
         <option value="udp">UDP</option>
+        <option value="tcp+udp">TCP+UDP</option>
+        <option value="icmp">ICMP</option>
+        <option value="all">ALL</option>
       </select>
-      <input type="number" name="fw_port" min="1" max="65535" placeholder="${escHtml(t('fw_port_ph'))}" required style="width:145px">
-      <select name="fw_iface" style="width:175px">${ifaceOptions}</select>
-      <input type="text" name="fw_source" placeholder="${escHtml(t('fw_src_ph'))}" style="flex:1;min-width:190px">
-      <button type="submit" class="btn-win">${escHtml(t('fw_add_save'))}</button>
+      <input type="text" name="fw_port" placeholder="${escHtml(fwTri('Port (ex: 8080 or 8000:8080)', 'Port (ex: 8080 ou 8000:8080)', 'Puerto (ej: 8080 o 8000:8080)'))}" required style="width:168px">
+      <select name="fw_iface" style="width:155px">${ifaceOptions}</select>
+      <input type="text" name="fw_source" placeholder="${escHtml(t('fw_src_ph'))}" style="width:168px">
+      <input type="text" name="fw_dest" placeholder="${escHtml(fwTri('Dest CIDR (optional)', 'Dest CIDR (optionnel)', 'Dest CIDR (opcional)'))}" style="width:148px">
+      <input type="text" name="fw_comment" maxlength="64" placeholder="${escHtml(fwTri('Comment (optional)', 'Commentaire (optionnel)', 'Comentario (opcional)'))}" style="flex:1;min-width:145px">
+      <button type="submit" class="btn-win">➕ ${escHtml(t('fw_add_save'))}</button>
     </form>
+
     <table class="win-table">
       <colgroup>
-        <col style="width:5%">
-        <col style="width:10%">
-        <col style="width:8%">
+        <col style="width:4%">
+        <col style="width:9%">
+        <col style="width:7%">
+        <col style="width:9%">
+        <col style="width:15%">
+        <col style="width:31%">
         <col style="width:10%">
         <col style="width:15%">
-        <col style="width:34%">
-        <col style="width:18%">
       </colgroup>
       <thead>
         <tr>
@@ -821,12 +1109,13 @@ function renderFirewallTab(d) {
           <th>Action</th>
           <th>Proto</th>
           <th>Interface</th>
-          <th>Source</th>
+          <th>${escHtml(fwTri('Source / Dest', 'Source / Dest', 'Origen / Dest'))}</th>
           <th>${escHtml(t('fw_col_rule'))}</th>
+          <th>${escHtml(fwTri('Traffic', 'Trafic', 'Tráfico'))}</th>
           <th>Actions</th>
         </tr>
       </thead>
-      <tbody>${rows || `<tr><td colspan="7">${escHtml(t('fw_no_rules'))}</td></tr>`}</tbody>
+      <tbody>${rows || `<tr><td colspan="8">${escHtml(t('fw_no_rules'))}</td></tr>`}</tbody>
     </table>
   </div>`;
 }

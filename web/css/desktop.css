@@ -1122,3 +1122,65 @@ button.submit-btn:hover { background:var(--win-accent-hover); }
   text-align:center; padding:28px; color:var(--win-text); background:var(--win-bg);
 }
 .ff-frame { width:100%; height:100%; border:none; background:#111; }
+
+/* Firewall & Network Cards Panel */
+.nic-grid {
+  display:grid; grid-template-columns:repeat(auto-fill, minmax(255px, 1fr)); gap:10px;
+}
+.nic-card {
+  background:var(--win-layer); border:1px solid var(--win-border); border-radius:10px;
+  padding:11px 12px; display:flex; flex-direction:column; gap:6px;
+  transition:border-color .15s, transform .12s;
+}
+.nic-card:hover { border-color:var(--win-accent); }
+.nic-card.is-default { border-color:rgba(96,205,255,0.45); }
+.nic-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.nic-name { font-weight:700; font-size:.9rem; display:flex; align-items:center; gap:6px; }
+.nic-state {
+  font-size:.69rem; font-weight:700; padding:2px 7px; border-radius:999px;
+  text-transform:uppercase; letter-spacing:.03em;
+}
+.nic-state.up { background:rgba(34,197,94,0.18); color:var(--ok); border:1px solid rgba(34,197,94,0.35); }
+.nic-state.down { background:rgba(239,68,68,0.16); color:var(--danger); border:1px solid rgba(239,68,68,0.32); }
+.nic-state.other { background:var(--input-bg); color:var(--win-muted); border:1px solid var(--win-border); }
+.nic-meta { font-size:.77rem; color:var(--win-muted); display:flex; flex-direction:column; gap:3px; }
+.nic-meta code { color:var(--win-text); font-size:.76rem; }
+.nic-foot {
+  display:flex; align-items:center; justify-content:space-between; gap:6px;
+  margin-top:4px; padding-top:6px; border-top:1px solid var(--win-border); font-size:.73rem; color:var(--win-muted);
+}
+
+.fw-chain-tabs { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-bottom:10px; }
+.fw-chain-tab {
+  display:inline-flex; align-items:center; gap:6px; padding:6px 11px; border-radius:8px;
+  border:1px solid var(--win-border); background:var(--win-layer); color:var(--win-text);
+  font-size:.8rem; font-weight:600; cursor:pointer; transition:all .12s;
+}
+.fw-chain-tab:hover { border-color:var(--win-accent); }
+.fw-chain-tab.active { background:var(--win-sel); border-color:var(--win-accent); color:var(--win-accent); }
+
+.fw-badge {
+  display:inline-block; padding:2px 7px; border-radius:6px; font-size:.72rem; font-weight:700;
+  letter-spacing:.02em;
+}
+.fw-badge.accept { background:rgba(34,197,94,0.18); color:var(--ok); border:1px solid rgba(34,197,94,0.35); }
+.fw-badge.drop { background:rgba(239,68,68,0.18); color:var(--danger); border:1px solid rgba(239,68,68,0.35); }
+.fw-badge.reject { background:rgba(245,158,11,0.18); color:var(--warn); border:1px solid rgba(245,158,11,0.38); }
+.fw-badge.other { background:var(--input-bg); color:var(--win-muted); border:1px solid var(--win-border); }
+
+.fw-presets-bar { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; align-items:center; }
+.fw-chip {
+  padding:4px 9px; border-radius:7px; border:1px solid var(--win-border);
+  background:var(--win-layer); color:var(--win-text); font-size:.74rem; font-weight:600;
+  cursor:pointer; transition:all .12s;
+}
+.fw-chip:hover { border-color:var(--win-accent); color:var(--win-accent); background:var(--win-sel); }
+
+.fw-raw-dump {
+  display:none; margin-top:10px; padding:10px; border-radius:8px;
+  background:var(--input-bg); border:1px solid var(--win-border);
+  font-family:'Cascadia Code',Consolas,monospace; font-size:.75rem;
+  max-height:240px; overflow:auto; white-space:pre; user-select:text; color:var(--win-text);
+}
+.fw-raw-dump.open { display:block; }
+

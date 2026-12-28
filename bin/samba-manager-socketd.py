@@ -12,6 +12,7 @@ spec.loader.exec_module(db_mod)
 # Commands that mutate shared system configuration (smb.conf, iptables, wg0.conf, backups, users/groups)
 MUTATING_CMDS = {
     "--api-fw-add", "--api-fw-edit", "--api-fw-del",
+    "--api-fw-policy", "--api-fw-move", "--api-fw-defaults", "--api-fw-zero",
     "--api-wg-regen", "--api-wg-toggle", "--api-wg-internet", "--api-wg-settings",
     "--api-add-user", "--api-passwd", "--api-user-quota", "--api-del-user",
     "--api-add-group", "--api-group-member", "--api-group-quota", "--api-del-group",

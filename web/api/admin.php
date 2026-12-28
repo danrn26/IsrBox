@@ -14,12 +14,27 @@ function sanitize_username(string $u): string {
 
 function validate_fw_proto(string $proto): ?string {
     $p = strtolower(trim($proto));
-    return in_array($p, ['tcp', 'udp', 'all'], true) ? $p : null;
+    return in_array($p, ['tcp', 'udp', 'tcp+udp', 'icmp', 'all'], true) ? $p : null;
+}
+
+function validate_fw_chain(string $chain): ?string {
+    $c = strtoupper(trim($chain ?: 'INPUT'));
+    return in_array($c, ['INPUT', 'OUTPUT', 'FORWARD'], true) ? $c : null;
+}
+
+function validate_fw_action(string $act): ?string {
+    $a = strtoupper(trim($act ?: 'ACCEPT'));
+    return in_array($a, ['ACCEPT', 'DROP', 'REJECT'], true) ? $a : null;
+}
+
+function validate_fw_comment(string $cmt): string {
+    $clean = preg_replace('/[^a-zA-Z0-9 _.:\/()+-]/', '', trim($cmt)) ?? '';
+    return substr($clean, 0, 64);
 }
 
 function validate_fw_port(string $port, string $proto): ?string {
     $port = trim($port);
-    if ($port === '' && $proto === 'all') {
+    if ($port === '' && in_array($proto, ['all', 'icmp'], true)) {
         return '';
     }
     if (!preg_match('/^(\d{1,5})(?::(\d{1,5}))?$/', $port, $m)) {
@@ -325,19 +340,24 @@ if ($sub === 'add_user') {
     $proto = validate_fw_proto((string)($_POST['fw_proto'] ?? 'tcp'));
     $port = validate_fw_port((string)($_POST['fw_port'] ?? ''), $proto ?? 'tcp');
     $src = validate_fw_source((string)($_POST['fw_source'] ?? ''));
+    $dst = validate_fw_source((string)($_POST['fw_dest'] ?? ''));
     $iface = validate_fw_iface((string)($_POST['fw_iface'] ?? ''));
-    if ($proto === null || $port === null || $src === null || $iface === null) {
-        $msg = 'Invalid firewall rule parameters (protocol, port/range, interface, or IPv4/CIDR source).';
+    $action = validate_fw_action((string)($_POST['fw_action'] ?? 'ACCEPT'));
+    $chain = validate_fw_chain((string)($_POST['fw_chain'] ?? 'INPUT'));
+    $comment = validate_fw_comment((string)($_POST['fw_comment'] ?? ''));
+    if ($proto === null || $port === null || $src === null || $dst === null || $iface === null || $action === null || $chain === null) {
+        $msg = 'Invalid firewall rule parameters (chain, action, protocol, port/range, interface, or IPv4/CIDR).';
     } else {
-        [$rc, $msg] = call_mgr(['--api-fw-add', $proto, $port, $src, $iface]);
+        [$rc, $msg] = call_mgr(['--api-fw-add', $proto, $port, $src, $iface, $action, $chain, $dst, $comment]);
         $okMsg = 'Firewall rule added / Règle pare-feu ajoutée.';
     }
 } elseif ($sub === 'fw_del') {
     $ruleNum = validate_rule_num($_POST['fw_rule_num'] ?? '');
-    if ($ruleNum === null) {
-        $msg = 'Invalid firewall rule number.';
+    $chain = validate_fw_chain((string)($_POST['fw_chain'] ?? 'INPUT'));
+    if ($ruleNum === null || $chain === null) {
+        $msg = 'Invalid firewall rule number or chain.';
     } else {
-        [$rc, $msg] = call_mgr(['--api-fw-del', $ruleNum]);
+        [$rc, $msg] = call_mgr(['--api-fw-del', $ruleNum, $chain]);
         $okMsg = 'Firewall rule deleted / Règle pare-feu supprimée.';
     }
 } elseif ($sub === 'fw_edit') {
@@ -345,12 +365,52 @@ if ($sub === 'add_user') {
     $proto = validate_fw_proto((string)($_POST['fw_proto'] ?? 'tcp'));
     $port = validate_fw_port((string)($_POST['fw_port'] ?? ''), $proto ?? 'tcp');
     $src = validate_fw_source((string)($_POST['fw_source'] ?? ''));
+    $dst = validate_fw_source((string)($_POST['fw_dest'] ?? ''));
     $iface = validate_fw_iface((string)($_POST['fw_iface'] ?? ''));
-    if ($ruleNum === null || $proto === null || $port === null || $src === null || $iface === null) {
+    $action = validate_fw_action((string)($_POST['fw_action'] ?? 'ACCEPT'));
+    $chain = validate_fw_chain((string)($_POST['fw_chain'] ?? 'INPUT'));
+    $comment = validate_fw_comment((string)($_POST['fw_comment'] ?? ''));
+    if ($ruleNum === null || $proto === null || $port === null || $src === null || $dst === null || $iface === null || $action === null || $chain === null) {
         $msg = 'Invalid firewall rule edit parameters.';
     } else {
-        [$rc, $msg] = call_mgr(['--api-fw-edit', $ruleNum, $proto, $port, $src, $iface]);
+        [$rc, $msg] = call_mgr(['--api-fw-edit', $ruleNum, $proto, $port, $src, $iface, $action, $chain, $dst, $comment]);
         $okMsg = 'Firewall rule updated / Règle pare-feu mise à jour.';
+    }
+} elseif ($sub === 'fw_policy') {
+    $chain = validate_fw_chain((string)($_POST['fw_chain'] ?? 'INPUT'));
+    $pol = strtoupper(trim((string)($_POST['fw_policy'] ?? 'ACCEPT')));
+    if ($chain === null || !in_array($pol, ['ACCEPT', 'DROP'], true)) {
+        $msg = 'Invalid chain or policy.';
+    } else {
+        [$rc, $msg] = call_mgr(['--api-fw-policy', $chain, $pol]);
+        $okMsg = "Policy $chain → $pol";
+    }
+} elseif ($sub === 'fw_move') {
+    $chain = validate_fw_chain((string)($_POST['fw_chain'] ?? 'INPUT'));
+    $ruleNum = validate_rule_num($_POST['fw_rule_num'] ?? '');
+    $dir = strtolower(trim((string)($_POST['fw_dir'] ?? 'up')));
+    if ($chain === null || $ruleNum === null || !in_array($dir, ['up', 'down'], true)) {
+        $msg = 'Invalid move rule parameters.';
+    } else {
+        [$rc, $msg] = call_mgr(['--api-fw-move', $chain, $ruleNum, $dir]);
+        $okMsg = 'Rule order updated / Ordre mis à jour.';
+    }
+} elseif ($sub === 'fw_defaults') {
+    $prof = strtolower(trim((string)($_POST['fw_profile'] ?? 'standard')));
+    if (!in_array($prof, ['standard', 'strict', 'open'], true)) {
+        $msg = 'Invalid firewall default profile.';
+    } else {
+        [$rc, $msg] = call_mgr(['--api-fw-defaults', $prof]);
+        $okMsg = 'IsrBox default firewall rules applied / Règles par défaut IsrBox appliquées.';
+    }
+} elseif ($sub === 'fw_zero') {
+    $chainRaw = trim((string)($_POST['fw_chain'] ?? ''));
+    $chain = $chainRaw === '' ? '' : validate_fw_chain($chainRaw);
+    if ($chain === null) {
+        $msg = 'Invalid chain.';
+    } else {
+        [$rc, $msg] = call_mgr($chain === '' ? ['--api-fw-zero'] : ['--api-fw-zero', $chain]);
+        $okMsg = 'Counters reset / Compteurs remis à zéro.';
     }
 } elseif ($sub === 'check_update') {
     [$rc, $out] = call_mgr(['--api-check-update']);

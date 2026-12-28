@@ -1904,6 +1904,202 @@ def api_set_data_dir(conn, new_raw_dir, move_flag):
 
 import subprocess as _sp
 
+def _fw_detect_web_port():
+    try:
+        p = Path("/etc/apache2/sites-available/samba-manager.conf")
+        if p.is_file():
+            m = re.search(r"<VirtualHost\s+\*:(\d+)>", p.read_text(encoding="utf-8", errors="ignore"))
+            if m:
+                port = int(m.group(1))
+                if 1 <= port <= 65535:
+                    return port
+    except Exception:
+        pass
+    return 8443
+
+
+def _fw_detect_ssh_port():
+    try:
+        for cfg in [Path("/etc/ssh/sshd_config"), *sorted(Path("/etc/ssh/sshd_config.d").glob("*.conf") if Path("/etc/ssh/sshd_config.d").is_dir() else [])]:
+            if cfg.is_file():
+                for line in cfg.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    m = re.match(r"^\s*Port\s+(\d+)\b", line)
+                    if m:
+                        port = int(m.group(1))
+                        if 1 <= port <= 65535:
+                            return port
+    except Exception:
+        pass
+    return 22
+
+
+def _fw_detect_wg_port(conn=None):
+    if conn is not None:
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT listen_port FROM wg_settings LIMIT 1")
+                row = cur.fetchone()
+                if row and row.get("listen_port"):
+                    return int(row["listen_port"])
+        except Exception:
+            pass
+    try:
+        cfg = Path("/etc/wireguard/wg0.conf")
+        if cfg.is_file():
+            m = re.search(r"^\s*ListenPort\s*=\s*(\d+)", cfg.read_text(encoding="utf-8", errors="ignore"), re.MULTILINE)
+            if m:
+                return int(m.group(1))
+    except Exception:
+        pass
+    return 51820
+
+
+def _fw_get_network_cards():
+    cards = []
+    default_routes = {}
+    try:
+        r_rt = run(["ip", "-4", "route", "show", "default"])
+        if r_rt.returncode == 0:
+            for line in (r_rt.stdout or "").splitlines():
+                m_dev = re.search(r"\bdev\s+([^\s]+)", line)
+                m_via = re.search(r"\bvia\s+([^\s]+)", line)
+                if m_dev:
+                    default_routes[m_dev.group(1)] = m_via.group(1) if m_via else "direct"
+    except Exception:
+        pass
+
+    ip_map = {}
+    try:
+        r_addr = run(["ip", "-j", "addr", "show"])
+        if r_addr.returncode == 0 and r_addr.stdout.strip():
+            data = json.loads(r_addr.stdout)
+            for item in data:
+                ifname = item.get("ifname", "")
+                if not ifname:
+                    continue
+                v4, v6 = [], []
+                for ai in item.get("addr_info", []):
+                    fam = ai.get("family")
+                    loc = ai.get("local", "")
+                    pfx = ai.get("prefixlen", "")
+                    if loc:
+                        s = f"{loc}/{pfx}" if pfx != "" else loc
+                        if fam == "inet":
+                            v4.append(s)
+                        elif fam == "inet6":
+                            v6.append(s)
+                ip_map[ifname] = {
+                    "state": (item.get("operstate") or "UNKNOWN").upper(),
+                    "mac": item.get("address") or "",
+                    "mtu": int(item.get("mtu") or 0),
+                    "ipv4": v4,
+                    "ipv6": v6,
+                    "flags": item.get("flags") or [],
+                    "link_type": item.get("link_type") or "",
+                }
+    except Exception:
+        pass
+
+    if not ip_map:
+        try:
+            r_ip = run(["ip", "-o", "addr", "show"])
+            for line in (r_ip.stdout or "").splitlines():
+                parts = line.split()
+                if len(parts) >= 4:
+                    ifname = parts[1].rstrip(":")
+                    entry = ip_map.setdefault(ifname, {"state": "UNKNOWN", "mac": "", "mtu": 0, "ipv4": [], "ipv6": [], "flags": [], "link_type": ""})
+                    if parts[2] == "inet":
+                        entry["ipv4"].append(parts[3])
+                    elif parts[2] == "inet6":
+                        entry["ipv6"].append(parts[3])
+        except Exception:
+            pass
+
+    sys_net = Path("/sys/class/net")
+    all_names = sorted(set(ip_map.keys()) | (set(os.listdir(sys_net)) if sys_net.is_dir() else set()))
+
+    def _read_sys(path, default=""):
+        try:
+            return Path(path).read_text(encoding="utf-8", errors="ignore").strip()
+        except Exception:
+            return default
+
+    for name in all_names:
+        if not name:
+            continue
+        info = ip_map.get(name, {"state": "UNKNOWN", "mac": "", "mtu": 0, "ipv4": [], "ipv6": [], "flags": [], "link_type": ""})
+        ndir = sys_net / name
+        state = info["state"]
+        if state == "UNKNOWN" and ndir.is_dir():
+            st_raw = _read_sys(ndir / "operstate", "unknown").upper()
+            if st_raw:
+                state = st_raw
+        if name == "lo" and "UP" in info.get("flags", []):
+            state = "UP"
+        mac = info["mac"] or _read_sys(ndir / "address", "")
+        mtu = info["mtu"]
+        if not mtu:
+            try:
+                mtu = int(_read_sys(ndir / "mtu", "0") or 0)
+            except ValueError:
+                mtu = 0
+        speed_mbps = 0
+        try:
+            sp = int(_read_sys(ndir / "speed", "-1") or -1)
+            if sp > 0:
+                speed_mbps = sp
+        except ValueError:
+            pass
+        rx_bytes = int(_read_sys(ndir / "statistics/rx_bytes", "0") or 0) if ndir.is_dir() else 0
+        tx_bytes = int(_read_sys(ndir / "statistics/tx_bytes", "0") or 0) if ndir.is_dir() else 0
+        rx_pkts = int(_read_sys(ndir / "statistics/rx_packets", "0") or 0) if ndir.is_dir() else 0
+        tx_pkts = int(_read_sys(ndir / "statistics/tx_packets", "0") or 0) if ndir.is_dir() else 0
+
+        if name == "lo":
+            kind = "loopback"
+        elif name.startswith("wg"):
+            kind = "vpn"
+        elif (ndir / "wireless").is_dir() or name.startswith(("wl", "wlan")):
+            kind = "wifi"
+        elif (ndir / "bridge").is_dir() or name.startswith(("br", "docker", "virbr", "vmbr")):
+            kind = "bridge"
+        elif name.startswith(("tun", "tap", "veth")):
+            kind = "virtual"
+        else:
+            kind = "ethernet"
+
+        driver = ""
+        try:
+            drv_link = ndir / "device/driver"
+            if drv_link.exists():
+                driver = os.path.basename(os.path.realpath(drv_link))
+        except Exception:
+            pass
+
+        cards.append({
+            "name": name,
+            "kind": kind,
+            "state": state,
+            "mac": mac if mac != "00:00:00:00:00:00" else "",
+            "mtu": mtu,
+            "speed_mbps": speed_mbps,
+            "driver": driver,
+            "ipv4": info["ipv4"],
+            "ipv6": info["ipv6"][:2],
+            "is_default": name in default_routes,
+            "gateway": default_routes.get(name, ""),
+            "rx_bytes": rx_bytes,
+            "tx_bytes": tx_bytes,
+            "rx_packets": rx_pkts,
+            "tx_packets": tx_pkts,
+        })
+
+    # Order: default route first, then physical/ethernet/wifi, then VPN, bridges, loopback last
+    order_rank = {"ethernet": 1, "wifi": 2, "vpn": 3, "bridge": 4, "virtual": 5, "loopback": 6}
+    cards.sort(key=lambda c: (0 if c["is_default"] else 1, order_rank.get(c["kind"], 9), c["name"]))
+    return cards
+
+
 def _fw_detect_interfaces():
     found = set()
     try:
@@ -1947,7 +2143,7 @@ def _fw_detect_interfaces():
     try:
         r_save = run(["iptables-save"])
         if r_save.returncode == 0 and r_save.stdout:
-            for m in re.finditer(r"(?:-i|--in-interface)\s+([^\s]+)", r_save.stdout):
+            for m in re.finditer(r"(?:-i|--in-interface|-o|--out-interface)\s+([^\s]+)", r_save.stdout):
                 val = m.group(1).strip()
                 if val and val != "+" and val != "lo":
                     found.add(val)
@@ -1956,34 +2152,97 @@ def _fw_detect_interfaces():
     return sorted(x for x in found if x and x != "lo")
 
 
-def _fw_list_rules():
-    res = _sp.run(["iptables", "-L", "INPUT", "-v", "-n", "--line-numbers"], capture_output=True, text=True, check=False)
-    pol = "DROP"
+def _fw_parse_chain(chain_name):
+    res = _sp.run(["iptables", "-L", chain_name, "-v", "-n", "--line-numbers"], capture_output=True, text=True, check=False)
+    pol = "ACCEPT"
+    pol_pkts = "0"
+    pol_bytes = "0"
     rules = []
     for line in (res.stdout or "").splitlines():
-        if line.startswith("Chain INPUT (policy "):
-            pol = line.split("policy ", 1)[1].split(")", 1)[0].strip()
+        m_ch = re.match(r"^Chain\s+\S+\s+\(policy\s+(\S+)\s+(\S+)\s+packets,\s+(\S+)\s+bytes\)", line)
+        if m_ch:
+            pol = m_ch.group(1)
+            pol_pkts = m_ch.group(2)
+            pol_bytes = m_ch.group(3)
+        elif line.startswith(f"Chain {chain_name} (policy "):
+            pol = line.split("policy ", 1)[1].split(")", 1)[0].split()[0].strip()
         elif line and line[0].isdigit():
-            parts = line.split()
+            parts = line.split(None, 9)
             if len(parts) >= 10:
+                extra = parts[9]
+                m_cmt = re.search(r"/\*\s*(.*?)\s*\*/", extra)
+                comment = m_cmt.group(1).strip() if m_cmt else ""
+                m_port = re.search(r"dpts?:(\d+(?::\d+)?)|dports\s+([0-9,:]+)", extra)
+                port_s = (m_port.group(1) or m_port.group(2)) if m_port else ""
+                in_if = parts[6]
+                out_if = parts[7]
                 rules.append({
                     "num": parts[0],
+                    "pkts": parts[1],
+                    "bytes": parts[2],
                     "target": parts[3],
                     "prot": parts[4],
-                    "iface": parts[6],
+                    "iface": out_if if chain_name == "OUTPUT" else in_if,
+                    "in_iface": in_if,
+                    "out_iface": out_if,
                     "src": parts[8],
+                    "dst": extra.split()[0] if extra.split() else "0.0.0.0/0",
+                    "port": port_s,
+                    "comment": comment,
+                    "extra": " ".join(extra.split()[1:]) if len(extra.split()) > 1 else "",
                     "raw": line,
                 })
             elif len(parts) >= 5:
                 rules.append({
                     "num": parts[0],
+                    "pkts": "0",
+                    "bytes": "0",
                     "target": parts[1],
                     "prot": parts[2],
                     "iface": "*",
+                    "in_iface": "*",
+                    "out_iface": "*",
                     "src": parts[4],
+                    "dst": "0.0.0.0/0",
+                    "port": "",
+                    "comment": "",
+                    "extra": "",
                     "raw": line,
                 })
-    return {"policy": pol, "rules": rules, "interfaces": _fw_detect_interfaces()}
+    return {"policy": pol, "pkts": pol_pkts, "bytes": pol_bytes, "rules": rules}
+
+
+def _fw_list_rules(conn=None):
+    chains = {
+        "INPUT": _fw_parse_chain("INPUT"),
+        "OUTPUT": _fw_parse_chain("OUTPUT"),
+        "FORWARD": _fw_parse_chain("FORWARD"),
+    }
+    inp = chains["INPUT"]
+    web_port = _fw_detect_web_port()
+    ssh_port = _fw_detect_ssh_port()
+    wg_port = _fw_detect_wg_port(conn)
+    raw_dump = ""
+    try:
+        r_sv = run(["iptables-save"])
+        if r_sv.returncode == 0:
+            raw_dump = r_sv.stdout or ""
+    except Exception:
+        pass
+    return {
+        "policy": inp["policy"],
+        "rules": inp["rules"],
+        "chains": chains,
+        "interfaces": _fw_detect_interfaces(),
+        "network_cards": _fw_get_network_cards(),
+        "detected_ports": {
+            "web": web_port,
+            "ssh": ssh_port,
+            "wg": wg_port,
+            "smb": [445, 139],
+        },
+        "iptables_save": raw_dump,
+    }
 
 
 def _fw_save():
@@ -1996,17 +2255,38 @@ def _fw_save():
         os.replace(tmp_path, Path("/etc/iptables/rules.v4"))
 
 
-def _validate_fw_rule_params(proto, port, src_ip, iface=""):
+def _validate_fw_chain(chain):
+    c = (chain or "INPUT").strip().upper()
+    if c not in ("INPUT", "OUTPUT", "FORWARD"):
+        raise ValueError("Invalid firewall chain (expected INPUT, OUTPUT, or FORWARD).")
+    return c
+
+
+def _validate_fw_action(action):
+    a = (action or "ACCEPT").strip().upper()
+    if a not in ("ACCEPT", "DROP", "REJECT"):
+        raise ValueError("Invalid firewall action (expected ACCEPT, DROP, or REJECT).")
+    return a
+
+
+def _validate_fw_comment(comment):
+    c = re.sub(r"[^a-zA-Z0-9 _.:/()+-]", "", (comment or "").strip())
+    return c[:64]
+
+
+def _validate_fw_rule_params(proto, port, src_ip, iface="", action="ACCEPT", chain="INPUT", dst_ip="", comment=""):
+    ch = _validate_fw_chain(chain)
+    act = _validate_fw_action(action)
     p = (proto or "tcp").strip().lower()
-    if p not in ("tcp", "udp", "all"):
-        raise ValueError("Invalid firewall protocol (expected tcp, udp, or all).")
+    if p not in ("tcp", "udp", "tcp+udp", "icmp", "all"):
+        raise ValueError("Invalid firewall protocol (expected tcp, udp, tcp+udp, icmp, or all).")
     port_s = (port or "").strip()
     if port_s == "":
-        if p != "all":
+        if p in ("tcp", "udp", "tcp+udp"):
             raise ValueError("Port is required for tcp/udp rules.")
     else:
-        if p == "all":
-            raise ValueError("Port cannot be set when protocol is 'all'.")
+        if p in ("all", "icmp"):
+            raise ValueError("Port cannot be set when protocol is 'all' or 'icmp'.")
         m = re.match(r"^(\d{1,5})(?::(\d{1,5}))?$", port_s)
         if not m:
             raise ValueError("Invalid port or port range.")
@@ -2020,33 +2300,167 @@ def _validate_fw_rule_params(proto, port, src_ip, iface=""):
             port_s = f"{p1}:{p2}"
         else:
             port_s = str(p1)
-    src_s = (src_ip or "").strip()
-    if src_s in ("", "any", "0.0.0.0/0"):
-        src_s = ""
-    else:
+
+    def _norm_ip(raw, label):
+        s = (raw or "").strip()
+        if s in ("", "any", "0.0.0.0/0"):
+            return ""
         try:
-            net = ipaddress.IPv4Network(src_s, strict=False)
-            src_s = str(net) if "/" in src_s else str(net.network_address)
+            net = ipaddress.IPv4Network(s, strict=False)
+            return str(net) if "/" in s else str(net.network_address)
         except ValueError:
-            raise ValueError("Invalid IPv4/CIDR source address.")
+            raise ValueError(f"Invalid IPv4/CIDR {label} address.")
+
+    src_s = _norm_ip(src_ip, "source")
+    dst_s = _norm_ip(dst_ip, "destination")
     if_s = (iface or "").strip()
     if if_s in ("", "*"):
         if_s = ""
     elif not re.match(r"^[a-zA-Z0-9_.-]{1,32}$", if_s):
         raise ValueError("Invalid network interface name.")
-    return p, port_s, src_s, if_s
+    cmt = _validate_fw_comment(comment)
+    return p, port_s, src_s, if_s, act, ch, dst_s, cmt
 
 
-def _build_fw_rule_spec(proto, port, src_ip, iface):
+def _build_fw_rule_spec(proto, port, src_ip, iface, action="ACCEPT", chain="INPUT", dst_ip="", comment=""):
     spec = ["-p", proto]
     if port and proto in ("tcp", "udp"):
         spec += ["--dport", port]
     if iface:
-        spec += ["-i", iface]
+        spec += ["-o" if chain == "OUTPUT" else "-i", iface]
     if src_ip:
         spec += ["-s", src_ip]
-    spec += ["-j", "ACCEPT"]
+    if dst_ip:
+        spec += ["-d", dst_ip]
+    if comment:
+        spec += ["-m", "comment", "--comment", comment]
+    spec += ["-j", action]
     return spec
+
+
+def _fw_is_protected_rule(chain, raw_line):
+    if chain != "INPUT":
+        return False
+    ssh_p = _fw_detect_ssh_port()
+    web_p = _fw_detect_web_port()
+    for p in {22, ssh_p, web_p}:
+        if re.search(rf"\bdpt:{p}\b", raw_line) or re.search(rf"\bdports\s+[^\s]*\b{p}\b", raw_line):
+            return True
+    return False
+
+
+def _fw_ensure_rule(chain, spec):
+    chk = run(["iptables", "-C", chain] + spec)
+    if chk.returncode != 0:
+        r = run(["iptables", "-A", chain] + spec)
+        if r.returncode != 0:
+            raise RuntimeError((r.stderr or r.stdout or "iptables error").strip())
+
+
+def _fw_apply_defaults(conn, profile="standard"):
+    prof = (profile or "standard").strip().lower()
+    if prof not in ("standard", "strict", "open"):
+        raise ValueError("Invalid firewall default profile (expected standard, strict, or open).")
+
+    web_port = _fw_detect_web_port()
+    ssh_port = _fw_detect_ssh_port()
+    wg_port = _fw_detect_wg_port(conn)
+
+    # Switch INPUT policy to ACCEPT first so flushing never disconnects active admin session
+    run(["iptables", "-P", "INPUT", "ACCEPT"])
+    run(["iptables", "-P", "OUTPUT", "ACCEPT"])
+    run(["iptables", "-F", "INPUT"])
+
+    if prof == "open":
+        _fw_save()
+        log_audit(conn, "FW_DEFAULTS", "open", "Reset INPUT firewall to ACCEPT all")
+        return {"profile": "open", "web_port": web_port, "ssh_port": ssh_port, "wg_port": wg_port}
+
+    # Core stateful & loopback rules (required for Firefox/noVNC, MariaDB, Mail, apt, updates)
+    _fw_ensure_rule("INPUT", ["-i", "lo", "-m", "comment", "--comment", "IsrBox Loopback", "-j", "ACCEPT"])
+    _fw_ensure_rule("INPUT", ["-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED", "-m", "comment", "--comment", "Established connections", "-j", "ACCEPT"])
+
+    # Essential management & Web UI ports (never lock out!)
+    _fw_ensure_rule("INPUT", ["-p", "tcp", "--dport", str(ssh_port), "-m", "comment", "--comment", "SSH Admin", "-j", "ACCEPT"])
+    if ssh_port != 22:
+        _fw_ensure_rule("INPUT", ["-p", "tcp", "--dport", "22", "-m", "comment", "--comment", "SSH Fallback", "-j", "ACCEPT"])
+    _fw_ensure_rule("INPUT", ["-p", "tcp", "--dport", str(web_port), "-m", "comment", "--comment", "IsrBox Web HTTPS", "-j", "ACCEPT"])
+
+    # WireGuard VPN endpoint + tunnel interface
+    _fw_ensure_rule("INPUT", ["-p", "udp", "--dport", str(wg_port), "-m", "comment", "--comment", "WireGuard VPN", "-j", "ACCEPT"])
+    _fw_ensure_rule("INPUT", ["-i", "wg0", "-m", "comment", "--comment", "WireGuard Tunnel", "-j", "ACCEPT"])
+
+    # Samba SMB shares
+    if prof == "strict":
+        for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"):
+            _fw_ensure_rule("INPUT", ["-p", "tcp", "--dport", "445", "-s", cidr, "-m", "comment", "--comment", "Samba SMB LAN", "-j", "ACCEPT"])
+            _fw_ensure_rule("INPUT", ["-p", "tcp", "--dport", "139", "-s", cidr, "-m", "comment", "--comment", "Samba NetBIOS LAN", "-j", "ACCEPT"])
+    else:
+        _fw_ensure_rule("INPUT", ["-p", "tcp", "--dport", "445", "-m", "comment", "--comment", "Samba SMB", "-j", "ACCEPT"])
+        _fw_ensure_rule("INPUT", ["-p", "tcp", "--dport", "139", "-m", "comment", "--comment", "Samba NetBIOS", "-j", "ACCEPT"])
+        _fw_ensure_rule("INPUT", ["-p", "udp", "--dport", "137:138", "-m", "comment", "--comment", "Samba Discovery", "-j", "ACCEPT"])
+
+    # ICMP Ping
+    _fw_ensure_rule("INPUT", ["-p", "icmp", "--icmp-type", "echo-request", "-m", "comment", "--comment", "ICMP Ping", "-j", "ACCEPT"])
+
+    # Now safely lock default INPUT policy to DROP
+    r_pol = run(["iptables", "-P", "INPUT", "DROP"])
+    if r_pol.returncode != 0:
+        raise RuntimeError((r_pol.stderr or r_pol.stdout or "iptables policy error").strip())
+
+    try:
+        sync_wg_internet_firewall(conn)
+    except Exception:
+        pass
+
+    _fw_save()
+    log_audit(conn, "FW_DEFAULTS", prof, f"Applied IsrBox {prof} firewall defaults (Web:{web_port}, SSH:{ssh_port}, WG:{wg_port})")
+    return {"profile": prof, "web_port": web_port, "ssh_port": ssh_port, "wg_port": wg_port}
+
+
+def _fw_set_policy(conn, chain, policy):
+    ch = _validate_fw_chain(chain)
+    pol = (policy or "ACCEPT").strip().upper()
+    if pol not in ("ACCEPT", "DROP"):
+        raise ValueError("Invalid chain policy (expected ACCEPT or DROP).")
+    if ch == "INPUT" and pol == "DROP":
+        # Anti-lockout safety: guarantee loopback, established, SSH & Web UI before DROP
+        web_port = _fw_detect_web_port()
+        ssh_port = _fw_detect_ssh_port()
+        _fw_ensure_rule("INPUT", ["-i", "lo", "-m", "comment", "--comment", "IsrBox Loopback", "-j", "ACCEPT"])
+        _fw_ensure_rule("INPUT", ["-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED", "-m", "comment", "--comment", "Established connections", "-j", "ACCEPT"])
+        _fw_ensure_rule("INPUT", ["-p", "tcp", "--dport", str(ssh_port), "-m", "comment", "--comment", "SSH Admin", "-j", "ACCEPT"])
+        _fw_ensure_rule("INPUT", ["-p", "tcp", "--dport", str(web_port), "-m", "comment", "--comment", "IsrBox Web HTTPS", "-j", "ACCEPT"])
+    r = run(["iptables", "-P", ch, pol])
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or r.stdout or "iptables policy error").strip())
+    _fw_save()
+    log_audit(conn, "FW_POLICY", ch, f"Policy set to {pol}")
+
+
+def _fw_move_rule(chain, rule_num, direction):
+    ch = _validate_fw_chain(chain)
+    idx = int(rule_num)
+    if idx < 1:
+        raise ValueError("Invalid rule number.")
+    target_idx = idx - 1 if direction == "up" else idx + 1
+    r_s = run(["iptables", "-S", ch])
+    if r_s.returncode != 0:
+        raise RuntimeError((r_s.stderr or r_s.stdout or "iptables error").strip())
+    rule_lines = [ln for ln in (r_s.stdout or "").splitlines() if ln.startswith(f"-A {ch} ")]
+    if idx > len(rule_lines) or target_idx < 1 or target_idx > len(rule_lines):
+        return
+    import shlex
+    raw_spec = shlex.split(rule_lines[idx - 1])[2:]
+    r_del = run(["iptables", "-D", ch, str(idx)])
+    if r_del.returncode != 0:
+        raise RuntimeError((r_del.stderr or r_del.stdout or "iptables delete error").strip())
+    r_ins = run(["iptables", "-I", ch, str(target_idx)] + raw_spec)
+    if r_ins.returncode != 0:
+        # Roll back to original slot on error
+        run(["iptables", "-I", ch, str(idx)] + raw_spec)
+        raise RuntimeError((r_ins.stderr or r_ins.stdout or "iptables insert error").strip())
+    _fw_save()
 
 
 def get_system_monitoring(conn=None):
@@ -2314,7 +2728,7 @@ def api_status(conn):
         "backups": backups,
         "logs": db_logs,
         "monitoring": get_system_monitoring(conn=conn),
-        "firewall": _fw_list_rules()
+        "firewall": _fw_list_rules(conn)
     }
 
 def dispatch_command(argv, conn):
@@ -2325,12 +2739,28 @@ def dispatch_command(argv, conn):
         port_raw = argv[3] if len(argv) > 3 else ""
         src_raw = argv[4] if len(argv) > 4 else ""
         iface_raw = argv[5] if len(argv) > 5 else ""
-        proto, port, src_ip, iface = _validate_fw_rule_params(proto_raw, port_raw, src_raw, iface_raw)
-        cmd_fw = ["iptables", "-I", "INPUT", "3"] + _build_fw_rule_spec(proto, port, src_ip, iface)
-        r = run(cmd_fw)
-        if r.returncode != 0:
-            raise RuntimeError((r.stderr or r.stdout or "iptables error").strip())
+        action_raw = argv[6] if len(argv) > 6 else "ACCEPT"
+        chain_raw = argv[7] if len(argv) > 7 else "INPUT"
+        dst_raw = argv[8] if len(argv) > 8 else ""
+        comment_raw = argv[9] if len(argv) > 9 else ""
+        proto, port, src_ip, iface, action, chain, dst_ip, comment = _validate_fw_rule_params(
+            proto_raw, port_raw, src_raw, iface_raw, action_raw, chain_raw, dst_raw, comment_raw
+        )
+        protos = ["tcp", "udp"] if proto == "tcp+udp" else [proto]
+        cur_count = len(_fw_parse_chain(chain).get("rules", []))
+        for p_one in protos:
+            spec = _build_fw_rule_spec(p_one, port, src_ip, iface, action, chain, dst_ip, comment)
+            if action in ("DROP", "REJECT") and chain == "INPUT" and cur_count >= 2:
+                ins_pos = str(min(3, cur_count + 1))
+                cmd_fw = ["iptables", "-I", chain, ins_pos] + spec
+            else:
+                cmd_fw = ["iptables", "-A", chain] + spec
+            r = run(cmd_fw)
+            if r.returncode != 0:
+                raise RuntimeError((r.stderr or r.stdout or "iptables error").strip())
+            cur_count += 1
         _fw_save()
+        log_audit(conn, "FW_ADD", f"{chain}:{action}", f"{proto} {port or '*'} if={iface or '*'} src={src_ip or '*'} {comment}".strip())
         return "OK"
 
     if cmd == "--api-fw-edit":
@@ -2339,33 +2769,79 @@ def dispatch_command(argv, conn):
         port_raw = argv[4] if len(argv) > 4 else ""
         src_raw = argv[5] if len(argv) > 5 else ""
         iface_raw = argv[6] if len(argv) > 6 else ""
+        action_raw = argv[7] if len(argv) > 7 else "ACCEPT"
+        chain_raw = argv[8] if len(argv) > 8 else "INPUT"
+        dst_raw = argv[9] if len(argv) > 9 else ""
+        comment_raw = argv[10] if len(argv) > 10 else ""
         if not fw_num.isdigit() or int(fw_num) < 1:
             raise RuntimeError("Invalid rule number for fw-edit")
-        proto, port, src_ip, iface = _validate_fw_rule_params(proto_raw, port_raw, src_raw, iface_raw)
-        rules_now = _fw_list_rules().get("rules", [])
+        proto, port, src_ip, iface, action, chain, dst_ip, comment = _validate_fw_rule_params(
+            proto_raw, port_raw, src_raw, iface_raw, action_raw, chain_raw, dst_raw, comment_raw
+        )
+        if proto == "tcp+udp":
+            proto = "tcp"
+        rules_now = _fw_parse_chain(chain).get("rules", [])
         line_txt = next((x["raw"] for x in rules_now if x["num"] == fw_num), "")
         if not line_txt:
             raise RuntimeError("Firewall rule not found")
-        if re.search(r"\bdpt:22\b", line_txt) or re.search(r"\bdports\s+[^\s]*\b22\b", line_txt):
-            raise RuntimeError("Refusing to edit SSH port 22 rule")
-        cmd_fw = ["iptables", "-R", "INPUT", fw_num] + _build_fw_rule_spec(proto, port, src_ip, iface)
+        if _fw_is_protected_rule(chain, line_txt):
+            raise RuntimeError("Refusing to edit protected SSH or IsrBox Web UI rule")
+        cmd_fw = ["iptables", "-R", chain, fw_num] + _build_fw_rule_spec(proto, port, src_ip, iface, action, chain, dst_ip, comment)
         r_rep = run(cmd_fw)
         if r_rep.returncode != 0:
             raise RuntimeError((r_rep.stderr or r_rep.stdout or "iptables error").strip())
         _fw_save()
+        log_audit(conn, "FW_EDIT", f"{chain}#{fw_num}", f"{action} {proto} {port or '*'}")
         return "OK"
 
     if cmd == "--api-fw-del":
         fw_rule_num = argv[2] if len(argv) > 2 else ""
+        chain_raw = argv[3] if len(argv) > 3 else "INPUT"
+        chain = _validate_fw_chain(chain_raw)
         if not fw_rule_num.isdigit() or int(fw_rule_num) < 1:
             raise RuntimeError("Invalid rule number")
-        line_txt = next((x["raw"] for x in _fw_list_rules()["rules"] if x["num"] == fw_rule_num), "")
-        if re.search(r"\bdpt:22\b", line_txt) or re.search(r"\bdports\s+[^\s]*\b22\b", line_txt):
-            raise RuntimeError("Refusing to delete SSH port 22 rule")
-        r = run(["iptables", "-D", "INPUT", fw_rule_num])
+        chain_data = _fw_parse_chain(chain)
+        line_txt = next((x["raw"] for x in chain_data["rules"] if x["num"] == fw_rule_num), "")
+        if not line_txt:
+            raise RuntimeError("Firewall rule not found")
+        if chain == "INPUT" and chain_data.get("policy") == "DROP" and _fw_is_protected_rule(chain, line_txt):
+            raise RuntimeError("Refusing to delete protected SSH or IsrBox Web UI rule while INPUT policy is DROP")
+        r = run(["iptables", "-D", chain, fw_rule_num])
         if r.returncode != 0:
             raise RuntimeError((r.stderr or r.stdout or "iptables error").strip())
         _fw_save()
+        log_audit(conn, "FW_DEL", f"{chain}#{fw_rule_num}", "Rule deleted")
+        return "OK"
+
+    if cmd == "--api-fw-policy":
+        chain = argv[2] if len(argv) > 2 else "INPUT"
+        policy = argv[3] if len(argv) > 3 else "ACCEPT"
+        _fw_set_policy(conn, chain, policy)
+        return "OK"
+
+    if cmd == "--api-fw-move":
+        chain = argv[2] if len(argv) > 2 else "INPUT"
+        rule_num = argv[3] if len(argv) > 3 else ""
+        direction = (argv[4] if len(argv) > 4 else "up").strip().lower()
+        if not rule_num.isdigit() or direction not in ("up", "down"):
+            raise RuntimeError("Invalid move parameters")
+        _fw_move_rule(chain, rule_num, direction)
+        return "OK"
+
+    if cmd == "--api-fw-defaults":
+        profile = argv[2] if len(argv) > 2 else "standard"
+        res_def = _fw_apply_defaults(conn, profile)
+        return json.dumps(res_def)
+
+    if cmd == "--api-fw-zero":
+        chain_raw = argv[2] if len(argv) > 2 else ""
+        if chain_raw:
+            ch = _validate_fw_chain(chain_raw)
+            r = run(["iptables", "-Z", ch])
+        else:
+            r = run(["iptables", "-Z"])
+        if r.returncode != 0:
+            raise RuntimeError((r.stderr or r.stdout or "iptables error").strip())
         return "OK"
 
     ensure_schema(conn)
