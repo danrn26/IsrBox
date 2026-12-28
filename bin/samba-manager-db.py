@@ -134,7 +134,7 @@ def api_do_update(conn):
     run(["chown", "-R", "www-data:www-data", f"{APP_DIR}/web"])
     if os.path.isdir(UPLOAD_TMP_DIR):
         run(["chown", "-R", "www-data:www-data", UPLOAD_TMP_DIR])
-    for pyf in ("samba-manager-db.py", "samba-manager-socketd.py"):
+    for pyf in ("samba-manager-db.py", "samba-manager-socketd.py", "firefox_manager.py"):
         fp = os.path.join(BIN_DIR, pyf)
         if os.path.isfile(fp):
             os.chmod(fp, 0o750)

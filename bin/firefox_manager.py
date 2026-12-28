@@ -48,13 +48,22 @@ OPENBOX_RC_XML = """<?xml version="1.0" encoding="UTF-8"?>
 </openbox_config>
 """
 
-APACHE_PROXY_MARKER = "# IsrBox Firefox noVNC Proxy"
-APACHE_PROXY_BLOCK = f"""    {APACHE_PROXY_MARKER}
-    ProxyPreserveHost On
-    ProxyPass /firefox-vnc/websockify ws://127.0.0.1:{WEBSOCKIFY_PORT}/websockify
-    ProxyPassReverse /firefox-vnc/websockify ws://127.0.0.1:{WEBSOCKIFY_PORT}/websockify
-    ProxyPass /firefox-vnc/ http://127.0.0.1:{WEBSOCKIFY_PORT}/
+APACHE_PROXY_MARKER_V2 = "# IsrBox Firefox noVNC Proxy v2"
+APACHE_PROXY_END_MARKER = "# End IsrBox Firefox noVNC Proxy"
+APACHE_PROXY_BLOCK = f"""    {APACHE_PROXY_MARKER_V2}
+    ProxyTimeout 3600
+    ProxyPass /firefox-vnc/ http://127.0.0.1:{WEBSOCKIFY_PORT}/ upgrade=websocket nocanon
     ProxyPassReverse /firefox-vnc/ http://127.0.0.1:{WEBSOCKIFY_PORT}/
+    {APACHE_PROXY_END_MARKER}
+"""
+APACHE_PROXY_BLOCK_LEGACY = f"""    {APACHE_PROXY_MARKER_V2}
+    ProxyTimeout 3600
+    RewriteEngine On
+    RewriteCond %{{HTTP:Upgrade}} =websocket [NC]
+    RewriteRule ^/firefox-vnc/(.*)$ ws://127.0.0.1:{WEBSOCKIFY_PORT}/$1 [P,L]
+    ProxyPass /firefox-vnc/ http://127.0.0.1:{WEBSOCKIFY_PORT}/ nocanon
+    ProxyPassReverse /firefox-vnc/ http://127.0.0.1:{WEBSOCKIFY_PORT}/
+    {APACHE_PROXY_END_MARKER}
 """
 
 
@@ -180,13 +189,38 @@ def _find_websockify_cmd():
     return None
 
 
+def _replace_apache_proxy_block(txt, block):
+    # Remove any existing v2 delimited block
+    cleaned = re.sub(
+        r"\n?[ \t]*# IsrBox Firefox noVNC Proxy v2.*?# End IsrBox Firefox noVNC Proxy[ \t]*\n?",
+        "\n",
+        txt,
+        flags=re.DOTALL,
+    )
+    # Remove any legacy v1 block (v0.14.0 / v0.14.1)
+    cleaned = re.sub(
+        r"\n?[ \t]*# IsrBox Firefox noVNC Proxy[ \t]*\n"
+        r"(?:[ \t]*(?:ProxyPreserveHost|ProxyTimeout|ProxyPass|ProxyPassReverse|RewriteEngine|RewriteCond|RewriteRule)[^\n]*\n)*",
+        "\n",
+        cleaned,
+    )
+    idx = cleaned.rfind("</VirtualHost>")
+    if idx == -1:
+        return None
+    before = cleaned[:idx].rstrip("\n")
+    after = cleaned[idx:]
+    return before + "\n" + block + after
+
+
 def check_apache_proxy_configured():
     if not os.path.isfile(APACHE_SITE_CONF):
         return False
     try:
         with open(APACHE_SITE_CONF, "r", encoding="utf-8", errors="ignore") as f:
             txt = f.read()
-        return "/firefox-vnc/websockify" in txt and "/firefox-vnc/" in txt
+        return APACHE_PROXY_MARKER_V2 in txt and (
+            "upgrade=websocket" in txt or "RewriteRule ^/firefox-vnc/" in txt
+        )
     except Exception:
         return False
 
@@ -194,23 +228,49 @@ def check_apache_proxy_configured():
 def ensure_apache_proxy():
     if not os.path.isfile(APACHE_SITE_CONF):
         return False
+    orig_txt = None
     try:
-        subprocess.run(["a2enmod", "proxy", "proxy_http", "proxy_wstunnel"], capture_output=True, timeout=20)
+        subprocess.run(
+            ["a2enmod", "proxy", "proxy_http", "proxy_wstunnel", "rewrite"],
+            capture_output=True,
+            timeout=20,
+        )
         with open(APACHE_SITE_CONF, "r", encoding="utf-8") as f:
-            txt = f.read()
-        if "/firefox-vnc/websockify" not in txt:
-            idx = txt.rfind("</VirtualHost>")
-            if idx == -1:
+            orig_txt = f.read()
+
+        if not check_apache_proxy_configured():
+            new_txt = _replace_apache_proxy_block(orig_txt, APACHE_PROXY_BLOCK)
+            if new_txt is None:
                 return False
-            new_txt = txt[:idx] + "\n" + APACHE_PROXY_BLOCK + txt[idx:]
             with open(APACHE_SITE_CONF, "w", encoding="utf-8") as f:
                 f.write(new_txt)
-        chk = subprocess.run(["apache2ctl", "configtest"], capture_output=True, text=True, timeout=15)
-        if chk.returncode != 0:
-            raise RuntimeError(f"Apache configtest failed: {chk.stderr or chk.stdout}")
+            chk = subprocess.run(["apache2ctl", "configtest"], capture_output=True, text=True, timeout=15)
+            if chk.returncode != 0:
+                # Fallback for Apache < 2.4.47 without upgrade=websocket
+                legacy_txt = _replace_apache_proxy_block(orig_txt, APACHE_PROXY_BLOCK_LEGACY)
+                with open(APACHE_SITE_CONF, "w", encoding="utf-8") as f:
+                    f.write(legacy_txt)
+                chk2 = subprocess.run(["apache2ctl", "configtest"], capture_output=True, text=True, timeout=15)
+                if chk2.returncode != 0:
+                    with open(APACHE_SITE_CONF, "w", encoding="utf-8") as f:
+                        f.write(orig_txt)
+                    raise RuntimeError(f"Apache configtest failed: {chk2.stderr or chk2.stdout}")
+        else:
+            chk = subprocess.run(["apache2ctl", "configtest"], capture_output=True, text=True, timeout=15)
+            if chk.returncode != 0:
+                raise RuntimeError(f"Apache configtest failed: {chk.stderr or chk.stdout}")
+
         subprocess.run(["systemctl", "reload", "apache2"], capture_output=True, timeout=20)
         return True
     except Exception as e:
+        if orig_txt is not None:
+            try:
+                chk_cur = subprocess.run(["apache2ctl", "configtest"], capture_output=True, timeout=10)
+                if chk_cur.returncode != 0:
+                    with open(APACHE_SITE_CONF, "w", encoding="utf-8") as f:
+                        f.write(orig_txt)
+            except Exception:
+                pass
         raise RuntimeError(f"Failed to configure Apache WebSocket proxy: {e}")
 
 
@@ -311,11 +371,14 @@ def _ensure_websockify_running():
         raise RuntimeError("websockify is not installed.")
     cmd = cmd_base + [
         "--web", NOVNC_WEB_DIR,
+        "--file-only",
+        "--heartbeat", "30",
         "--token-plugin", "TokenFile",
         "--token-source", TOKENS_FILE,
         f"127.0.0.1:{WEBSOCKIFY_PORT}",
     ]
-    log_f = open(os.path.join(RUN_DIR, "websockify.log"), "ab")
+    ws_log_path = os.path.join(RUN_DIR, "websockify.log")
+    log_f = open(ws_log_path, "ab")
     proc = subprocess.Popen(
         cmd,
         stdin=subprocess.DEVNULL,
@@ -332,9 +395,11 @@ def _ensure_websockify_running():
         if _is_port_open(WEBSOCKIFY_PORT):
             return proc.pid
         if proc.poll() is not None:
-            raise RuntimeError("websockify exited unexpectedly.")
+            detail = _tail_file(ws_log_path)
+            raise RuntimeError(f"websockify exited unexpectedly. {detail}".strip())
         time.sleep(0.1)
-    raise RuntimeError("websockify failed to bind on 127.0.0.1:6080.")
+    detail = _tail_file(ws_log_path)
+    raise RuntimeError(f"websockify failed to bind on 127.0.0.1:6080. {detail}".strip())
 
 
 def _cleanup_user_session_unlocked(username):
@@ -464,18 +529,29 @@ def _build_novnc_url(token, vnc_password):
     from urllib.parse import quote
     ws_path = quote(f"firefox-vnc/websockify?token={token}", safe="")
     pw = quote(vnc_password, safe="")
-    return f"/firefox-vnc/vnc.html?autoconnect=1&resize=remote&reconnect=1&show_dot=true&path={ws_path}&password={pw}"
+    return f"/firefox-vnc/vnc.html?autoconnect=1&resize=remote&reconnect=1&reconnect_delay=2000&show_dot=true&path={ws_path}&password={pw}"
 
 
 def firefox_status(username):
     u = _validate_user(username)
     with _LOCK:
         stack = check_stack_installed()
+        if stack["installed"] and not stack["apache_proxy_ok"]:
+            try:
+                ensure_apache_proxy()
+                stack = check_stack_installed()
+            except Exception:
+                pass
         sess = _read_session(u)
         if sess and not _is_session_alive(sess):
             _cleanup_user_session_unlocked(u)
             sess = None
         if sess:
+            try:
+                _sync_tokens_file()
+                _ensure_websockify_running()
+            except Exception:
+                pass
             return {
                 "ok": True,
                 **stack,
@@ -540,7 +616,8 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
         disp = _allocate_display_unlocked()
         vnc_port = 5900 + disp
         token = secrets.token_urlsafe(32)
-        vnc_pass = secrets.token_urlsafe(12)[:16]
+        # RFC 6143 VNC DES auth truncates passwords to 8 chars; token is the 256-bit primary secret
+        vnc_pass = secrets.token_hex(4)
 
         pw_file = _passwd_file(u)
         with open(pw_file, "w", encoding="utf-8") as f:
@@ -633,6 +710,7 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
                 "x11vnc",
                 "-display", f":{disp}",
                 "-rfbport", str(vnc_port),
+                "-listen", "127.0.0.1",
                 "-localhost",
                 "-passwdfile", pw_file,
                 "-forever",

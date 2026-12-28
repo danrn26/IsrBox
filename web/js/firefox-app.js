@@ -233,8 +233,8 @@
       }
     };
     btnReconn.onclick = () => {
-      if (currentUrl) frameEl.src = currentUrl + '&_r=' + Date.now();
-      else launchSession();
+      frameEl.src = 'about:blank';
+      checkAndBoot();
     };
     btnFs.onclick = () => {
       if (document.fullscreenElement) document.exitFullscreen?.();

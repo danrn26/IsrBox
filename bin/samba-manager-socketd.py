@@ -68,6 +68,19 @@ def main():
     signal.signal(signal.SIGTERM, _shutdown_handler)
     signal.signal(signal.SIGINT, _shutdown_handler)
 
+    def _migrate_firefox_proxy():
+        try:
+            bin_dir = os.path.dirname(os.path.abspath(__file__))
+            if bin_dir not in sys.path:
+                sys.path.insert(0, bin_dir)
+            import firefox_manager as fm
+            if not fm.check_apache_proxy_configured():
+                fm.ensure_apache_proxy()
+        except Exception:
+            pass
+
+    threading.Thread(target=_migrate_firefox_proxy, daemon=True).start()
+
     try:
         srv.serve_forever()
     finally:
