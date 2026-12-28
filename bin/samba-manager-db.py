@@ -633,6 +633,26 @@ def ensure_schema(conn, force=False):
         cur.execute("SHOW COLUMNS FROM wg_peers LIKE 'internet_access'")
         if not cur.fetchone():
             cur.execute("ALTER TABLE wg_peers ADD COLUMN internet_access TINYINT(1) NOT NULL DEFAULT 0 AFTER enabled")
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS mail_accounts (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                username VARCHAR(64) NOT NULL,
+                label VARCHAR(120) NOT NULL,
+                email_address VARCHAR(255) NOT NULL,
+                imap_host VARCHAR(255) NOT NULL,
+                imap_port INT NOT NULL DEFAULT 993,
+                imap_security VARCHAR(16) NOT NULL DEFAULT 'ssl',
+                smtp_host VARCHAR(255) NOT NULL,
+                smtp_port INT NOT NULL DEFAULT 465,
+                smtp_security VARCHAR(16) NOT NULL DEFAULT 'ssl',
+                login_user VARCHAR(255) NOT NULL,
+                password_enc TEXT NOT NULL,
+                signature TEXT,
+                allow_self_signed TINYINT(1) NOT NULL DEFAULT 0,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_mail_user (username)
+            ) ENGINE=InnoDB
+        """)
         defaults = {
             "retention_count": "10",
             "sched_days": "*",
@@ -664,7 +684,7 @@ def cleanup_stale_tmp_files(max_age_sec=86400):
             continue
         try:
             for name in os.listdir(base):
-                if not name.startswith(("dl_", "up_", "cb_", "imp_", "bkp_")):
+                if not name.startswith(("dl_", "up_", "cb_", "imp_", "bkp_", "mail_")):
                     continue
                 fp = os.path.join(base, name)
                 try:
@@ -2333,6 +2353,58 @@ def dispatch_command(argv, conn):
         return json.dumps(api_epub_convert(conn, argv[2], argv[3], argv[4], argv[5], argv[6], argv[7]))
     elif cmd == "--api-epub-import":
         return json.dumps(api_epub_import(conn, argv[2], argv[3], argv[4]))
+    elif cmd.startswith("--api-mail-"):
+        script_dir = os.path.dirname(os.path.abspath(__file__))
+        if script_dir not in sys.path:
+            sys.path.insert(0, script_dir)
+        import mail_helper as mh
+        if cmd == "--api-mail-accounts":
+            return json.dumps(mh.mail_list_accounts(conn, argv[2]))
+        elif cmd == "--api-mail-account-save":
+            return json.dumps(mh.mail_save_account(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-account-del":
+            return json.dumps(mh.mail_delete_account(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-test":
+            return json.dumps(mh.mail_test_connection(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-folders":
+            return json.dumps(mh.mail_list_folders(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-folder-create":
+            return json.dumps(mh.mail_create_folder(conn, argv[2], argv[3], argv[4]))
+        elif cmd == "--api-mail-messages":
+            return json.dumps(mh.mail_list_messages(
+                conn, argv[2], argv[3], argv[4],
+                page=argv[5] if len(argv) > 5 else 1,
+                limit=argv[6] if len(argv) > 6 else 30,
+                query=argv[7] if len(argv) > 7 else "",
+                filter_mode=argv[8] if len(argv) > 8 else "all",
+            ))
+        elif cmd == "--api-mail-read":
+            return json.dumps(mh.mail_read_message(conn, argv[2], argv[3], argv[4], argv[5]))
+        elif cmd == "--api-mail-action":
+            return json.dumps(mh.mail_message_action(
+                conn, argv[2], argv[3], argv[4], argv[5], argv[6],
+                argv[7] if len(argv) > 7 else ""
+            ))
+        elif cmd == "--api-mail-att-download":
+            return json.dumps(mh.mail_stage_attachment_download(conn, argv[2], argv[3], argv[4], argv[5], argv[6]))
+        elif cmd == "--api-mail-att-save":
+            return json.dumps(mh.mail_save_attachment_to_share(
+                conn, argv[2], argv[3], argv[4], argv[5], argv[6], argv[7], argv[8],
+                resolve_safe_path, _write_staged_file_as_user
+            ))
+        elif cmd in ("--api-mail-send", "--api-mail-draft"):
+            def _resolve_share_att(c, u, sh_k, sh_rel):
+                info, base_real, target_p = resolve_safe_path(c, u, sh_k, sh_rel)
+                if target_p == base_real or not os.path.isfile(target_p):
+                    raise RuntimeError(f"Share attachment not found: {sh_rel}")
+                _assert_user_can_read(u, info["group"], target_p)
+                return target_p, os.path.basename(target_p)
+            return json.dumps(mh.mail_send_or_draft(
+                conn, argv[2], argv[3], argv[4], argv[5],
+                is_draft=(cmd == "--api-mail-draft"),
+                resolve_share_file_fn=_resolve_share_att
+            ))
+        raise RuntimeError(f"Unknown mail command: {cmd}")
     elif cmd == "--api-wg-user-config":
         return json.dumps(api_wg_user_config(conn, argv[2]))
     elif cmd == "--api-wg-regen":
