@@ -20,6 +20,7 @@ MUTATING_CMDS = {
     "--api-set-retention", "--api-set-schedule", "--api-set-data-dir",
     "--api-set-backup-dir", "--api-set-admins", "--api-do-update",
     "--api-firefox-install", "--api-firefox-start", "--api-firefox-stop",
+    "--api-pdf-install",
 }
 
 MUTATE_LOCK = threading.Lock()
@@ -77,6 +78,7 @@ def main():
             import firefox_manager as fm
             if not fm.check_apache_proxy_configured():
                 fm.ensure_apache_proxy()
+            fm.ensure_firefox_unattended_upgrades()
         except Exception:
             pass
 

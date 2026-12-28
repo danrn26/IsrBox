@@ -604,7 +604,10 @@ function openViewerWindow(share, rel, name) {
         <strong style="font-size:.84rem;padding:0 6px">${escHtml(name)}</strong>
       </div>
       <div class="win-cmd-group">
-        ${isPdf ? '' : `
+        ${isPdf ? `
+          <button type="button" class="cmd-btn primary vw-edit-pdf">📕 ${escHtml(t('ctx_pdf'))}</button>
+          <div class="cmd-sep"></div>
+        ` : `
           <button type="button" class="cmd-btn vw-zout">➖</button>
           <span class="vw-zlbl" style="font-size:.8rem;min-width:44px;text-align:center">100%</span>
           <button type="button" class="cmd-btn vw-zin">➕</button>
@@ -626,7 +629,10 @@ function openViewerWindow(share, rel, name) {
     </div>
   `;
 
-  if (!isPdf) {
+  if (isPdf) {
+    const editPdfBtn = meta.bodyEl.querySelector('.vw-edit-pdf');
+    if (editPdfBtn) editPdfBtn.onclick = () => { if (typeof openPdfEditorWindow === 'function') openPdfEditorWindow(share, rel, name); };
+  } else {
     const img = meta.bodyEl.querySelector('.vw-img');
     const lbl = meta.bodyEl.querySelector('.vw-zlbl');
     const applyZoom = () => {
@@ -1761,6 +1767,8 @@ function showItemContextMenu(x, y, meta) {
   if (ctxEpub) ctxEpub.style.display = (selList.length === 1 && !selList[0].is_dir && window.isEpubFile && window.isEpubFile(selList[0].name)) ? 'flex' : 'none';
   const ctxPhoto = document.getElementById('ctx-photo');
   if (ctxPhoto) ctxPhoto.style.display = (selList.length === 1 && !selList[0].is_dir && isImageFile(selList[0].name)) ? 'flex' : 'none';
+  const ctxPdf = document.getElementById('ctx-pdf');
+  if (ctxPdf) ctxPdf.style.display = (selList.length === 1 && !selList[0].is_dir && /\.pdf$/i.test(selList[0].name)) ? 'flex' : 'none';
   const ctxWp = document.getElementById('ctx-set-wp');
   if (ctxWp) ctxWp.style.display = (selList.length === 1 && !selList[0].is_dir && isImageFile(selList[0].name)) ? 'flex' : 'none';
   document.getElementById('ctx-newtab').style.display = singleDir ? 'flex' : 'none';
@@ -1804,6 +1812,18 @@ function triggerEditPhotoSelected() {
   hideContextMenus();
   if (typeof openPhotoEditorWindow === 'function') {
     openPhotoEditorWindow(curShare, selList[0].rel, selList[0].name);
+  }
+}
+
+function triggerEditPdfSelected() {
+  const meta = getActiveExplorerMeta();
+  if (!meta) return;
+  const selList = getWindowSelectedList(meta);
+  if (selList.length !== 1 || selList[0].is_dir || !/\.pdf$/i.test(selList[0].name)) return;
+  const curShare = meta.explorerState.data.current_share || 'home';
+  hideContextMenus();
+  if (typeof openPdfEditorWindow === 'function') {
+    openPdfEditorWindow(curShare, selList[0].rel, selList[0].name);
   }
 }
 

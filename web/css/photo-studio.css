@@ -227,7 +227,35 @@
   background:var(--win-layer); color:var(--win-text); font-size:.74rem; cursor:pointer;
 }
 .ps-chip:hover { border-color:var(--win-accent); color:var(--win-accent); }
+.ps-chip.active { border-color:var(--win-accent); background:var(--win-sel); color:var(--win-accent); font-weight:700; }
+
+.ps-conv-card { max-width:540px; max-height:92%; overflow-y:auto; }
+.ps-conv-fmt-grid { display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; }
+.ps-conv-fmt-btn {
+  padding:7px 5px; border-radius:8px; border:1px solid var(--win-border);
+  background:var(--win-layer); color:var(--win-text); cursor:pointer;
+  display:flex; flex-direction:column; align-items:center; gap:2px; font-size:.76rem; font-weight:700;
+  transition:all .12s;
+}
+.ps-conv-fmt-btn small { font-size:.65rem; font-weight:500; color:var(--win-muted); }
+.ps-conv-fmt-btn:hover { border-color:var(--win-accent); background:var(--win-hover); }
+.ps-conv-fmt-btn.active { border-color:var(--win-accent); background:var(--win-sel); color:var(--win-accent); }
+.ps-conv-fmt-btn:disabled { opacity:.42; cursor:not-allowed; }
+.ps-conv-stats {
+  display:grid; grid-template-columns:72px 1fr auto; gap:10px; align-items:center;
+  padding:10px; border-radius:10px; background:var(--win-layer); border:1px solid var(--win-border);
+}
+.ps-conv-thumb {
+  width:72px; height:56px; object-fit:contain; border-radius:6px; border:1px solid var(--win-border);
+  background:var(--input-bg);
+}
+.ps-conv-badge {
+  padding:4px 8px; border-radius:999px; font-size:.74rem; font-weight:700; white-space:nowrap;
+  background:rgba(34,197,94,0.16); color:#16a34a; border:1px solid rgba(34,197,94,0.35);
+}
+.ps-conv-badge.neutral { background:var(--win-hover); color:var(--win-muted); border-color:var(--win-border); }
 
 @media (max-width: 900px) {
   .ps-workspace { grid-template-columns:42px 1fr 230px; }
+  .ps-conv-fmt-grid { grid-template-columns:repeat(3, 1fr); }
 }

@@ -250,6 +250,180 @@
     ctx.putImageData(imgData, 0, 0);
   }
 
+  let _avifSupportedCache = null;
+  function supportsAvif() {
+    if (_avifSupportedCache !== null) return _avifSupportedCache;
+    try {
+      const c = document.createElement('canvas');
+      c.width = 2; c.height = 2;
+      _avifSupportedCache = c.toDataURL('image/avif').startsWith('data:image/avif');
+    } catch (_) {
+      _avifSupportedCache = false;
+    }
+    return _avifSupportedCache;
+  }
+
+  function formatByteSize(bytes) {
+    const n = Math.max(0, Number(bytes) || 0);
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+    return (n / (1024 * 1024)).toFixed(2) + ' MB';
+  }
+
+  function encodeImageDataToBmpBytes(width, height, rgba) {
+    const rowStride = Math.ceil((width * 3) / 4) * 4;
+    const pixelBytes = rowStride * height;
+    const fileSize = 54 + pixelBytes;
+    const buf = new ArrayBuffer(fileSize);
+    const dv = new DataView(buf);
+    const u8 = new Uint8Array(buf);
+    // BITMAPFILEHEADER
+    dv.setUint8(0, 0x42); dv.setUint8(1, 0x4D); // 'BM'
+    dv.setUint32(2, fileSize, true);
+    dv.setUint32(6, 0, true);
+    dv.setUint32(10, 54, true);
+    // BITMAPINFOHEADER
+    dv.setUint32(14, 40, true);
+    dv.setInt32(18, width, true);
+    dv.setInt32(22, height, true); // positive = bottom-up
+    dv.setUint16(26, 1, true);
+    dv.setUint16(28, 24, true); // 24-bit BGR
+    dv.setUint32(30, 0, true);
+    dv.setUint32(34, pixelBytes, true);
+    dv.setInt32(38, 2835, true);
+    dv.setInt32(42, 2835, true);
+    dv.setUint32(46, 0, true);
+    dv.setUint32(50, 0, true);
+    for (let y = 0; y < height; y++) {
+      const srcY = height - 1 - y;
+      const dstRow = 54 + y * rowStride;
+      for (let x = 0; x < width; x++) {
+        const si = (srcY * width + x) * 4;
+        const a = rgba[si + 3] / 255;
+        const inv = 1 - a;
+        const r = Math.round(rgba[si] * a + 255 * inv);
+        const g = Math.round(rgba[si + 1] * a + 255 * inv);
+        const b = Math.round(rgba[si + 2] * a + 255 * inv);
+        const di = dstRow + x * 3;
+        u8[di] = b;
+        u8[di + 1] = g;
+        u8[di + 2] = r;
+      }
+    }
+    return u8;
+  }
+
+  function encodeCanvasToBmpBlob(canvas) {
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const bytes = encodeImageDataToBmpBytes(canvas.width, canvas.height, imgData.data);
+    return new Blob([bytes], { type: 'image/bmp' });
+  }
+
+  function wrapPngBytesInIco(pngBytes, size) {
+    const dim = size >= 256 ? 0 : Math.max(1, Math.min(255, size));
+    const header = new Uint8Array(22);
+    const dv = new DataView(header.buffer);
+    // ICONDIR
+    dv.setUint16(0, 0, true);
+    dv.setUint16(2, 1, true); // 1 = ICO
+    dv.setUint16(4, 1, true); // 1 image
+    // ICONDIRENTRY
+    dv.setUint8(6, dim);
+    dv.setUint8(7, dim);
+    dv.setUint8(8, 0);
+    dv.setUint8(9, 0);
+    dv.setUint16(10, 1, true);
+    dv.setUint16(12, 32, true);
+    dv.setUint32(14, pngBytes.byteLength, true);
+    dv.setUint32(18, 22, true);
+    const out = new Uint8Array(22 + pngBytes.byteLength);
+    out.set(header, 0);
+    out.set(pngBytes, 22);
+    return out;
+  }
+
+  async function encodeCanvasToIcoBlob(canvas, size = 64) {
+    const s = [16, 32, 48, 64, 128, 256].includes(Number(size)) ? Number(size) : 64;
+    const sq = document.createElement('canvas');
+    sq.width = s; sq.height = s;
+    const sctx = sq.getContext('2d');
+    sctx.imageSmoothingEnabled = true;
+    sctx.imageSmoothingQuality = 'high';
+    const scale = Math.min(s / canvas.width, s / canvas.height);
+    const dw = Math.max(1, Math.round(canvas.width * scale));
+    const dh = Math.max(1, Math.round(canvas.height * scale));
+    sctx.drawImage(canvas, Math.round((s - dw) / 2), Math.round((s - dh) / 2), dw, dh);
+    const pngBlob = await new Promise((resolve, reject) =>
+      sq.toBlob(b => (b ? resolve(b) : reject(new Error('ICO PNG encode failed'))), 'image/png')
+    );
+    const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
+    return new Blob([wrapPngBytesInIco(pngBytes, s)], { type: 'image/x-icon' });
+  }
+
+  function wrapJpegBytesInPdf(jpegBytes, widthPx, heightPx) {
+    const ptW = Math.max(36, Math.round((widthPx * 72 / 96) * 100) / 100);
+    const ptH = Math.max(36, Math.round((heightPx * 72 / 96) * 100) / 100);
+    const enc = (str) => {
+      const a = new Uint8Array(str.length);
+      for (let i = 0; i < str.length; i++) a[i] = str.charCodeAt(i) & 0xff;
+      return a;
+    };
+    const chunks = [];
+    let offset = 0;
+    const offsets = [0];
+    const pushBytes = (u8) => { chunks.push(u8); offset += u8.length; };
+    const pushStr = (s) => pushBytes(enc(s));
+
+    pushStr('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+    offsets.push(offset);
+    pushStr('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+    offsets.push(offset);
+    pushStr('2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n');
+    offsets.push(offset);
+    pushStr(`3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${ptW} ${ptH}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>\nendobj\n`);
+    offsets.push(offset);
+    pushStr(`4 0 obj\n<< /Type /XObject /Subtype /Image /Width ${widthPx} /Height ${heightPx} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpegBytes.length} >>\nstream\n`);
+    pushBytes(jpegBytes);
+    pushStr('\nendstream\nendobj\n');
+    const contentStream = `q\n${ptW} 0 0 ${ptH} 0 0 cm\n/Im0 Do\nQ\n`;
+    offsets.push(offset);
+    pushStr(`5 0 obj\n<< /Length ${contentStream.length} >>\nstream\n${contentStream}endstream\nendobj\n`);
+    const xrefOffset = offset;
+    let xref = `xref\n0 ${offsets.length}\n0000000000 65535 f \n`;
+    for (let i = 1; i < offsets.length; i++) {
+      xref += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';
+    }
+    xref += `trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+    pushStr(xref);
+    const total = chunks.reduce((acc, c) => acc + c.length, 0);
+    const pdf = new Uint8Array(total);
+    let pos = 0;
+    for (const c of chunks) { pdf.set(c, pos); pos += c.length; }
+    return pdf;
+  }
+
+  async function encodeCanvasToPdfBlob(canvas, quality = 0.88) {
+    const flat = document.createElement('canvas');
+    flat.width = canvas.width; flat.height = canvas.height;
+    const fctx = flat.getContext('2d');
+    fctx.fillStyle = '#ffffff';
+    fctx.fillRect(0, 0, flat.width, flat.height);
+    fctx.drawImage(canvas, 0, 0);
+    const jpgBlob = await new Promise((resolve, reject) =>
+      flat.toBlob(b => (b ? resolve(b) : reject(new Error('PDF JPEG encode failed'))), 'image/jpeg', quality)
+    );
+    const jpgBytes = new Uint8Array(await jpgBlob.arrayBuffer());
+    return new Blob([wrapJpegBytesInPdf(jpgBytes, flat.width, flat.height)], { type: 'application/pdf' });
+  }
+
+  window._psEncoders = {
+    encodeImageDataToBmpBytes,
+    wrapPngBytesInIco,
+    wrapJpegBytesInPdf,
+    formatByteSize,
+  };
+
   function openPhotoEditorWindow(initialShare = '', initialRel = '', initialName = '') {
     const meta = createOSWindow({
       title: psT('Photo Studio', 'Éditeur Photo', 'Editor de Fotos'),
@@ -279,6 +453,7 @@
             <button type="button" class="cmd-btn primary ps-act-save" title="${escHtml(psT('Save (Ctrl+S)', 'Enregistrer (Ctrl+S)', 'Guardar (Ctrl+S)'))}">💾 ${escHtml(psT('Save', 'Enregistrer', 'Guardar'))}</button>
             <button type="button" class="cmd-btn ps-act-saveas" title="${escHtml(psT('Save As / Export to IsrBox', 'Enregistrer sous...', 'Guardar como...'))}">💾+ ${escHtml(psT('Save As', 'Sous...', 'Como...'))}</button>
             <button type="button" class="cmd-btn ps-act-dl" title="${escHtml(psT('Download to PC', 'Télécharger sur PC', 'Descargar al PC'))}">⬇️</button>
+            <button type="button" class="cmd-btn ps-act-conv" title="${escHtml(psT('Convert format & compress image', 'Convertir le format et compresser', 'Convertir formato y comprimir'))}">🔄 ${escHtml(psT('Convert / Compress', 'Convertir / Compresser', 'Convertir / Comprimir'))}</button>
             <button type="button" class="cmd-btn ps-act-wp" title="${escHtml(psT('Set as Desktop Wallpaper', 'Définir comme fond d\'écran', 'Usar como fondo de pantalla'))}">🖼️</button>
           </div>
           <div class="ps-topgroup">
@@ -428,6 +603,7 @@
                       <input type="range" class="ps-exp-q" min="10" max="100" value="92">
                     </label>
                   </div>
+                  <button type="button" class="cmd-btn primary ps-open-conv-side" style="width:100%;justify-content:center">🔄 ${escHtml(psT('Convert Format & Compress…', 'Convertir & Compresser…', 'Convertir y Comprimir…'))}</button>
                 </div>
               </div>
             </div>
@@ -478,6 +654,90 @@
             <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px">
               <button type="button" class="btn-win sec ps-new-cancel">${escHtml(psT('Cancel', 'Annuler', 'Cancelar'))}</button>
               <button type="button" class="btn-win ps-new-ok">${escHtml(psT('Create', 'Créer', 'Crear'))}</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="ps-modal-backdrop ps-conv-modal">
+          <div class="ps-modal-card ps-conv-card">
+            <h4>🔄 ${escHtml(psT('Convert Format & Compress Image', 'Convertir & Compresser l\'image', 'Convertir y Comprimir imagen'))}</h4>
+            <div class="ps-section-title">${escHtml(psT('Output Format', 'Format de sortie', 'Formato de salida'))}</div>
+            <div class="ps-conv-fmt-grid">
+              <button type="button" class="ps-conv-fmt-btn active" data-fmt="image/webp">WebP<small>${escHtml(psT('Modern', 'Moderne', 'Moderno'))}</small></button>
+              <button type="button" class="ps-conv-fmt-btn" data-fmt="image/jpeg">JPEG<small>${escHtml(psT('Photo', 'Photo', 'Foto'))}</small></button>
+              <button type="button" class="ps-conv-fmt-btn" data-fmt="image/png">PNG<small>${escHtml(psT('Lossless', 'Sans perte', 'Sin pérdida'))}</small></button>
+              <button type="button" class="ps-conv-fmt-btn ps-conv-avif-btn" data-fmt="image/avif">AVIF<small>${escHtml(psT('Ultra-light', 'Ultra-léger', 'Ultraligero'))}</small></button>
+              <button type="button" class="ps-conv-fmt-btn" data-fmt="image/bmp">BMP<small>Bitmap 24b</small></button>
+              <button type="button" class="ps-conv-fmt-btn" data-fmt="image/x-icon">ICO<small>Favicon</small></button>
+              <button type="button" class="ps-conv-fmt-btn" data-fmt="application/pdf">PDF<small>1 page</small></button>
+            </div>
+
+            <div class="ps-section-card ps-conv-q-box">
+              <div class="ps-slider-row">
+                <div class="ps-slider-head">
+                  <span>${escHtml(psT('Compression Quality', 'Qualité de compression', 'Calidad de compresión'))}</span>
+                  <span class="ps-conv-qval">80%</span>
+                </div>
+                <input type="range" class="ps-conv-q" min="10" max="100" value="80">
+              </div>
+              <div class="ps-preset-chips">
+                <button type="button" class="ps-chip ps-conv-qpreset" data-q="95">${escHtml(psT('Max 95%', 'Max 95%', 'Máx 95%'))}</button>
+                <button type="button" class="ps-chip ps-conv-qpreset active" data-q="80">${escHtml(psT('Web 80%', 'Web 80%', 'Web 80%'))}</button>
+                <button type="button" class="ps-chip ps-conv-qpreset" data-q="60">${escHtml(psT('Compact 60%', 'Compact 60%', 'Compacto 60%'))}</button>
+                <button type="button" class="ps-chip ps-conv-qpreset" data-q="35">${escHtml(psT('Light 35%', 'Léger 35%', 'Ligero 35%'))}</button>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:2px">
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:.76rem;cursor:pointer">
+                  <input type="checkbox" class="ps-conv-target-en"> 🎯 ${escHtml(psT('Auto-compress under max size (KB):', 'Auto-compresser sous une taille max (Ko) :', 'Autocomprimir bajo tamaño máx (KB):'))}
+                </label>
+                <input type="number" class="ps-conv-target-kb" min="10" max="50000" value="250" style="width:92px" disabled>
+              </div>
+            </div>
+
+            <div class="ps-section-card ps-conv-ico-box" style="display:none">
+              <div class="ps-section-title">${escHtml(psT('Icon Size (ICO)', 'Taille d\'icône (ICO)', 'Tamaño de icono (ICO)'))}</div>
+              <div class="ps-preset-chips">
+                <button type="button" class="ps-chip ps-conv-icosz" data-sz="16">16×16</button>
+                <button type="button" class="ps-chip ps-conv-icosz" data-sz="32">32×32</button>
+                <button type="button" class="ps-chip ps-conv-icosz" data-sz="48">48×48</button>
+                <button type="button" class="ps-chip ps-conv-icosz active" data-sz="64">64×64</button>
+                <button type="button" class="ps-chip ps-conv-icosz" data-sz="128">128×128</button>
+                <button type="button" class="ps-chip ps-conv-icosz" data-sz="256">256×256</button>
+              </div>
+            </div>
+
+            <div class="ps-section-card ps-conv-scale-box">
+              <div class="ps-inline-pair">
+                <label>${escHtml(psT('Resize / Downscale', 'Redimensionner (compression)', 'Redimensionar'))}
+                  <select class="ps-conv-scale">
+                    <option value="0">${escHtml(psT('Keep original size', 'Conserver la taille originale', 'Mantener tamaño original'))}</option>
+                    <option value="1920">Max 1920 px (Full HD)</option>
+                    <option value="1280">Max 1280 px (HD / Web)</option>
+                    <option value="800">Max 800 px (Email / Blog)</option>
+                    <option value="640">Max 640 px (Miniature)</option>
+                    <option value="custom">${escHtml(psT('Custom max width…', 'Largeur max personnalisée…', 'Ancho máx personalizado…'))}</option>
+                  </select>
+                </label>
+                <label class="ps-conv-custom-w-wrap" style="opacity:.45">${escHtml(psT('Custom Max Width (px)', 'Largeur max (px)', 'Ancho máx (px)'))}
+                  <input type="number" class="ps-conv-custom-w" min="32" max="8192" value="1024" disabled>
+                </label>
+              </div>
+            </div>
+
+            <div class="ps-conv-stats">
+              <img class="ps-conv-thumb" alt="">
+              <div style="display:flex;flex-direction:column;gap:2px;font-size:.77rem">
+                <div><strong class="ps-conv-out-fmt">WEBP</strong> • <span class="ps-conv-out-dims">—</span></div>
+                <div style="color:var(--win-muted)">${escHtml(psT('Reference PNG:', 'PNG réf. :', 'PNG ref.:'))} <strong class="ps-conv-orig-sz">—</strong> → <strong class="ps-conv-new-sz" style="color:var(--win-text)">—</strong></div>
+                <div class="ps-conv-note" style="font-size:.71rem;color:var(--win-muted)"></div>
+              </div>
+              <span class="ps-conv-badge ps-conv-pct">—</span>
+            </div>
+
+            <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:2px">
+              <button type="button" class="btn-win sec ps-conv-close">${escHtml(psT('Close', 'Fermer', 'Cerrar'))}</button>
+              <button type="button" class="btn-win sec ps-conv-dl">⬇️ ${escHtml(psT('Download', 'Télécharger', 'Descargar'))}</button>
+              <button type="button" class="btn-win ps-conv-save">💾 ${escHtml(psT('Save to IsrBox', 'Enregistrer sur IsrBox', 'Guardar en IsrBox'))}</button>
             </div>
           </div>
         </div>
@@ -1979,6 +2239,334 @@
       }
     };
 
+    // Multi-format Converter & Compressor modal
+    const convModal = b.querySelector('.ps-conv-modal');
+    const convFmtBtns = Array.from(convModal.querySelectorAll('.ps-conv-fmt-btn'));
+    const convAvifBtn = convModal.querySelector('.ps-conv-avif-btn');
+    const convQBox = convModal.querySelector('.ps-conv-q-box');
+    const convQInp = convModal.querySelector('.ps-conv-q');
+    const convQVal = convModal.querySelector('.ps-conv-qval');
+    const convQPresets = Array.from(convModal.querySelectorAll('.ps-conv-qpreset'));
+    const convTargetEn = convModal.querySelector('.ps-conv-target-en');
+    const convTargetKb = convModal.querySelector('.ps-conv-target-kb');
+    const convIcoBox = convModal.querySelector('.ps-conv-ico-box');
+    const convIcoBtns = Array.from(convModal.querySelectorAll('.ps-conv-icosz'));
+    const convScaleBox = convModal.querySelector('.ps-conv-scale-box');
+    const convScaleSel = convModal.querySelector('.ps-conv-scale');
+    const convCustomW = convModal.querySelector('.ps-conv-custom-w');
+    const convCustomWWrap = convModal.querySelector('.ps-conv-custom-w-wrap');
+    const convThumb = convModal.querySelector('.ps-conv-thumb');
+    const convOutFmt = convModal.querySelector('.ps-conv-out-fmt');
+    const convOutDims = convModal.querySelector('.ps-conv-out-dims');
+    const convOrigSz = convModal.querySelector('.ps-conv-orig-sz');
+    const convNewSz = convModal.querySelector('.ps-conv-new-sz');
+    const convNote = convModal.querySelector('.ps-conv-note');
+    const convPct = convModal.querySelector('.ps-conv-pct');
+
+    if (!supportsAvif() && convAvifBtn) {
+      convAvifBtn.disabled = true;
+      convAvifBtn.title = psT('AVIF encoding is not supported by this browser', 'Encodage AVIF non supporté par ce navigateur', 'Codificación AVIF no soportada por este navegador');
+    }
+
+    const CONV_FMT_META = {
+      'image/webp': { ext: '.webp', label: 'WEBP', lossy: true },
+      'image/jpeg': { ext: '.jpg', label: 'JPEG', lossy: true },
+      'image/png': { ext: '.png', label: 'PNG', lossy: false },
+      'image/avif': { ext: '.avif', label: 'AVIF', lossy: true },
+      'image/bmp': { ext: '.bmp', label: 'BMP', lossy: false },
+      'image/x-icon': { ext: '.ico', label: 'ICO', lossy: false },
+      'application/pdf': { ext: '.pdf', label: 'PDF', lossy: true },
+    };
+
+    const convState = {
+      fmt: 'image/webp',
+      quality: 80,
+      icoSize: 64,
+      lastBlob: null,
+      lastExt: '.webp',
+      origRefBytes: 0,
+      thumbUrl: '',
+      seq: 0,
+      debounceTimer: null,
+    };
+
+    function buildCompositeCanvasForConvert(maxDimOverride = 0) {
+      const full = createLayerCanvas(doc.width, doc.height);
+      renderCompositeTo(full.getContext('2d', { willReadFrequently: true }), doc.width, doc.height, true);
+      let tw = doc.width, th = doc.height;
+      let maxD = maxDimOverride;
+      if (!maxD) {
+        const sv = convScaleSel.value;
+        if (sv === 'custom') {
+          const cw = Math.max(32, Math.min(8192, parseInt(convCustomW.value, 10) || doc.width));
+          if (doc.width > cw) {
+            const r = cw / doc.width;
+            tw = cw;
+            th = Math.max(1, Math.round(doc.height * r));
+          }
+        } else {
+          maxD = parseInt(sv, 10) || 0;
+        }
+      }
+      if (maxD > 0 && Math.max(tw, th) > maxD) {
+        const r = maxD / Math.max(tw, th);
+        tw = Math.max(1, Math.round(tw * r));
+        th = Math.max(1, Math.round(th * r));
+      }
+      if (tw === doc.width && th === doc.height) return full;
+      const scaled = createLayerCanvas(tw, th);
+      const sctx = scaled.getContext('2d', { willReadFrequently: true });
+      sctx.imageSmoothingEnabled = true;
+      sctx.imageSmoothingQuality = 'high';
+      sctx.drawImage(full, 0, 0, tw, th);
+      return scaled;
+    }
+
+    async function encodeCanvasByFormat(canvas, fmt, quality01, icoSize) {
+      if (fmt === 'image/bmp') return encodeCanvasToBmpBlob(canvas);
+      if (fmt === 'image/x-icon') return encodeCanvasToIcoBlob(canvas, icoSize);
+      if (fmt === 'application/pdf') return encodeCanvasToPdfBlob(canvas, quality01);
+      const out = createLayerCanvas(canvas.width, canvas.height);
+      const octx = out.getContext('2d');
+      if (fmt === 'image/jpeg') {
+        octx.fillStyle = '#ffffff';
+        octx.fillRect(0, 0, out.width, out.height);
+      }
+      octx.drawImage(canvas, 0, 0);
+      return new Promise((resolve, reject) => {
+        out.toBlob((blob) => {
+          if (blob) resolve(blob);
+          else reject(new Error('Format export failed: ' + fmt));
+        }, fmt, quality01);
+      });
+    }
+
+    async function computeConvertedResult() {
+      const mySeq = ++convState.seq;
+      const metaFmt = CONV_FMT_META[convState.fmt] || CONV_FMT_META['image/webp'];
+      convNewSz.textContent = '…';
+      convNote.textContent = '';
+
+      try {
+        let canvas = buildCompositeCanvasForConvert(0);
+        let usedQ = Math.max(0.1, Math.min(1, convState.quality / 100));
+        let blob = null;
+        let autoNote = '';
+
+        if (metaFmt.lossy && convTargetEn.checked) {
+          const targetBytes = Math.max(10, parseInt(convTargetKb.value, 10) || 250) * 1024;
+          let lo = 0.08, hi = 0.96, bestBlob = null, bestQ = lo;
+          // First check if high quality already fits
+          const hiBlob = await encodeCanvasByFormat(canvas, convState.fmt, hi, convState.icoSize);
+          if (mySeq !== convState.seq) return;
+          if (hiBlob.size <= targetBytes) {
+            bestBlob = hiBlob; bestQ = hi;
+          } else {
+            for (let step = 0; step < 7; step++) {
+              const mid = (lo + hi) / 2;
+              const bTest = await encodeCanvasByFormat(canvas, convState.fmt, mid, convState.icoSize);
+              if (mySeq !== convState.seq) return;
+              if (bTest.size <= targetBytes) {
+                bestBlob = bTest; bestQ = mid; lo = mid;
+              } else {
+                hi = mid;
+              }
+            }
+            if (!bestBlob) {
+              // Still above target even at minimum quality: gently downscale up to 3 steps
+              let cur = canvas;
+              for (let s = 0; s < 3; s++) {
+                const nw = Math.max(64, Math.round(cur.width * 0.78));
+                const nh = Math.max(64, Math.round(cur.height * 0.78));
+                const nextC = createLayerCanvas(nw, nh);
+                const nctx = nextC.getContext('2d');
+                nctx.imageSmoothingEnabled = true;
+                nctx.imageSmoothingQuality = 'high';
+                nctx.drawImage(cur, 0, 0, nw, nh);
+                cur = nextC;
+                const bTest = await encodeCanvasByFormat(cur, convState.fmt, 0.35, convState.icoSize);
+                if (mySeq !== convState.seq) return;
+                bestBlob = bTest; bestQ = 0.35; canvas = cur;
+                if (bTest.size <= targetBytes) break;
+              }
+            }
+          }
+          blob = bestBlob;
+          usedQ = bestQ;
+          autoNote = `${psT('Auto quality:', 'Qualité auto :', 'Calidad auto:')} ${Math.round(usedQ * 100)}%`;
+        } else {
+          blob = await encodeCanvasByFormat(canvas, convState.fmt, usedQ, convState.icoSize);
+          if (mySeq !== convState.seq) return;
+        }
+
+        convState.lastBlob = blob;
+        convState.lastExt = metaFmt.ext;
+        const outW = convState.fmt === 'image/x-icon' ? convState.icoSize : canvas.width;
+        const outH = convState.fmt === 'image/x-icon' ? convState.icoSize : canvas.height;
+        convOutFmt.textContent = metaFmt.label;
+        convOutDims.textContent = `${outW} × ${outH} px`;
+        convOrigSz.textContent = formatByteSize(convState.origRefBytes);
+        convNewSz.textContent = formatByteSize(blob.size);
+        convNote.textContent = autoNote;
+
+        if (convState.origRefBytes > 0) {
+          const diffPct = Math.round((1 - blob.size / convState.origRefBytes) * 100);
+          if (diffPct > 0) {
+            convPct.textContent = `−${diffPct}%`;
+            convPct.classList.remove('neutral');
+          } else if (diffPct < 0) {
+            convPct.textContent = `+${Math.abs(diffPct)}%`;
+            convPct.classList.add('neutral');
+          } else {
+            convPct.textContent = '0%';
+            convPct.classList.add('neutral');
+          }
+        } else {
+          convPct.textContent = '—';
+          convPct.classList.add('neutral');
+        }
+
+        if (convState.thumbUrl) { URL.revokeObjectURL(convState.thumbUrl); convState.thumbUrl = ''; }
+        if (convState.fmt === 'application/pdf') {
+          convThumb.src = canvas.toDataURL('image/jpeg', 0.65);
+        } else {
+          convState.thumbUrl = URL.createObjectURL(blob);
+          convThumb.src = convState.thumbUrl;
+        }
+      } catch (err) {
+        if (mySeq !== convState.seq) return;
+        convNewSz.textContent = 'Erreur';
+        convNote.textContent = String(err && err.message ? err.message : err);
+      }
+    }
+
+    function scheduleConvertPreview() {
+      clearTimeout(convState.debounceTimer);
+      convState.debounceTimer = setTimeout(computeConvertedResult, 90);
+    }
+
+    function syncConvControlsUI() {
+      const metaFmt = CONV_FMT_META[convState.fmt] || CONV_FMT_META['image/webp'];
+      convFmtBtns.forEach(btn => btn.classList.toggle('active', btn.dataset.fmt === convState.fmt));
+      convQBox.style.display = metaFmt.lossy ? '' : 'none';
+      convIcoBox.style.display = convState.fmt === 'image/x-icon' ? '' : 'none';
+      convScaleBox.style.display = convState.fmt === 'image/x-icon' ? 'none' : '';
+      const isCustom = convScaleSel.value === 'custom';
+      convCustomW.disabled = !isCustom;
+      convCustomWWrap.style.opacity = isCustom ? '1' : '.45';
+      convTargetKb.disabled = !convTargetEn.checked;
+      convQInp.disabled = convTargetEn.checked;
+    }
+
+    async function openConvertModal() {
+      convModal.classList.add('open');
+      syncConvControlsUI();
+      convOrigSz.textContent = '…';
+      try {
+        const refPng = await exportCompositeBlob('image/png', 1);
+        convState.origRefBytes = refPng.size;
+      } catch (_) {
+        convState.origRefBytes = 0;
+      }
+      computeConvertedResult();
+    }
+
+    b.querySelector('.ps-act-conv').onclick = openConvertModal;
+    b.querySelector('.ps-open-conv-side').onclick = openConvertModal;
+    convModal.querySelector('.ps-conv-close').onclick = () => convModal.classList.remove('open');
+
+    convFmtBtns.forEach(btn => {
+      btn.onclick = () => {
+        if (btn.disabled) return;
+        convState.fmt = btn.dataset.fmt;
+        syncConvControlsUI();
+        scheduleConvertPreview();
+      };
+    });
+    convQInp.oninput = () => {
+      convState.quality = Number(convQInp.value);
+      convQVal.textContent = convState.quality + '%';
+      convQPresets.forEach(p => p.classList.toggle('active', Number(p.dataset.q) === convState.quality));
+      scheduleConvertPreview();
+    };
+    convQPresets.forEach(p => {
+      p.onclick = () => {
+        convTargetEn.checked = false;
+        convState.quality = Number(p.dataset.q);
+        convQInp.value = convState.quality;
+        convQVal.textContent = convState.quality + '%';
+        convQPresets.forEach(x => x.classList.toggle('active', x === p));
+        syncConvControlsUI();
+        scheduleConvertPreview();
+      };
+    });
+    convTargetEn.onchange = () => { syncConvControlsUI(); scheduleConvertPreview(); };
+    convTargetKb.oninput = () => scheduleConvertPreview();
+    convIcoBtns.forEach(btn => {
+      btn.onclick = () => {
+        convState.icoSize = Number(btn.dataset.sz) || 64;
+        convIcoBtns.forEach(x => x.classList.toggle('active', x === btn));
+        scheduleConvertPreview();
+      };
+    });
+    convScaleSel.onchange = () => { syncConvControlsUI(); scheduleConvertPreview(); };
+    convCustomW.oninput = () => scheduleConvertPreview();
+
+    convModal.querySelector('.ps-conv-dl').onclick = async () => {
+      if (!convState.lastBlob) await computeConvertedResult();
+      if (!convState.lastBlob) return;
+      const base = (doc.fileName || 'photo').replace(/\.[^.]+$/, '');
+      const fname = base + convState.lastExt;
+      const url = URL.createObjectURL(convState.lastBlob);
+      const a = document.createElement('a');
+      a.href = url; a.download = fname;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      showToast(`⬇️ ${fname} (${formatByteSize(convState.lastBlob.size)})`, 'ok');
+    };
+
+    convModal.querySelector('.ps-conv-save').onclick = async () => {
+      if (!convState.lastBlob) await computeConvertedResult();
+      if (!convState.lastBlob) return;
+      const blobToSave = convState.lastBlob;
+      const ext = convState.lastExt;
+      const base = (doc.fileName || 'photo').replace(/\.[^.]+$/, '');
+      const defaultDir = ext === '.pdf' ? 'Documents' : 'Pictures';
+      const initRel = `${defaultDir}/${base}${ext}`;
+      if (window.EditorUtils && typeof window.EditorUtils.openServerFileModal === 'function') {
+        window.EditorUtils.openServerFileModal({
+          mode: 'save',
+          title: '💾 ' + psT('Save Converted File to IsrBox', 'Enregistrer le fichier converti sur IsrBox', 'Guardar archivo convertido en IsrBox'),
+          initialShare: doc.fileShare || 'home',
+          initialRel: initRel,
+          defaultExt: ext,
+          onConfirm: async (share, fullRel) => {
+            try {
+              const cleanRel = fullRel.replace(/^\/+/, '');
+              const slash = cleanRel.lastIndexOf('/');
+              const dirPath = slash >= 0 ? cleanRel.slice(0, slash) : '';
+              const fname = slash >= 0 ? cleanRel.slice(slash + 1) : cleanRel;
+              const fd = new FormData();
+              fd.append('csrf', CSRF_TOKEN);
+              fd.append('action', 'ajax_upload');
+              fd.append('share', share);
+              fd.append('path', dirPath);
+              fd.append('rel_file_path', fname);
+              fd.append('file', blobToSave, fname);
+              const resp = await fetch('/api/desktop.php', { method: 'POST', body: fd });
+              const res = await resp.json();
+              if (!res.ok) { showAjaxError(res.error || 'Save error'); return; }
+              if (typeof reloadAllExplorerWindows === 'function') reloadAllExplorerWindows();
+              showToast(`💾 ${fname} (${formatByteSize(blobToSave.size)}) — ${psT('Saved!', 'Enregistré !', '¡Guardado!')}`, 'ok');
+              convModal.classList.remove('open');
+            } catch (err) {
+              showAjaxError(String(err && err.message ? err.message : err));
+            }
+          }
+        });
+      }
+    };
+
     b.querySelector('.ps-act-wp').onclick = () => {
       if (typeof setDesktopWallpaper !== 'function') return;
       const out = createLayerCanvas(Math.min(1920, doc.width), Math.min(1080, Math.round(doc.height * Math.min(1, 1920 / doc.width))));
@@ -2019,6 +2607,8 @@
 
     meta.cleanups.push(() => {
       clearTimeout(histTimer);
+      clearTimeout(convState.debounceTimer);
+      if (convState.thumbUrl) { URL.revokeObjectURL(convState.thumbUrl); convState.thumbUrl = ''; }
       window.removeEventListener('mousemove', onDocMove);
       window.removeEventListener('mouseup', onDocUp);
       window.removeEventListener('keydown', onKeyDown);

@@ -860,6 +860,35 @@ def firefox_resize(username, width, height):
         return {"ok": True, "width": w, "height": h}
 
 
+UNATTENDED_FF_CONF = "/etc/apt/apt.conf.d/51unattended-upgrades-firefox"
+
+
+def ensure_firefox_unattended_upgrades():
+    """Configure unattended-upgrades to automatically keep Mozilla APT Firefox updated."""
+    if not os.path.isdir("/etc/apt/apt.conf.d"):
+        return False
+    if not os.path.isfile("/etc/apt/sources.list.d/mozilla.list"):
+        return False
+    desired = (
+        "// Managed by IsrBox: automatically update official Mozilla Firefox .deb via unattended-upgrades\n"
+        'Unattended-Upgrade::Origins-Pattern {\n'
+        '    "origin=mozilla,archive=mozilla";\n'
+        '};\n'
+    )
+    try:
+        cur = ""
+        if os.path.isfile(UNATTENDED_FF_CONF):
+            with open(UNATTENDED_FF_CONF, "r", encoding="utf-8", errors="ignore") as f:
+                cur = f.read()
+        if cur != desired:
+            with open(UNATTENDED_FF_CONF, "w", encoding="utf-8") as f:
+                f.write(desired)
+            os.chmod(UNATTENDED_FF_CONF, 0o644)
+        return True
+    except OSError:
+        return False
+
+
 def firefox_install():
     """Admin-only: install native Firefox (.deb on Ubuntu/Debian) + Xvfb + Openbox + x11vnc + noVNC + Apache WS proxy."""
     with _LOCK:
@@ -879,7 +908,7 @@ def firefox_install():
         base_pkgs = [
             "xvfb", "openbox", "x11vnc", "novnc", "python3-websockify",
             "xclip", "x11-xserver-utils", "fonts-dejavu-core", "fonts-liberation",
-            "ca-certificates", "curl", "gnupg",
+            "ca-certificates", "curl", "gnupg", "unattended-upgrades",
         ]
         r0 = subprocess.run(["apt-get", "update", "-qq"], env=env, capture_output=True, text=True, timeout=180)
         if r0.returncode != 0:
@@ -925,6 +954,7 @@ def firefox_install():
                     if rf2.returncode != 0:
                         raise RuntimeError(f"Firefox installation failed: {rf2.stderr[-400:]}")
 
+        ensure_firefox_unattended_upgrades()
         ensure_apache_proxy()
         st = check_stack_installed()
         if not st["installed"]:

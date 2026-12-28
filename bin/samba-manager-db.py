@@ -134,7 +134,7 @@ def api_do_update(conn):
     run(["chown", "-R", "www-data:www-data", f"{APP_DIR}/web"])
     if os.path.isdir(UPLOAD_TMP_DIR):
         run(["chown", "-R", "www-data:www-data", UPLOAD_TMP_DIR])
-    for pyf in ("samba-manager-db.py", "samba-manager-socketd.py", "firefox_manager.py"):
+    for pyf in ("samba-manager-db.py", "samba-manager-socketd.py", "firefox_manager.py", "pdf_manager.py"):
         fp = os.path.join(BIN_DIR, pyf)
         if os.path.isfile(fp):
             os.chmod(fp, 0o750)
@@ -2987,6 +2987,198 @@ def dispatch_command(argv, conn):
             log_audit(conn, "FIREFOX_INSTALL", "system", "Installed native Firefox + noVNC stack")
             return json.dumps(res)
         raise RuntimeError(f"Unknown firefox command: {cmd}")
+    elif cmd.startswith("--api-pdf-"):
+        if BIN_DIR not in sys.path:
+            sys.path.insert(0, BIN_DIR)
+        import pdf_manager as pm
+
+        def _safe_temp_pdf_path(username, token, prefix="pdf_work_"):
+            u_clean = re.sub(r"[^a-zA-Z0-9._-]", "_", username)
+            if not re.match(rf"^{re.escape(prefix)}{re.escape(u_clean)}_[a-f0-9]{{16}}\.(pdf|json)$", token or ""):
+                raise RuntimeError("Invalid temporary file token.")
+            base_real = os.path.realpath(UPLOAD_TMP_DIR)
+            full = os.path.realpath(os.path.join(base_real, token))
+            if not full.startswith(base_real + os.sep) or not os.path.isfile(full):
+                raise RuntimeError("Temporary PDF file not found.")
+            return full
+
+        def _resolve_pdf_source(username, share_key, rel_path):
+            if share_key == "__temp__":
+                return _safe_temp_pdf_path(username, rel_path, prefix="pdf_work_")
+            info, _, target_p = resolve_safe_path(conn, username, share_key, rel_path)
+            if not os.path.isfile(target_p):
+                raise RuntimeError(f"File not found: {rel_path}")
+            _assert_user_can_read(username, info["group"], target_p)
+            return target_p
+
+        def _commit_pdf_to_share(username, share_key, rel_path, src_tmp_path):
+            if share_key == "__temp__":
+                os.makedirs(UPLOAD_TMP_DIR, exist_ok=True)
+                u_clean = re.sub(r"[^a-zA-Z0-9._-]", "_", username)
+                tok = f"pdf_out_{u_clean}_{os.urandom(8).hex()}.pdf"
+                dst_p = os.path.join(UPLOAD_TMP_DIR, tok)
+                shutil.copyfile(src_tmp_path, dst_p)
+                try:
+                    os.chown(dst_p, 0, grp.getgrnam("www-data").gr_gid)
+                    os.chmod(dst_p, 0o640)
+                except Exception:
+                    os.chmod(dst_p, 0o644)
+                return tok
+
+            clean_rel = (rel_path or "").strip().lstrip("/")
+            if not clean_rel:
+                raise RuntimeError("Destination filename is required.")
+            info, _, target_p = resolve_safe_path(conn, username, share_key, clean_rel)
+            parent_dir = os.path.dirname(target_p)
+            src_fd = os.open(src_tmp_path, os.O_RDONLY)
+            try:
+                def _do_write():
+                    if parent_dir and not os.path.isdir(parent_dir):
+                        os.makedirs(parent_dir, exist_ok=True)
+                    tmp_dst = os.path.join(parent_dir, f".isrpdf_tmp_{os.getpid()}_{os.urandom(4).hex()}")
+                    try:
+                        os.lseek(src_fd, 0, os.SEEK_SET)
+                        with open(tmp_dst, "wb") as out_f:
+                            while True:
+                                chunk = os.read(src_fd, 65536)
+                                if not chunk:
+                                    break
+                                out_f.write(chunk)
+                        os.replace(tmp_dst, target_p)
+                    except Exception:
+                        try:
+                            if os.path.exists(tmp_dst):
+                                os.unlink(tmp_dst)
+                        except OSError:
+                            pass
+                        raise
+                run_as_user_task(username, info["group"], _do_write)
+            finally:
+                os.close(src_fd)
+            return clean_rel
+
+        if cmd == "--api-pdf-status":
+            return json.dumps(pm.pdf_check_stack())
+        elif cmd == "--api-pdf-install":
+            res = pm.pdf_install()
+            log_audit(conn, "PDF_INSTALL", "system", "Installed PyMuPDF + Pillow + Ghostscript PDF stack")
+            return json.dumps(res)
+        elif cmd == "--api-pdf-info":
+            u, sh, rel = argv[2], argv[3], argv[4]
+            pw = argv[5] if len(argv) > 5 else ""
+            src_p = _resolve_pdf_source(u, sh, rel)
+            return json.dumps(pm.pdf_info(src_p, password=pw))
+        elif cmd == "--api-pdf-render":
+            u, sh, rel = argv[2], argv[3], argv[4]
+            pg_idx = int(argv[5])
+            dpi = int(argv[6]) if len(argv) > 6 else 150
+            pw = argv[7] if len(argv) > 7 else ""
+            extra_rot = int(argv[8]) if len(argv) > 8 else 0
+            src_p = _resolve_pdf_source(u, sh, rel)
+            return json.dumps(pm.pdf_render_page(src_p, pg_idx, dpi=dpi, password=pw, extra_rot=extra_rot))
+        elif cmd == "--api-pdf-text":
+            u, sh, rel = argv[2], argv[3], argv[4]
+            pg_raw = argv[5] if len(argv) > 5 else ""
+            pw = argv[6] if len(argv) > 6 else ""
+            pg_idx = int(pg_raw) if pg_raw not in ("", "all", "-1") else None
+            src_p = _resolve_pdf_source(u, sh, rel)
+            return json.dumps(pm.pdf_extract_text(src_p, page_idx=pg_idx, password=pw))
+        elif cmd == "--api-pdf-save":
+            u, src_sh, src_rel, dst_sh, dst_rel, ops_tok = argv[2], argv[3], argv[4], argv[5], argv[6], argv[7]
+            pw = argv[8] if len(argv) > 8 else ""
+            ops_p = _safe_temp_pdf_path(u, ops_tok, prefix="pdf_ops_")
+            try:
+                with open(ops_p, "r", encoding="utf-8") as f:
+                    ops = json.load(f)
+            finally:
+                try:
+                    os.unlink(ops_p)
+                except OSError:
+                    pass
+            src_p = _resolve_pdf_source(u, src_sh, src_rel) if (src_sh and src_rel) else ""
+            saved_ref = {"ref": ""}
+            def _commit(tmp_out):
+                saved_ref["ref"] = _commit_pdf_to_share(u, dst_sh, dst_rel, tmp_out)
+            res = pm.pdf_save_edited(src_p, ops, _commit, password=pw)
+            if dst_sh == "__temp__":
+                res["download_token"] = saved_ref["ref"]
+            else:
+                res["saved_share"] = dst_sh
+                res["saved_rel"] = saved_ref["ref"]
+            return json.dumps(res)
+        elif cmd == "--api-pdf-create":
+            u, dst_sh, dst_rel = argv[2], argv[3], argv[4]
+            sz_name = argv[5] if len(argv) > 5 else "A4"
+            orient = argv[6] if len(argv) > 6 else "portrait"
+            pages = int(argv[7]) if len(argv) > 7 else 1
+            saved_ref = {"ref": ""}
+            def _commit(tmp_out):
+                saved_ref["ref"] = _commit_pdf_to_share(u, dst_sh, dst_rel, tmp_out)
+            res = pm.pdf_create_blank(size=sz_name, orientation=orient, pages=pages, commit_fn=_commit)
+            res["saved_share"] = dst_sh
+            res["saved_rel"] = saved_ref["ref"]
+            return json.dumps(res)
+        elif cmd == "--api-pdf-merge":
+            u, srcs_json, dst_sh, dst_rel = argv[2], argv[3], argv[4], argv[5]
+            items = json.loads(srcs_json)
+            src_paths = [_resolve_pdf_source(u, it["share"], it["rel"]) for it in items]
+            saved_ref = {"ref": ""}
+            def _commit(tmp_out):
+                saved_ref["ref"] = _commit_pdf_to_share(u, dst_sh, dst_rel, tmp_out)
+            res = pm.pdf_merge(src_paths, _commit)
+            res["saved_share"] = dst_sh
+            res["saved_rel"] = saved_ref["ref"]
+            return json.dumps(res)
+        elif cmd == "--api-pdf-split":
+            u, src_sh, src_rel, dst_sh, dst_dir, base_name, ranges_str = argv[2], argv[3], argv[4], argv[5], argv[6], argv[7], argv[8]
+            pw = argv[9] if len(argv) > 9 else ""
+            src_p = _resolve_pdf_source(u, src_sh, src_rel)
+            clean_dir = (dst_dir or "").strip().strip("/")
+            def _commit_item(tmp_out, fname):
+                rel_out = f"{clean_dir}/{fname}" if clean_dir else fname
+                _commit_pdf_to_share(u, dst_sh, rel_out, tmp_out)
+            res = pm.pdf_split(src_p, ranges_str, base_name, _commit_item, password=pw)
+            res["dst_share"] = dst_sh
+            res["dst_dir"] = clean_dir
+            return json.dumps(res)
+        elif cmd == "--api-pdf-images-to-pdf":
+            u, srcs_json, dst_sh, dst_rel = argv[2], argv[3], argv[4], argv[5]
+            page_mode = argv[6] if len(argv) > 6 else "fit"
+            items = json.loads(srcs_json)
+            img_paths = [_resolve_pdf_source(u, it["share"], it["rel"]) for it in items]
+            saved_ref = {"ref": ""}
+            def _commit(tmp_out):
+                saved_ref["ref"] = _commit_pdf_to_share(u, dst_sh, dst_rel, tmp_out)
+            res = pm.pdf_images_to_pdf(img_paths, _commit, page_mode=page_mode)
+            res["saved_share"] = dst_sh
+            res["saved_rel"] = saved_ref["ref"]
+            return json.dumps(res)
+        elif cmd == "--api-pdf-to-images":
+            u, src_sh, src_rel, dst_sh, dst_dir, base_name, fmt, dpi, pages_spec = (
+                argv[2], argv[3], argv[4], argv[5], argv[6], argv[7], argv[8], int(argv[9]), argv[10]
+            )
+            pw = argv[11] if len(argv) > 11 else ""
+            src_p = _resolve_pdf_source(u, src_sh, src_rel)
+            clean_dir = (dst_dir or "").strip().strip("/")
+            def _commit_item(tmp_out, fname):
+                rel_out = f"{clean_dir}/{fname}" if clean_dir else fname
+                _commit_pdf_to_share(u, dst_sh, rel_out, tmp_out)
+            res = pm.pdf_to_images(src_p, base_name, _commit_item, fmt=fmt, dpi=dpi, pages_spec=pages_spec, password=pw)
+            res["dst_share"] = dst_sh
+            res["dst_dir"] = clean_dir
+            return json.dumps(res)
+        elif cmd == "--api-pdf-compress":
+            u, src_sh, src_rel, dst_sh, dst_rel, preset = argv[2], argv[3], argv[4], argv[5], argv[6], argv[7]
+            pw = argv[8] if len(argv) > 8 else ""
+            src_p = _resolve_pdf_source(u, src_sh, src_rel)
+            saved_ref = {"ref": ""}
+            def _commit(tmp_out):
+                saved_ref["ref"] = _commit_pdf_to_share(u, dst_sh, dst_rel, tmp_out)
+            res = pm.pdf_compress_file(src_p, preset, _commit, password=pw)
+            res["saved_share"] = dst_sh
+            res["saved_rel"] = saved_ref["ref"]
+            return json.dumps(res)
+        raise RuntimeError(f"Unknown pdf command: {cmd}")
     elif cmd == "--api-wg-user-config":
         return json.dumps(api_wg_user_config(conn, argv[2]))
     elif cmd == "--api-wg-regen":
