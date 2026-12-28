@@ -105,15 +105,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'login
 if (empty($_SESSION['smb_user'])) {
 ?>
 <!DOCTYPE html>
-<html lang="fr" data-theme="win11-dark">
+<html lang="fr" data-theme="dark">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Login / Connexion — <?= htmlspecialchars($hostname) ?></title>
 <script>
 (function() {
-  const valid = ['win11-light', 'win11-dark', 'light', 'mid', 'dark'];
-  const saved = localStorage.getItem('win_explorer_theme') || 'win11-dark';
-  document.documentElement.setAttribute('data-theme', valid.includes(saved) ? saved : 'dark');
+  const map = { 'win11-light': 'light', 'win11-dark': 'dark', light: 'light', mid: 'mid', dark: 'dark' };
+  const raw = localStorage.getItem('win_explorer_theme') || 'dark';
+  const norm = map[raw] || 'dark';
+  if (raw !== norm) localStorage.setItem('win_explorer_theme', norm);
+  document.documentElement.setAttribute('data-theme', norm);
 })();
 </script>
 <link rel="stylesheet" href="/css/desktop.css?v=<?= htmlspecialchars($app_version) ?>">
@@ -121,10 +123,9 @@ if (empty($_SESSION['smb_user'])) {
 <body class="login-page">
   <div class="win-login">
     <div class="login-theme-top">
-      <button type="button" class="lang-pill" data-login-theme="win11-light" onclick="setLoginTheme('win11-light')" title="Windows 11 Clair">🪟☀️</button>
-      <button type="button" class="lang-pill" data-login-theme="win11-dark" onclick="setLoginTheme('win11-dark')" title="Windows 11 Sombre">🪟🌙</button>
-      <button type="button" class="lang-pill" data-login-theme="light" onclick="setLoginTheme('light')" title="Clair">☀️</button>
-      <button type="button" class="lang-pill" data-login-theme="dark" onclick="setLoginTheme('dark')" title="Sombre">🌙</button>
+      <button type="button" class="lang-pill" data-login-theme="light" onclick="setLoginTheme('light')" title="Clair / Light / Claro">☀️</button>
+      <button type="button" class="lang-pill" data-login-theme="mid" onclick="setLoginTheme('mid')" title="Gris / Gray">🌗</button>
+      <button type="button" class="lang-pill" data-login-theme="dark" onclick="setLoginTheme('dark')" title="Sombre / Dark / Oscuro">🌙</button>
     </div>
     <div class="lang-switch-top">
       <button type="button" id="btn-lang-fr" class="lang-pill" onclick="setLoginLang('fr')">FR</button>
@@ -146,9 +147,11 @@ if (empty($_SESSION['smb_user'])) {
 <script>
 const DEF_LANG = <?= json_encode(DEFAULT_UI_LANG) ?>;
 function setLoginTheme(th) {
-  document.documentElement.setAttribute('data-theme', th);
-  localStorage.setItem('win_explorer_theme', th);
-  document.querySelectorAll('[data-login-theme]').forEach(b => b.classList.toggle('active', b.dataset.loginTheme === th));
+  const map = { 'win11-light': 'light', 'win11-dark': 'dark', light: 'light', mid: 'mid', dark: 'dark' };
+  const norm = map[th] || 'dark';
+  document.documentElement.setAttribute('data-theme', norm);
+  localStorage.setItem('win_explorer_theme', norm);
+  document.querySelectorAll('[data-login-theme]').forEach(b => b.classList.toggle('active', b.dataset.loginTheme === norm));
 }
 (function applyLoginWallpaper() {
   try {
@@ -186,7 +189,7 @@ function setLoginLang(l) {
     document.getElementById('btn-sub').textContent = 'Se connecter';
   }
 }
-setLoginTheme(localStorage.getItem('win_explorer_theme') || 'win11-dark');
+setLoginTheme(localStorage.getItem('win_explorer_theme') || 'dark');
 setLoginLang(localStorage.getItem('win_ui_lang') || DEF_LANG || 'en');
 </script>
 
@@ -329,15 +332,17 @@ $bdisk_pct = (int)($data['backup_disk']['used_pct'] ?? 0);
 $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '50 GB', 100 => '100 GB', 250 => '250 GB', 500 => '500 GB'];
 ?>
 <!DOCTYPE html>
-<html lang="fr" data-theme="win11-dark">
+<html lang="fr" data-theme="dark">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Samba Desktop — <?= htmlspecialchars($hostname) ?></title>
 <script>
 (function() {
-  const valid = ['win11-light', 'win11-dark', 'light', 'mid', 'dark'];
-  const savedTheme = localStorage.getItem('win_explorer_theme') || 'win11-dark';
-  document.documentElement.setAttribute('data-theme', valid.includes(savedTheme) ? savedTheme : 'dark');
+  const map = { 'win11-light': 'light', 'win11-dark': 'dark', light: 'light', mid: 'mid', dark: 'dark' };
+  const raw = localStorage.getItem('win_explorer_theme') || 'dark';
+  const norm = map[raw] || 'dark';
+  if (raw !== norm) localStorage.setItem('win_explorer_theme', norm);
+  document.documentElement.setAttribute('data-theme', norm);
 })();
 </script>
 <link rel="stylesheet" href="/css/desktop.css?v=<?= htmlspecialchars($app_version) ?>">
@@ -355,11 +360,6 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
   <div class="desktop-icon" onclick="openExplorerWindow('home', '', null)">
     <span class="d-ico">📁</span>
     <span class="d-lbl" data-i18n="desk_explorer">Explorateur</span>
-  </div>
-
-  <div class="desktop-icon" onclick="openExplorerWindow('public', '', 'Public')">
-    <span class="d-ico">🌐</span>
-    <span class="d-lbl">Public</span>
   </div>
 
   <div class="desktop-icon" onclick="openNotepadWindow()">
@@ -436,24 +436,16 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
   </div>
   <div class="ap-section-lbl" data-i18n="set_theme_title">Thème d'affichage</div>
   <div class="ap-theme-grid">
-    <button type="button" class="theme-card-btn" data-set-theme="win11-light" onclick="setExplorerTheme('win11-light')">
-      <div class="theme-swatch win11-light-sw"></div>
-      <span data-i18n="theme_win11_light">🪟 Win 11 Clair</span>
-    </button>
-    <button type="button" class="theme-card-btn" data-set-theme="win11-dark" onclick="setExplorerTheme('win11-dark')">
-      <div class="theme-swatch win11-dark-sw"></div>
-      <span data-i18n="theme_win11_dark">🪟 Win 11 Sombre</span>
-    </button>
     <button type="button" class="theme-card-btn" data-set-theme="light" onclick="setExplorerTheme('light')">
-      <div class="theme-swatch" style="background:#ffffff"></div>
+      <div class="theme-swatch light-sw"></div>
       <span data-i18n="theme_light">☀️ Clair</span>
     </button>
     <button type="button" class="theme-card-btn" data-set-theme="mid" onclick="setExplorerTheme('mid')">
-      <div class="theme-swatch" style="background:#2c323d"></div>
+      <div class="theme-swatch mid-sw"></div>
       <span data-i18n="theme_mid">🌗 Gris</span>
     </button>
     <button type="button" class="theme-card-btn" data-set-theme="dark" onclick="setExplorerTheme('dark')">
-      <div class="theme-swatch" style="background:#191919"></div>
+      <div class="theme-swatch dark-sw"></div>
       <span data-i18n="theme_dark">🌙 Sombre</span>
     </button>
   </div>
@@ -489,8 +481,6 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
 
 <div class="taskbar">
   <button type="button" class="start-btn" onclick="toggleStartMenu()">⊞ <span data-i18n="start">Démarrer</span></button>
-  <button type="button" class="taskbar-app-btn" style="border-bottom-color:transparent" onclick="openExplorerWindow('home', '', null)">📁 <span data-i18n="desk_explorer">Explorateur</span></button>
-  <button type="button" class="taskbar-app-btn" style="border-bottom-color:transparent" onclick="openFirefoxWindow()">🦊 <span data-i18n="desk_firefox">Firefox</span></button>
   <div id="taskbar-apps" class="taskbar-apps"></div>
   <div class="taskbar-tray">
     <?php if ($is_admin): ?>
@@ -673,25 +663,17 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
         </div>
 
         <h4>🎨 <span data-i18n="set_theme_title">Thème d'affichage</span></h4>
-        <div class="theme-cards-5">
-          <button type="button" class="theme-card-btn" data-set-theme="win11-light" onclick="setExplorerTheme('win11-light')">
-            <div class="theme-swatch win11-light-sw"></div>
-            <span data-i18n="theme_win11_light">🪟 Win 11 Clair</span>
-          </button>
-          <button type="button" class="theme-card-btn" data-set-theme="win11-dark" onclick="setExplorerTheme('win11-dark')">
-            <div class="theme-swatch win11-dark-sw"></div>
-            <span data-i18n="theme_win11_dark">🪟 Win 11 Sombre</span>
-          </button>
+        <div class="theme-cards-3">
           <button type="button" class="theme-card-btn" data-set-theme="light" onclick="setExplorerTheme('light')">
-            <div class="theme-swatch" style="background:#ffffff"></div>
+            <div class="theme-swatch light-sw"></div>
             <span data-i18n="theme_light">☀️ Clair</span>
           </button>
           <button type="button" class="theme-card-btn" data-set-theme="mid" onclick="setExplorerTheme('mid')">
-            <div class="theme-swatch" style="background:#2c323d"></div>
+            <div class="theme-swatch mid-sw"></div>
             <span data-i18n="theme_mid">🌗 Gris</span>
           </button>
           <button type="button" class="theme-card-btn" data-set-theme="dark" onclick="setExplorerTheme('dark')">
-            <div class="theme-swatch" style="background:#191919"></div>
+            <div class="theme-swatch dark-sw"></div>
             <span data-i18n="theme_dark">🌙 Sombre</span>
           </button>
         </div>
@@ -826,7 +808,7 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
 
 <div id="desktop-ctx-menu" class="ctx-menu">
   <button type="button" class="ctx-item" onclick="hideContextMenus(); openSettingsWindow()">🎨 <span data-i18n="desk_ctx_personalize">Personnaliser (Thème &amp; Fond)</span></button>
-  <button type="button" class="ctx-item" onclick="hideContextMenus(); setExplorerTheme(document.documentElement.getAttribute('data-theme')==='win11-light'?'win11-dark':'win11-light')">🪟 <span data-i18n="desk_ctx_win11">Passer au thème Windows 11</span></button>
+  <button type="button" class="ctx-item" onclick="hideContextMenus(); cycleExplorerTheme()">🌗 <span data-i18n="desk_ctx_cycle_theme">Changer de thème (Clair / Gris / Sombre)</span></button>
   <button type="button" class="ctx-item" onclick="hideContextMenus(); triggerUploadWallpaper()">💻 <span data-i18n="wp_upload_pc">Image du PC</span></button>
   <button type="button" class="ctx-item" onclick="hideContextMenus(); pickSambaWallpaper()">📁 <span data-i18n="wp_pick_samba">Depuis IsrBox</span></button>
   <div class="ctx-sep"></div>

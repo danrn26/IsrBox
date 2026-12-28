@@ -823,7 +823,10 @@ function openExplorerWindow(initialShare = 'home', initialPath = '', initialTitl
     lastSelectedIndex: -1,
     sortField: localStorage.getItem('win_explorer_sort_field') || 'name',
     sortDir: localStorage.getItem('win_explorer_sort_dir') || 'asc',
-    viewMode: localStorage.getItem('win_explorer_view') || 'list'
+    viewMode: localStorage.getItem('win_explorer_view') || 'list',
+    treeExpanded: new Set([`${initialShare || 'home'}::`]),
+    treeCache: new Map(),
+    treeLoading: new Set()
   };
   meta.explorerState = state;
 
@@ -1077,10 +1080,150 @@ async function navigateExplorerWindowTab(meta, tabId, share, path) {
   }
 }
 
+function getSidebarFolderIcon(name) {
+  const n = String(name || '').toLowerCase();
+  if (n === 'pictures' || n === 'images') return '🖼️';
+  if (n === 'documents') return '📄';
+  if (n === 'musique' || n === 'music') return '🎵';
+  if (n === 'videos' || n === 'vidéos') return '🎬';
+  if (n === 'downloads' || n === 'téléchargements') return '⬇️';
+  return '📁';
+}
+
+function getTreeNodeKey(share, rel) {
+  return `${share || 'home'}::${rel || ''}`;
+}
+
+async function fetchSidebarTreeChildren(meta, share, rel, force = false) {
+  const st = meta.explorerState;
+  if (!st) return;
+  const key = getTreeNodeKey(share, rel);
+  if (!force && st.treeCache.has(key)) return;
+  if (st.treeLoading.has(key)) return;
+  st.treeLoading.add(key);
+  renderSidebarTreeInWindow(meta);
+  try {
+    const resp = await fetch(`/?ajax_list=1&share=${encodeURIComponent(share)}&path=${encodeURIComponent(rel || '')}`);
+    const res = await resp.json();
+    if (res && res.ok) {
+      const dirs = (res.entries || [])
+        .filter(e => e.is_dir)
+        .map(e => ({ name: e.name, rel: e.rel }))
+        .sort((a, b) => a.name.localeCompare(b.name, currentLang, { numeric: true, sensitivity: 'base' }));
+      st.treeCache.set(key, dirs);
+    }
+  } catch (e) {
+    // Keep silent if offline or canceled
+  } finally {
+    st.treeLoading.delete(key);
+    renderSidebarTreeInWindow(meta);
+  }
+}
+
+function renderSidebarTreeInWindow(meta) {
+  const st = meta.explorerState;
+  if (!st || !meta.bodyEl) return;
+  const sb = meta.bodyEl.querySelector('.shares-sidebar-list');
+  if (!sb) return;
+  const fdata = st.data || {};
+  const curShare = fdata.current_share || 'home';
+  const curRel = fdata.rel_path || '';
+  const shares = fdata.shares || [];
+  sb.innerHTML = '';
+
+  const buildBranch = (shareKey, rel, label, icon, depth) => {
+    const key = getTreeNodeKey(shareKey, rel);
+    const isExpanded = st.treeExpanded.has(key);
+    const isLoading = st.treeLoading.has(key);
+    const cached = st.treeCache.has(key) ? st.treeCache.get(key) : null;
+    const isEmptyKnown = Array.isArray(cached) && cached.length === 0;
+    const isAct = curShare === shareKey && curRel === (rel || '');
+
+    const branch = document.createElement('div');
+    branch.className = 'tree-branch';
+
+    const row = document.createElement('div');
+    row.className = 'tree-row' + (isAct ? ' active' : '');
+
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'tree-toggle' + (isLoading ? ' is-loading' : (isEmptyKnown ? ' is-empty' : ''));
+    toggleBtn.textContent = isLoading ? '…' : (isExpanded ? '▾' : '▸');
+    toggleBtn.title = isExpanded ? '−' : '+';
+    toggleBtn.onclick = (e) => {
+      e.stopPropagation();
+      if (isEmptyKnown && !isExpanded) return;
+      if (st.treeExpanded.has(key)) {
+        st.treeExpanded.delete(key);
+        renderSidebarTreeInWindow(meta);
+      } else {
+        st.treeExpanded.add(key);
+        renderSidebarTreeInWindow(meta);
+        if (!st.treeCache.has(key)) fetchSidebarTreeChildren(meta, shareKey, rel);
+      }
+    };
+
+    const lblWrap = document.createElement('div');
+    lblWrap.className = 'tree-label-wrap';
+    lblWrap.innerHTML = `<span>${icon}</span><span class="tree-label-txt">${escHtml(label)}</span>`;
+
+    row.appendChild(toggleBtn);
+    row.appendChild(lblWrap);
+
+    row.onclick = () => navigateExplorerWindowTab(meta, st.activeTabId, shareKey, rel || '');
+    row.ondblclick = (e) => {
+      e.stopPropagation();
+      toggleBtn.click();
+    };
+    row.onauxclick = (e) => {
+      if (e.button === 1) {
+        e.preventDefault();
+        openExplorerWindow(shareKey, rel || '', label);
+      }
+    };
+    bindInternalDropTarget(row, () => ({ dstShare: shareKey, dstRel: rel || '' }));
+    branch.appendChild(row);
+
+    if (isExpanded && depth < 12) {
+      if (Array.isArray(cached)) {
+        if (cached.length > 0) {
+          const childrenBox = document.createElement('div');
+          childrenBox.className = 'tree-children';
+          cached.forEach(dir => {
+            const subIco = (shareKey === 'home' && !rel) ? getSidebarFolderIcon(dir.name) : '📁';
+            childrenBox.appendChild(buildBranch(shareKey, dir.rel, dir.name, subIco, depth + 1));
+          });
+          branch.appendChild(childrenBox);
+        }
+      } else if (!isLoading) {
+        fetchSidebarTreeChildren(meta, shareKey, rel);
+      }
+    }
+    return branch;
+  };
+
+  shares.forEach(sh => {
+    const ico = sh.key === 'home' ? '🏠' : (sh.key === 'public' ? '🌐' : '👥');
+    sb.appendChild(buildBranch(sh.key, '', sh.label, ico, 0));
+  });
+}
+
 function reloadExplorerWindow(meta) {
   const st = meta.explorerState;
+  if (st.treeCache) st.treeCache.clear();
   const tab = st.tabs.find(t => t.id === st.activeTabId) || st.tabs[0];
   navigateExplorerWindowTab(meta, tab.id, tab.share, tab.path);
+  if (st.treeExpanded) {
+    st.treeExpanded.forEach(key => {
+      const idx = key.indexOf('::');
+      if (idx === -1) return;
+      const sh = key.slice(0, idx);
+      const rp = key.slice(idx + 2);
+      if (!(sh === tab.share && rp === (tab.path || ''))) {
+        fetchSidebarTreeChildren(meta, sh, rp, true);
+      }
+    });
+  }
 }
 
 function reloadAllExplorerWindows() {
@@ -1154,19 +1297,22 @@ function renderExplorerWindow(meta, fdata) {
     addr.appendChild(segLink);
   });
 
-  const sb = b.querySelector('.shares-sidebar-list');
-  sb.innerHTML = '';
-  (fdata.shares || []).forEach(sh => {
-    const isAct = curShare === sh.key && !relPath;
-    const ico = sh.key === 'home' ? '🏠' : (sh.key === 'public' ? '🌐' : '👥');
-    const a = document.createElement('a');
-    a.className = 'side-item' + (isAct ? ' active' : '');
-    a.innerHTML = `<div class="side-item-left"><span>${ico}</span><span>${escHtml(sh.label)}</span></div>`;
-    a.onclick = () => navigateExplorerWindowTab(meta, st.activeTabId, sh.key, '');
-    a.onauxclick = (e) => { if (e.button === 1) { e.preventDefault(); openExplorerWindow(sh.key, '', sh.label); } };
-    bindInternalDropTarget(a, () => ({ dstShare: sh.key, dstRel: '' }));
-    sb.appendChild(a);
-  });
+  // Update tree cache directly from loaded entries & auto-expand active path ancestors
+  const curDirs = (fdata.entries || [])
+    .filter(e => e.is_dir)
+    .map(e => ({ name: e.name, rel: e.rel }))
+    .sort((a, bItem) => a.name.localeCompare(bItem.name, currentLang, { numeric: true, sensitivity: 'base' }));
+  st.treeCache.set(getTreeNodeKey(curShare, relPath), curDirs);
+  if (relPath) {
+    st.treeExpanded.add(getTreeNodeKey(curShare, ''));
+    let anc = '';
+    const parts = relPath.split('/').filter(Boolean);
+    for (let i = 0; i < parts.length - 1; i++) {
+      anc = anc ? `${anc}/${parts[i]}` : parts[i];
+      st.treeExpanded.add(getTreeNodeKey(curShare, anc));
+    }
+  }
+  renderSidebarTreeInWindow(meta);
 
   renderQuickAccessInWindow(meta);
 
@@ -1864,7 +2010,7 @@ async function uploadQueueToWindow(meta, queue) {
   reloadAllExplorerWindows();
 }
 
-const ISRBOX_THEMES = ['win11-light', 'win11-dark', 'light', 'mid', 'dark'];
+const ISRBOX_THEMES = ['light', 'mid', 'dark'];
 const ISRBOX_WALLPAPERS = {
   default: { id: 'default', url: '', thumb: '' },
   prism: { id: 'prism', url: '/img/wallpapers/prism.webp', thumb: '/img/wallpapers/prism-thumb.webp' },
@@ -1873,9 +2019,17 @@ const ISRBOX_WALLPAPERS = {
 };
 const WP_STORAGE_KEY = 'win_desktop_wallpaper';
 
+function normalizeTheme(raw) {
+  if (raw === 'win11-light' || raw === 'light') return 'light';
+  if (raw === 'mid') return 'mid';
+  return 'dark';
+}
+
 function getSavedTheme() {
-  const raw = localStorage.getItem('win_explorer_theme') || 'win11-dark';
-  return ISRBOX_THEMES.includes(raw) ? raw : 'dark';
+  const raw = localStorage.getItem('win_explorer_theme') || 'dark';
+  const norm = normalizeTheme(raw);
+  if (raw !== norm) localStorage.setItem('win_explorer_theme', norm);
+  return norm;
 }
 
 function getWallpaperPref() {
@@ -1938,13 +2092,19 @@ function syncAppearanceUI() {
 }
 
 function setExplorerTheme(theme) {
-  const valid = ISRBOX_THEMES.includes(theme) ? theme : 'dark';
+  const valid = normalizeTheme(theme);
   document.documentElement.setAttribute('data-theme', valid);
   localStorage.setItem('win_explorer_theme', valid);
   syncAppearanceUI();
   try {
     window.dispatchEvent(new CustomEvent('isrbox:themechange', { detail: { theme: valid } }));
   } catch (e) {}
+}
+
+function cycleExplorerTheme() {
+  const cur = getSavedTheme();
+  const idx = ISRBOX_THEMES.indexOf(cur);
+  setExplorerTheme(ISRBOX_THEMES[(idx + 1) % ISRBOX_THEMES.length]);
 }
 
 function setDesktopWallpaper(id, customUrl = '', customName = '', silent = false) {
@@ -2176,6 +2336,7 @@ if (typeof postExplorerAction === 'function') window.postExplorerAction = postEx
 if (typeof handlePickerFiles === 'function') window.handlePickerFiles = handlePickerFiles;
 if (typeof uploadQueueToWindow === 'function') window.uploadQueueToWindow = uploadQueueToWindow;
 if (typeof setExplorerTheme === 'function') window.setExplorerTheme = setExplorerTheme;
+if (typeof cycleExplorerTheme === 'function') window.cycleExplorerTheme = cycleExplorerTheme;
 if (typeof setDesktopWallpaper === 'function') window.setDesktopWallpaper = setDesktopWallpaper;
 if (typeof setWallpaperFit === 'function') window.setWallpaperFit = setWallpaperFit;
 if (typeof triggerUploadWallpaper === 'function') window.triggerUploadWallpaper = triggerUploadWallpaper;

@@ -136,7 +136,14 @@ def _kill_pid(pid, wait_sec=0.8):
         p = int(pid)
         if p <= 1:
             return
-        os.kill(p, signal.SIGTERM)
+        try:
+            pgid = os.getpgid(p)
+        except OSError:
+            pgid = None
+        if pgid and pgid == p and pgid != os.getpgid(0):
+            os.killpg(pgid, signal.SIGTERM)
+        else:
+            os.kill(p, signal.SIGTERM)
     except Exception:
         return
     deadline = time.time() + wait_sec
@@ -145,7 +152,14 @@ def _kill_pid(pid, wait_sec=0.8):
             return
         time.sleep(0.08)
     try:
-        os.kill(p, signal.SIGKILL)
+        try:
+            pgid = os.getpgid(p)
+        except OSError:
+            pgid = None
+        if pgid and pgid == p and pgid != os.getpgid(0):
+            os.killpg(pgid, signal.SIGKILL)
+        else:
+            os.kill(p, signal.SIGKILL)
     except Exception:
         pass
 
@@ -407,6 +421,12 @@ def _cleanup_user_session_unlocked(username):
     if sess:
         for key in ("firefox_pid", "vnc_pid", "wm_pid", "xvfb_pid"):
             _kill_pid(sess.get(key))
+        prof_dir = os.path.join(PROFILE_BASE_DIR, username, "profile")
+        if shutil.which("pkill"):
+            try:
+                subprocess.run(["pkill", "-TERM", "-u", username, "-f", prof_dir], capture_output=True, timeout=3)
+            except Exception:
+                pass
         disp = sess.get("display")
         if disp is not None:
             for stale in (f"/tmp/.X{disp}-lock", f"/tmp/.X11-unix/X{disp}"):

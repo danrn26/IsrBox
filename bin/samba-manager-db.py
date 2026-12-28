@@ -1245,6 +1245,22 @@ def api_user_change_own_password(conn, username, old_pass, new_pass):
         raise RuntimeError(f"smbpasswd error: {res.stderr or res.stdout}")
     log_audit(conn, "USER_PASSWD", u, "Password changed by user")
 
+DEFAULT_HOME_FOLDERS = ("Documents", "Pictures", "Musique", "Videos")
+
+def ensure_user_home_folders(u_dir, uid, gid):
+    os.makedirs(u_dir, exist_ok=True)
+    os.chown(u_dir, uid, gid)
+    os.chmod(u_dir, 0o700)
+    for sub in DEFAULT_HOME_FOLDERS:
+        sub_dir = os.path.join(u_dir, sub)
+        if not os.path.exists(sub_dir):
+            try:
+                os.makedirs(sub_dir, exist_ok=True)
+                os.chown(sub_dir, uid, gid)
+                os.chmod(sub_dir, 0o700)
+            except OSError:
+                pass
+
 def get_user_allowed_roots(conn, username):
     data_dir = get_data_dir(conn)
     u = re.sub(r"[^a-zA-Z0-9._-]", "", username)
@@ -1256,10 +1272,8 @@ def get_user_allowed_roots(conn, username):
         grps = [r["group_name"] for r in cur.fetchall()]
 
     u_dir = f"{data_dir}/users/{u}"
-    os.makedirs(u_dir, exist_ok=True)
     pw = pwd.getpwnam(u)
-    os.chown(u_dir, pw.pw_uid, pw.pw_gid)
-    os.chmod(u_dir, 0o700)
+    ensure_user_home_folders(u_dir, pw.pw_uid, pw.pw_gid)
 
     roots = {
         "home": {"key": "home", "label": f"Home ({u})", "base": u_dir, "group": None},
@@ -2561,7 +2575,8 @@ def dispatch_command(argv, conn):
             run(["useradd", "-M", "-s", "/usr/sbin/nologin", u])
         run(["usermod", "-aG", "smbusers", u])
         udir = f"{data_dir}/users/{u}"
-        os.makedirs(udir, exist_ok=True)
+        pw = pwd.getpwnam(u)
+        ensure_user_home_folders(udir, pw.pw_uid, pw.pw_gid)
         run(["chown", "-R", f"{u}:{u}", udir])
         os.chmod(udir, 0o700)
         run(["smbpasswd", "-s", "-a", u], input_text=f"{p}\n{p}\n")

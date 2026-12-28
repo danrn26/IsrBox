@@ -75,8 +75,27 @@
     const btnDl = b.querySelector('.ff-btn-dl');
 
     let isRunning = false;
+    let isClosing = false;
     let currentUrl = '';
     let resizeTimer = null;
+
+    function sendStopNow(useBeacon = false) {
+      isRunning = false;
+      try { frameEl.src = 'about:blank'; } catch (e) {}
+      const fd = new FormData();
+      fd.append('csrf', CSRF_TOKEN);
+      fd.append('action', 'stop');
+      if (useBeacon && navigator.sendBeacon) {
+        navigator.sendBeacon('/api/firefox.php', fd);
+      } else {
+        fetch('/api/firefox.php', {
+          method: 'POST',
+          body: fd,
+          keepalive: true,
+          credentials: 'same-origin'
+        }).catch(() => {});
+      }
+    }
 
     function setLed(state, label) {
       ledEl.className = 'ff-led ' + state;
@@ -95,6 +114,7 @@
     }
 
     function showFrame(url) {
+      if (isClosing) return;
       currentUrl = url;
       overlayEl.style.display = 'none';
       frameEl.style.display = 'block';
@@ -113,6 +133,7 @@
     }
 
     async function launchSession() {
+      if (isClosing) return;
       setLed('busy', ffT('Starting Firefox...', 'Démarrage de Firefox...', 'Iniciando Firefox...'));
       showOverlay(
         ffT('Starting your isolated Firefox session...', 'Démarrage de votre session Firefox isolée...', 'Iniciando tu sesión aislada de Firefox...'),
@@ -122,6 +143,10 @@
         const dims = getStageDims();
         const lang = (typeof currentLang !== 'undefined' ? currentLang : 'en');
         const res = await ffApi('start', { width: dims.width, height: dims.height, lang });
+        if (isClosing) {
+          sendStopNow(false);
+          return;
+        }
         if (!res.ok) {
           if (res.installed === false) {
             await autoInstallAndLaunch();
@@ -141,6 +166,7 @@
         setLed('ok', ffT('Active (1 session)', 'Actif (1 session)', 'Activo (1 sesión)'));
         showFrame(res.url);
       } catch (e) {
+        if (isClosing) return;
         setLed('is-err', ffT('Network error', 'Erreur réseau', 'Error de red'));
         showOverlay(
           ffT('Network error', 'Erreur réseau', 'Error de red'),
@@ -153,6 +179,7 @@
     }
 
     async function autoInstallAndLaunch() {
+      if (isClosing) return;
       setLed('busy', ffT('Auto-installing...', 'Installation auto...', 'Instalación auto...'));
       showOverlay(
         ffT('Preparing Firefox & noVNC automatically (first launch)...', 'Installation automatique de Firefox & noVNC (1ère ouverture)...', 'Instalación automática de Firefox y noVNC (primer uso)...'),
@@ -160,6 +187,7 @@
       );
       try {
         const r = await ffApi('install');
+        if (isClosing) return;
         if (!r.ok) {
           setLed('is-err', ffT('Install failed', 'Échec installation', 'Error de instalación'));
           showOverlay(
@@ -174,6 +202,7 @@
         showToast(ffT('Firefox ready!', 'Firefox prêt !', '¡Firefox listo!'), 'ok');
         await launchSession();
       } catch (err) {
+        if (isClosing) return;
         setLed('is-err', ffT('Error', 'Erreur', 'Error'));
         showOverlay(
           ffT('Installation error', 'Erreur d\'installation', 'Error de instalación'),
@@ -186,9 +215,14 @@
     }
 
     async function checkAndBoot() {
+      if (isClosing) return;
       setLed('busy', ffT('Checking...', 'Vérification...', 'Comprobando...'));
       try {
         const st = await ffApi('status');
+        if (isClosing) {
+          if (st && st.running) sendStopNow(false);
+          return;
+        }
         if (!st.ok) {
           setLed('is-err', ffT('Error', 'Erreur', 'Error'));
           showOverlay(ffT('Firefox unavailable', 'Firefox indisponible', 'Firefox no disponible'), st.error || 'Error');
@@ -206,6 +240,7 @@
           await launchSession();
         }
       } catch (e) {
+        if (isClosing) return;
         setLed('is-err', ffT('Network error', 'Erreur réseau', 'Error de red'));
         showOverlay(ffT('Network error', 'Erreur réseau', 'Error de red'), String(e));
       }
@@ -215,7 +250,7 @@
       isRunning = false;
       frameEl.src = 'about:blank';
       try { await ffApi('stop'); } catch (e) {}
-      if (showStoppedUi) {
+      if (showStoppedUi && !isClosing) {
         setLed('idle', ffT('Stopped (0 RAM)', 'Arrêté (0 RAM)', 'Detenido (0 RAM)'));
         showOverlay(
           ffT('Firefox session stopped', 'Session Firefox arrêtée', 'Sesión de Firefox detenida'),
@@ -246,9 +281,10 @@
     let ro = null;
     if (typeof ResizeObserver === 'function') {
       ro = new ResizeObserver(() => {
-        if (!isRunning) return;
+        if (!isRunning || isClosing) return;
         clearTimeout(resizeTimer);
         resizeTimer = setTimeout(() => {
+          if (!isRunning || isClosing) return;
           const dims = getStageDims();
           ffApi('resize', dims).catch(() => {});
         }, 450);
@@ -256,18 +292,21 @@
       ro.observe(stageEl);
     }
 
-    // Stop server-side Firefox automatically when user closes the window -> 0 RAM when closed
+    const onPageHide = () => {
+      if (!isClosing) {
+        isClosing = true;
+        sendStopNow(true);
+      }
+    };
+    window.addEventListener('pagehide', onPageHide);
+
+    // Stop server-side Firefox automatically whenever user closes the Firefox window -> 0 RAM
     meta.cleanups.push(() => {
+      isClosing = true;
       clearTimeout(resizeTimer);
       if (ro) ro.disconnect();
-      if (isRunning) {
-        isRunning = false;
-        const fd = new FormData();
-        fd.append('csrf', CSRF_TOKEN);
-        fd.append('action', 'stop');
-        if (navigator.sendBeacon) navigator.sendBeacon('/api/firefox.php', fd);
-        else fetch('/api/firefox.php', { method: 'POST', body: fd, keepalive: true }).catch(() => {});
-      }
+      window.removeEventListener('pagehide', onPageHide);
+      sendStopNow(false);
     });
 
     checkAndBoot();
