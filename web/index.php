@@ -43,14 +43,22 @@ if (isset($_GET['logout'])) {
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'login') {
     $client_ip = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
+    if (!is_dir(TMP_UPLOAD_DIR)) @mkdir(TMP_UPLOAD_DIR, 0775, true);
     $rl_file = TMP_UPLOAD_DIR . '/rl_' . hash('sha256', $client_ip) . '.json';
     $now = time();
-    $rl = is_file($rl_file) ? (json_decode(@file_get_contents($rl_file), true) ?: []) : [];
-    $rl = array_values(array_filter($rl, fn($ts) => ($now - (int)$ts) < 900));
+    $rl = [];
+    $rl_fp = @fopen($rl_file, 'c+');
+    if ($rl_fp && @flock($rl_fp, LOCK_EX)) {
+        $raw_rl = stream_get_contents($rl_fp);
+        $rl = is_string($raw_rl) ? (json_decode($raw_rl, true) ?: []) : [];
+        $rl = array_values(array_filter($rl, fn($ts) => ($now - (int)$ts) < 900));
+    }
 
     if (count($rl) >= 5) {
+        if ($rl_fp) { @flock($rl_fp, LOCK_UN); @fclose($rl_fp); }
         $login_err = 'Too many failed attempts. Please wait 15 minutes. / Trop de tentatives, patientez 15 min.';
     } elseif (!hash_equals($_SESSION['csrf'], $_POST['csrf'] ?? '')) {
+        if ($rl_fp) { @flock($rl_fp, LOCK_UN); @fclose($rl_fp); }
         $login_err = 'Session expired / Session expirée.';
     } else {
         $u = trim($_POST['username'] ?? '');
@@ -58,6 +66,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'login
         [$rc, $out] = call_mgr(['--api-auth', $u, $p]);
         $auth = json_decode($out, true);
         if ($rc === 0 && !empty($auth['ok'])) {
+            if ($rl_fp) { @flock($rl_fp, LOCK_UN); @fclose($rl_fp); }
             if (is_file($rl_file)) @unlink($rl_file);
             session_regenerate_id(true);
             $_SESSION['smb_user'] = $auth['user'];
@@ -67,8 +76,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'login
             exit;
         }
         $rl[] = $now;
-        if (!is_dir(TMP_UPLOAD_DIR)) @mkdir(TMP_UPLOAD_DIR, 0775, true);
-        @file_put_contents($rl_file, json_encode($rl));
+        if ($rl_fp) {
+            ftruncate($rl_fp, 0);
+            rewind($rl_fp);
+            fwrite($rl_fp, json_encode($rl));
+            fflush($rl_fp);
+            @flock($rl_fp, LOCK_UN);
+            @fclose($rl_fp);
+        } else {
+            @file_put_contents($rl_file, json_encode($rl), LOCK_EX);
+        }
         error_log("SambaManager auth failure user=" . preg_replace('/[^a-zA-Z0-9._-]/', '_', $u) . " rhost={$client_ip}");
         usleep(400000);
         $login_err = $auth['error'] ?? ($out ?: 'Invalid credentials.');
@@ -167,10 +184,14 @@ if (isset($_GET['download_file'])) {
             $ext = strtolower(pathinfo($meta['name'], PATHINFO_EXTENSION));
             $mimeMap = [
                 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png',
-                'gif' => 'image/gif', 'webp' => 'image/webp', 'svg' => 'image/svg+xml',
+                'gif' => 'image/gif', 'webp' => 'image/webp',
                 'bmp' => 'image/bmp', 'pdf' => 'application/pdf'
             ];
-            $mime = $mimeMap[$ext] ?? 'application/octet-stream';
+            if (isset($mimeMap[$ext])) {
+                $mime = $mimeMap[$ext];
+            } else {
+                $inline = false;
+            }
         }
         $disp = $inline ? 'inline' : 'attachment';
         header('Content-Type: ' . $mime);
@@ -203,11 +224,22 @@ if (isset($_GET['download_wg'])) {
 if (isset($_GET['download_id'])) {
     if (!$is_admin) { http_response_code(403); exit('Admin access required.'); }
     $id = (int)$_GET['download_id'];
-    $cfg = parse_ini_file(CFG_FILE);
-    $pdo = new PDO("mysql:host={$cfg['DB_HOST']};port={$cfg['DB_PORT']};dbname={$cfg['DB_NAME']};charset=utf8mb4", $cfg['DB_USER'], $cfg['DB_PASS']);
-    $stmt = $pdo->prepare("SELECT name, archive_blob, conf_bytes FROM backups WHERE id = ?");
-    $stmt->execute([$id]);
-    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    try {
+        $cfg = is_readable(CFG_FILE) ? parse_ini_file(CFG_FILE) : false;
+        if (!is_array($cfg)) {
+            throw new RuntimeException('Database configuration unavailable.');
+        }
+        $pdo = new PDO("mysql:host={$cfg['DB_HOST']};port={$cfg['DB_PORT']};dbname={$cfg['DB_NAME']};charset=utf8mb4", $cfg['DB_USER'], $cfg['DB_PASS'], [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        ]);
+        $stmt = $pdo->prepare("SELECT name, archive_blob, conf_bytes FROM backups WHERE id = ?");
+        $stmt->execute([$id]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) {
+        error_log('Backup download DB error: ' . $e->getMessage());
+        http_response_code(500);
+        exit('Unable to retrieve archive.');
+    }
     if ($row && !empty($row['archive_blob'])) {
         $base = basename($row['name']);
         if (preg_match('/(\d{4})-(\d{2})-(\d{2})_(\d{2})(\d{2})/', $base, $m)) {
@@ -216,7 +248,7 @@ if (isset($_GET['download_id'])) {
             $fname = preg_replace('/\.tar\.gz$/', '', $base) . '.tar.gz';
         }
         header('Content-Type: application/gzip');
-        header('Content-Disposition: attachment; filename="' . $fname . '"');
+        header('Content-Disposition: attachment; filename="' . str_replace(['"', "\r", "\n"], '', $fname) . '"');
         header('Content-Length: ' . (int)$row['conf_bytes']);
         echo $row['archive_blob'];
         exit;
@@ -230,41 +262,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && str_starts_with($_POST['action'] ??
         require_once __DIR__ . '/api/admin.php';
     }
     require_once __DIR__ . '/api/desktop.php';
-}
-
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && $is_admin) {
-    if (!hash_equals($_SESSION['csrf'], $_POST['csrf'] ?? '')) {
-        $_SESSION['flash'] = ['err', 'Session expired.'];
-        header('Location: /');
-        exit;
-    }
-    $act = $_POST['action'] ?? '';
-    if ($act === 'add_user') { [$rc, $msg] = call_mgr(['--api-add-user', $_POST['user'] ?? '', $_POST['pass'] ?? '', (string)(int)($_POST['quota'] ?? 0)]); $_SESSION['flash'] = $rc === 0 ? ['ok', "User created / Utilisateur créé."] : ['err', $msg]; }
-    elseif ($act === 'passwd') { [$rc, $msg] = call_mgr(['--api-passwd', $_POST['user'] ?? '', $_POST['pass'] ?? '']); $_SESSION['flash'] = $rc === 0 ? ['ok', "Password updated / Mot de passe mis à jour."] : ['err', $msg]; }
-    elseif ($act === 'user_quota') { [$rc, $msg] = call_mgr(['--api-user-quota', $_POST['user'] ?? '', (string)(int)($_POST['quota'] ?? 0)]); $_SESSION['flash'] = $rc === 0 ? ['ok', "User quota updated / Quota utilisateur mis à jour."] : ['err', $msg]; }
-    elseif ($act === 'del_user') { [$rc, $msg] = call_mgr(['--api-del-user', $_POST['user'] ?? '', isset($_POST['del_dir']) ? '1' : '0']); $_SESSION['flash'] = $rc === 0 ? ['ok', "User deleted / Utilisateur supprimé."] : ['err', $msg]; }
-    elseif ($act === 'add_group') { [$rc, $msg] = call_mgr(['--api-add-group', $_POST['group'] ?? '', (string)(int)($_POST['quota'] ?? 0)]); $_SESSION['flash'] = $rc === 0 ? ['ok', "Group created / Groupe créé."] : ['err', $msg]; }
-    elseif ($act === 'group_member') { [$rc, $msg] = call_mgr(['--api-group-member', $_POST['mode'] ?? 'add', $_POST['group'] ?? '', $_POST['user'] ?? '']); $_SESSION['flash'] = $rc === 0 ? ['ok', "Members updated / Membres mis à jour."] : ['err', $msg]; }
-    elseif ($act === 'group_quota') { [$rc, $msg] = call_mgr(['--api-group-quota', $_POST['group'] ?? '', (string)(int)($_POST['quota'] ?? 0)]); $_SESSION['flash'] = $rc === 0 ? ['ok', "Group quota updated / Quota groupe mis à jour."] : ['err', $msg]; }
-    elseif ($act === 'del_group') { [$rc, $msg] = call_mgr(['--api-del-group', $_POST['group'] ?? '', isset($_POST['del_dir']) ? '1' : '0']); $_SESSION['flash'] = $rc === 0 ? ['ok', "Group deleted / Groupe supprimé."] : ['err', $msg]; }
-    elseif ($act === 'backup_manual') { [$rc, $msg] = call_mgr(['--api-backup-manual']); $_SESSION['flash'] = $rc === 0 ? ['ok', "Backup completed / Sauvegarde effectuée."] : ['err', $msg]; }
-    elseif ($act === 'restore') {
-        $scope = $_POST['restore_scope'] ?? 'all';
-        [$rc, $msg] = call_mgr(['--api-restore', (string)(int)($_POST['backup_id'] ?? 0), $scope]);
-        $_SESSION['flash'] = $rc === 0 ? ['ok', "Restore completed / Restauration effectuée."] : ['err', $msg];
-    }
-    elseif ($act === 'del_backup') { [$rc, $msg] = call_mgr(['--api-del-backup', (string)(int)($_POST['backup_id'] ?? 0)]); $_SESSION['flash'] = $rc === 0 ? ['ok', "Backup deleted / Sauvegarde supprimée."] : ['err', $msg]; }
-    elseif ($act === 'set_retention') { [$rc, $msg] = call_mgr(['--api-set-retention', (string)(int)($_POST['count'] ?? 10)]); $_SESSION['flash'] = $rc === 0 ? ['ok', "Retention saved / Rétention enregistrée."] : ['err', $msg]; }
-    elseif ($act === 'set_backup_dir') { [$rc, $msg] = call_mgr(['--api-set-backup-dir', $_POST['backup_dir'] ?? '']); $_SESSION['flash'] = $rc === 0 ? ['ok', "Backup path updated / Chemin de sauvegarde mis à jour."] : ['err', $msg]; }
-    elseif ($act === 'set_admins') { [$rc, $msg] = call_mgr(['--api-set-admins', $_POST['admin_users'] ?? '']); $_SESSION['flash'] = $rc === 0 ? ['ok', "Admins updated / Administrateurs mis à jour."] : ['err', $msg]; }
-    elseif ($act === 'set_schedule') {
-        $days = !empty($_POST['sched_days']) && is_array($_POST['sched_days']) ? implode(',', $_POST['sched_days']) : '*';
-        if (count($_POST['sched_days'] ?? []) === 7) $days = '*';
-        [$rc, $msg] = call_mgr(['--api-set-schedule', $days, $_POST['sched_time'] ?? '02:30']);
-        $_SESSION['flash'] = $rc === 0 ? ['ok', "Schedule saved / Planification enregistrée."] : ['err', $msg];
-    }
-    header('Location: /');
-    exit;
 }
 
 $flash = $_SESSION['flash'] ?? null;
@@ -794,14 +791,15 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
     </div>
   </div>
 </div>
+<?php $jsonFlags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT; ?>
 <script>
-const CSRF_TOKEN = <?= json_encode($_SESSION['csrf']) ?>;
-const CUR_USER = <?= json_encode($cur_user) ?>;
-const HOSTNAME = <?= json_encode($hostname) ?>;
-const DEFAULT_LANG = <?= json_encode(DEFAULT_UI_LANG) ?>;
-const IS_ADMIN = <?= json_encode($is_admin) ?>;
-const INITIAL_FDATA = <?= json_encode($fdata) ?>;
-let adminStatusData = <?= json_encode($data) ?>;
+const CSRF_TOKEN = <?= json_encode($_SESSION['csrf'], $jsonFlags) ?>;
+const CUR_USER = <?= json_encode($cur_user, $jsonFlags) ?>;
+const HOSTNAME = <?= json_encode($hostname, $jsonFlags) ?>;
+const DEFAULT_LANG = <?= json_encode(DEFAULT_UI_LANG, $jsonFlags) ?>;
+const IS_ADMIN = <?= json_encode($is_admin, $jsonFlags) ?>;
+const INITIAL_FDATA = <?= json_encode($fdata, $jsonFlags) ?>;
+let adminStatusData = <?= json_encode($data, $jsonFlags) ?>;
 const QUOTA_PRESETS = [[0,'∞'],[5,'5 GB'],[10,'10 GB'],[25,'25 GB'],[50,'50 GB'],[100,'100 GB'],[250,'250 GB'],[500,'500 GB']];
 const WEEK_DAYS = [['Mon','Lun / Mon'],['Tue','Mar / Tue'],['Wed','Mer / Wed'],['Thu','Jeu / Thu'],['Fri','Ven / Fri'],['Sat','Sam / Sat'],['Sun','Dim / Sun']];
 const TEXT_EXTS = new Set(['txt','md','log','csv','json','conf','ini','cfg','sh','py','php','html','htm','css','js','xml','yml','yaml','sql']);
@@ -818,13 +816,13 @@ function escHtml(s) {
 
 function updateClock() {
   const d = new Date();
-  const locale = currentLang === 'en' ? 'en-GB' : 'fr-FR';
+  const lang = typeof currentLang !== 'undefined' ? currentLang : (DEFAULT_LANG || 'en');
+  const locale = lang === 'en' ? 'en-GB' : 'fr-FR';
   const tStr = d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
   const dStr = d.toLocaleDateString(locale);
-  document.getElementById('taskbar-clock').innerHTML = `${tStr}<br>${dStr}`;
+  const el = document.getElementById('taskbar-clock');
+  if (el) el.innerHTML = `${tStr}<br>${dStr}`;
 }
-updateClock();
-setInterval(updateClock, 15000);
 </script>
 <script src="/js/i18n.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/desktop-core.js?v=<?= htmlspecialchars($app_version) ?>"></script>
@@ -832,8 +830,10 @@ setInterval(updateClock, 15000);
 <script src="/js/admin-panel.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script>
 applyTranslations(document);
+updateClock();
+setInterval(updateClock, 15000);
 renderDesktopShortcuts();
-openExplorerWindow(<?= json_encode($init_share) ?>, <?= json_encode($init_path) ?>, null, true);
+openExplorerWindow(<?= json_encode($init_share, $jsonFlags) ?>, <?= json_encode($init_path, $jsonFlags) ?>, null, true);
 
 const initFlash = document.getElementById('desktop-flash');
 if (initFlash) setTimeout(() => { initFlash.style.display = 'none'; }, 5000);

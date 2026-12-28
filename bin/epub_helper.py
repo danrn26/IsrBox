@@ -83,7 +83,8 @@ def read_epub_file(target_path, base_real):
             c_item = manifest[cover_id]
             try:
                 raw_img = zf.read(c_item["href"])
-                mtype = c_item["type"] or "image/jpeg"
+                raw_mtype = (c_item["type"] or "").strip().lower()
+                mtype = raw_mtype if raw_mtype in ("image/jpeg", "image/png", "image/webp", "image/gif") else "image/jpeg"
                 cover_b64 = f"data:{mtype};base64," + base64.b64encode(raw_img).decode("ascii")
             except Exception:
                 pass
@@ -142,10 +143,11 @@ def save_epub_file(username, target_path, base_real, payload_json):
     cover_ext = "jpg"
     cover_mime = "image/jpeg"
     if cover_b64.startswith("data:image/"):
-        m = re.match(r"^data:(image/[a-zA-Z0-9.+-]+);base64,(.*)$", cover_b64, re.S)
+        m = re.match(r"^data:(image/(?:jpeg|jpg|png|webp|gif));base64,(.*)$", cover_b64, re.I | re.S)
         if m:
-            cover_mime = m.group(1).lower()
-            cover_ext = "png" if "png" in cover_mime else ("webp" if "webp" in cover_mime else "jpg")
+            raw_mime = m.group(1).lower()
+            cover_mime = "image/jpeg" if raw_mime == "image/jpg" else raw_mime
+            cover_ext = "png" if "png" in cover_mime else ("webp" if "webp" in cover_mime else ("gif" if "gif" in cover_mime else "jpg"))
             cover_bytes = base64.b64decode(m.group(2))
 
     tmp_epub = target_path + ".tmp_" + os.urandom(6).hex()

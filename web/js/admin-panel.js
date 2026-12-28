@@ -1,8 +1,3 @@
-function formatBytes(b) {
-  if (typeof window.formatBytes === 'function') return window.formatBytes(b);
-  return smFmtNetBytes(b);
-}
-
 function smFmtNetBytes(b) {
   const n = Number(b || 0);
   if (!n) return '0 B';
@@ -133,7 +128,7 @@ function renderAdminHub(meta) {
           <div class="act-row">
             <button type="button" class="btn-win sec" onclick="toggleDrawer(this, 'u-quota-${slug}')">Quota</button>
             <button type="button" class="btn-win sec" onclick="toggleDrawer(this, 'u-pass-${slug}')">Password</button>
-            <button type="button" class="btn-win sec" onclick="openAdminPeerQr(${JSON.stringify(u.name)})">🔒 VPN</button>
+            <button type="button" class="btn-win sec" onclick="openAdminPeerQr(${escHtml(JSON.stringify(u.name))})">🔒 VPN</button>
             <button type="button" class="btn-win danger" onclick="toggleDrawer(this, 'u-del-${slug}')">${escHtml(t('cmd_del'))}</button>
           </div>
           <div class="drawer drawer-u-quota-${slug}">
@@ -348,7 +343,7 @@ function renderAdminHub(meta) {
           <form onsubmit="handleAdminForm(event, this)" class="act-row">
             <input type="hidden" name="sub_action" value="set_retention">
             <label style="font-size:.86rem">${escHtml(t('lbl_ret'))}</label>
-            <input type="number" name="count" min="1" max="500" value="${parseInt(d.retention?.count || 10, 10)}" class="w-num">
+            <input type="number" name="count" min="1" max="365" value="${parseInt(d.retention?.count || 10, 10)}" class="w-num">
             <button type="submit" class="btn-win">${escHtml(t('btn_apply'))}</button>
           </form>
         </div>
@@ -366,8 +361,8 @@ function renderAdminHub(meta) {
         </td>
         <td style="text-align:right">
           <div class="act-row" style="justify-content:flex-end">
-            <button type="button" class="btn-win sec" onclick="pickDataMountPath(${JSON.stringify(sugData)})">${escHtml(t('disk_use_data'))}</button>
-            <button type="button" class="btn-win sec" onclick="pickBackupMountPath(${JSON.stringify(sugBkp)})">${escHtml(t('disk_use_bkp'))}</button>
+            <button type="button" class="btn-win sec" onclick="pickDataMountPath(${escHtml(JSON.stringify(sugData))})">${escHtml(t('disk_use_data'))}</button>
+            <button type="button" class="btn-win sec" onclick="pickBackupMountPath(${escHtml(JSON.stringify(sugBkp))})">${escHtml(t('disk_use_bkp'))}</button>
           </div>
         </td>
       </tr>`;
@@ -437,11 +432,11 @@ function renderAdminHub(meta) {
           <span class="tag" style="border-color:${p.enabled ? (online ? 'var(--ok)' : 'var(--win-accent)') : 'var(--danger)'};color:${p.enabled ? (online ? 'var(--ok)' : 'var(--win-text)') : 'var(--danger)'}">
             ${p.enabled ? (online ? '● Online' : escHtml(t('wg_active'))) : escHtml(t('wg_disabled'))}
           </span><br>
-          <small style="color:var(--win-muted)">HS: ${escHtml(hsTxt)} | ↓${formatBytes(p.rx)} ↑${formatBytes(p.tx)}</small>
+          <small style="color:var(--win-muted)">HS: ${escHtml(hsTxt)} | ↓${smFmtNetBytes(p.rx)} ↑${smFmtNetBytes(p.tx)}</small>
         </td>
         <td>
           <div class="act-row">
-            <button type="button" class="btn-win sec" onclick="openAdminPeerQr(${JSON.stringify(p.username)})">📱 QR</button>
+            <button type="button" class="btn-win sec" onclick="openAdminPeerQr(${escHtml(JSON.stringify(p.username))})">📱 QR</button>
             <a class="btn-win sec" href="?download_wg=${encodeURIComponent(p.username)}">⬇️ .conf</a>
             <form onsubmit="handleAdminForm(event, this)" style="display:inline">
               <input type="hidden" name="sub_action" value="wg_toggle">
@@ -488,7 +483,7 @@ function renderAdminHub(meta) {
               <small style="color:var(--win-muted)">AllowedIPs</small>
               <input type="text" id="inp-wg-allowed" name="wg_allowed_ips" value="${escHtml(wg.allowed_ips || splitVal)}" required>
               <div class="preset-grid" style="margin-top:4px">
-                <button type="button" class="preset-btn" onclick="document.getElementById('inp-wg-allowed').value=${JSON.stringify(splitVal)}">${escHtml(t('wg_split'))}</button>
+                <button type="button" class="preset-btn" onclick="document.getElementById('inp-wg-allowed').value=${escHtml(JSON.stringify(splitVal))}">${escHtml(t('wg_split'))}</button>
                 <button type="button" class="preset-btn" onclick="document.getElementById('inp-wg-allowed').value='0.0.0.0/0'">${escHtml(t('wg_full'))}</button>
               </div>
             </div>
@@ -712,7 +707,7 @@ function fwStartEditRow(btn, num, proto, port, srcIp, iface, ifacesList) {
     </td>
     <td style="white-space:nowrap">
       <div class="act-row" style="gap:6px;flex-wrap:nowrap">
-        <button type="button" class="btn-win" onclick="fwSaveEditRow(this, '${escHtml(String(num))}')">Enregistrer</button>
+        <button type="button" class="btn-win" onclick="fwSaveEditRow(this, ${escHtml(JSON.stringify(String(num)))})">Enregistrer</button>
         <button type="button" class="btn-win sec" onclick="fwCancelEditRow(this)">Annuler</button>
       </div>
     </td>`;
@@ -784,7 +779,7 @@ function renderFirewallTab(d) {
       <td><code style="font-size:.78rem">${escHtml(raw)}</code></td>
       <td style="white-space:nowrap">
         <div class="act-row" style="gap:6px;flex-wrap:nowrap">
-          <button type="button" class="btn-win sec" ${isSsh ? 'disabled title="SSH 22 protégé"' : ''} onclick="fwStartEditRow(this,'${escHtml(r.num || '')}','${escHtml(sugProto)}','${escHtml(sugPort)}','${escHtml(sugSrc)}','${escHtml(sugIface)}',window.__fwInterfacesCache)">Modifier</button>
+          <button type="button" class="btn-win sec" ${isSsh ? 'disabled title="SSH 22 protégé"' : ''} onclick="fwStartEditRow(this,${escHtml(JSON.stringify(String(r.num || '')))},${escHtml(JSON.stringify(sugProto))},${escHtml(JSON.stringify(String(sugPort)))},${escHtml(JSON.stringify(sugSrc))},${escHtml(JSON.stringify(sugIface))},window.__fwInterfacesCache)">Modifier</button>
           <form onsubmit="handleAdminForm(event, this)" style="display:inline;margin:0">
             <input type="hidden" name="sub_action" value="fw_del">
             <input type="hidden" name="fw_rule_num" value="${escHtml(r.num || '')}">

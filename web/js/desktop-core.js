@@ -550,7 +550,7 @@ function openSettingsWindow() {
 function isTxtFile(name) {
   return /\.txt$/i.test(String(name || ''));
 }
-const IMG_EXTS = new Set(['jpg','jpeg','png','gif','webp','svg','bmp']);
+const IMG_EXTS = new Set(['jpg','jpeg','png','gif','webp','bmp']);
 function isPreviewable(name) {
   const ext = (String(name || '').split('.').pop() || '').toLowerCase();
   return ext === 'pdf' || IMG_EXTS.has(ext);

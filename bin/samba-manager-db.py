@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-import os, sys, json, base64, shutil, tarfile, tempfile, subprocess, datetime, re, pwd, grp
+import os, sys, json, base64, shutil, tarfile, tempfile, subprocess, datetime, re, pwd, grp, ipaddress
+from pathlib import Path
 import pymysql
 
 APP_DIR = "/opt/samba-manager"
 VERSION_FILE = f"{APP_DIR}/VERSION"
-GITHUB_RAW_VERSION_URL = "https://raw.githubusercontent.com/danrn26/samba-manager/main/VERSION"
+GITHUB_RAW_VERSION_URL = "https://raw.githubusercontent.com/danrn26/IsrBox/main/VERSION"
+RESERVED_SAMBA_GROUPS = {"global", "homes", "public", "commun", "printers", "print$", "ipc$"}
+_SCHEMA_READY = False
 
 def get_local_version():
     try:
@@ -63,23 +66,25 @@ def api_check_update(conn):
 def api_do_update(conn):
     repo = find_git_repo(conn)
     if not repo:
-        raise RuntimeError("Dépôt Git local introuvable (/root/samba-manager ou /home/dan/samba-manager).")
+        raise RuntimeError("Dépôt Git local introuvable (/opt/samba-manager ou /root/samba-manager).")
     p_res = run(["git", "-c", "safe.directory=*", "-C", repo, "pull", "origin", "main"])
     if p_res.returncode != 0:
         raise RuntimeError(f"Erreur git pull : {(p_res.stderr or p_res.stdout).strip()}")
 
-    src_ver = os.path.join(repo, "VERSION")
-    if os.path.isfile(src_ver):
-        shutil.copy2(src_ver, VERSION_FILE)
-    src_bin = os.path.join(repo, "bin")
-    if os.path.isdir(src_bin):
-        for fn in os.listdir(src_bin):
-            s = os.path.join(src_bin, fn)
-            if os.path.isfile(s):
-                shutil.copy2(s, os.path.join(BIN_DIR, fn))
-    src_web = os.path.join(repo, "web")
-    if os.path.isdir(src_web):
-        shutil.copytree(src_web, f"{APP_DIR}/web", dirs_exist_ok=True)
+    same_dir = os.path.realpath(repo) == os.path.realpath(APP_DIR)
+    if not same_dir:
+        src_ver = os.path.join(repo, "VERSION")
+        if os.path.isfile(src_ver):
+            shutil.copy2(src_ver, VERSION_FILE)
+        src_bin = os.path.join(repo, "bin")
+        if os.path.isdir(src_bin):
+            for fn in os.listdir(src_bin):
+                s = os.path.join(src_bin, fn)
+                if os.path.isfile(s):
+                    shutil.copy2(s, os.path.join(BIN_DIR, fn))
+        src_web = os.path.join(repo, "web")
+        if os.path.isdir(src_web):
+            shutil.copytree(src_web, f"{APP_DIR}/web", dirs_exist_ok=True)
 
     run(["chown", "-R", "www-data:www-data", f"{APP_DIR}/web"])
     for pyf in ("samba-manager-db.py", "samba-manager-socketd.py"):
@@ -209,7 +214,7 @@ def log_audit(conn, action, target, details=""):
 
 # ==================== WIREGUARD ENGINE ====================
 
-def get_network_stats():
+def get_network_stats(conn=None):
     ifaces = []
     try:
         with open("/proc/net/dev", encoding="utf-8") as f:
@@ -230,21 +235,28 @@ def get_network_stats():
 
     by_pub = {}
     by_ip = {}
+    own_conn = False
     try:
-        conn = get_db()
-        with conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT username, public_key, ip_address FROM wg_peers")
-                for row in cur.fetchall():
-                    u = row.get("username") or ""
-                    pk = (row.get("public_key") or "").strip()
-                    ip = (row.get("ip_address") or "").strip()
-                    if pk:
-                        by_pub[pk] = u
-                    if ip:
-                        by_ip[ip] = u
+        db = conn if conn is not None else get_db()
+        own_conn = conn is None
+        with db.cursor() as cur:
+            cur.execute("SELECT username, public_key, ip_address FROM wg_peers")
+            for row in cur.fetchall():
+                u = row.get("username") or ""
+                pk = (row.get("public_key") or "").strip()
+                ip = (row.get("ip_address") or "").strip()
+                if pk:
+                    by_pub[pk] = u
+                if ip:
+                    by_ip[ip] = u
     except Exception:
         pass
+    finally:
+        if own_conn:
+            try:
+                db.close()
+            except Exception:
+                pass
 
     peers = []
     wg_res = run(["wg", "show", "wg0", "dump"])
@@ -346,8 +358,8 @@ def sync_wg_config(conn):
         f"Address = {subnet}.1/24",
         f"ListenPort = {port}",
         f"PrivateKey = {priv}",
-        f"PostUp = iptables -t nat -A POSTROUTING -s {subnet}.0/24 -o {iface} -j MASQUERADE; iptables -A FORWARD -i wg0 -j ACCEPT; iptables -A FORWARD -o wg0 -j ACCEPT",
-        f"PostDown = iptables -t nat -D POSTROUTING -s {subnet}.0/24 -o {iface} -j MASQUERADE; iptables -D FORWARD -i wg0 -j ACCEPT; iptables -D FORWARD -o wg0 -j ACCEPT",
+        f"PostUp = iptables -t nat -A POSTROUTING -s {subnet}.0/24 -o {iface} -j MASQUERADE; iptables -A FORWARD -o wg0 -j ACCEPT",
+        f"PostDown = iptables -t nat -D POSTROUTING -s {subnet}.0/24 -o {iface} -j MASQUERADE; iptables -D FORWARD -o wg0 -j ACCEPT",
         ""
     ]
     for p in peers:
@@ -384,33 +396,38 @@ def sync_wg_config(conn):
             run(["systemctl", "restart", "wg-quick@wg0"])
     else:
         run(["systemctl", "enable", "--now", "wg-quick@wg0"])
+    sync_wg_internet_firewall(conn)
 
 def sync_wg_internet_firewall(conn):
+    egress = get_default_egress_iface()
+    ifaces_to_clean = list(dict.fromkeys([egress, "eth0"]))
     with conn.cursor() as cur:
         cur.execute("SELECT ip_address, enabled, internet_access FROM wg_peers")
         peers = cur.fetchall()
-    for cmd in (
-        ["iptables", "-D", "FORWARD", "-i", "wg0", "-j", "ACCEPT"],
-        ["iptables", "-D", "FORWARD", "-i", "wg0", "-o", "eth0", "-j", "ACCEPT"],
-        ["iptables", "-D", "FORWARD", "-i", "eth0", "-o", "wg0", "-m", "state", "--state", "RELATED,ESTABLISHED", "-j", "ACCEPT"],
-        ["iptables", "-D", "FORWARD", "-i", "wg0", "-o", "eth0", "-j", "DROP"],
-    ):
-        while run(cmd).returncode == 0:
-            pass
-    for p in peers:
-        ip = p["ip_address"]
-        for spec in (
-            ["-s", f"{ip}/32", "-i", "wg0", "-o", "eth0", "-j", "ACCEPT"],
-            ["-d", f"{ip}/32", "-i", "eth0", "-o", "wg0", "-m", "state", "--state", "RELATED,ESTABLISHED", "-j", "ACCEPT"],
+    while run(["iptables", "-D", "FORWARD", "-i", "wg0", "-j", "ACCEPT"]).returncode == 0:
+        pass
+    for out_if in ifaces_to_clean:
+        for cmd in (
+            ["iptables", "-D", "FORWARD", "-i", "wg0", "-o", out_if, "-j", "ACCEPT"],
+            ["iptables", "-D", "FORWARD", "-i", out_if, "-o", "wg0", "-m", "state", "--state", "RELATED,ESTABLISHED", "-j", "ACCEPT"],
+            ["iptables", "-D", "FORWARD", "-i", "wg0", "-o", out_if, "-j", "DROP"],
         ):
-            while run(["iptables", "-D", "FORWARD"] + spec).returncode == 0:
+            while run(cmd).returncode == 0:
                 pass
-    run(["iptables", "-I", "FORWARD", "1", "-i", "wg0", "-o", "eth0", "-j", "DROP"])
+        for p in peers:
+            ip = p["ip_address"]
+            for spec in (
+                ["-s", f"{ip}/32", "-i", "wg0", "-o", out_if, "-j", "ACCEPT"],
+                ["-d", f"{ip}/32", "-i", out_if, "-o", "wg0", "-m", "state", "--state", "RELATED,ESTABLISHED", "-j", "ACCEPT"],
+            ):
+                while run(["iptables", "-D", "FORWARD"] + spec).returncode == 0:
+                    pass
+    run(["iptables", "-I", "FORWARD", "1", "-i", "wg0", "-o", egress, "-j", "DROP"])
     for p in peers:
         if bool(p.get("enabled")) and bool(p.get("internet_access")):
             ip = p["ip_address"]
-            run(["iptables", "-I", "FORWARD", "1", "-s", f"{ip}/32", "-i", "wg0", "-o", "eth0", "-j", "ACCEPT"])
-            run(["iptables", "-I", "FORWARD", "1", "-d", f"{ip}/32", "-i", "eth0", "-o", "wg0", "-m", "state", "--state", "RELATED,ESTABLISHED", "-j", "ACCEPT"])
+            run(["iptables", "-I", "FORWARD", "1", "-s", f"{ip}/32", "-i", "wg0", "-o", egress, "-j", "ACCEPT"])
+            run(["iptables", "-I", "FORWARD", "1", "-d", f"{ip}/32", "-i", egress, "-o", "wg0", "-m", "state", "--state", "RELATED,ESTABLISHED", "-j", "ACCEPT"])
 
 def get_wg_live_stats():
     stats = {}
@@ -491,7 +508,10 @@ def api_wg_user_config(conn, username):
         "qr_svg": qr_svg
     }
 
-def init_db(conn):
+def ensure_schema(conn, force=False):
+    global _SCHEMA_READY
+    if _SCHEMA_READY and not force:
+        return
     with conn.cursor() as cur:
         cur.execute("""
             CREATE TABLE IF NOT EXISTS smb_users (
@@ -558,9 +578,13 @@ def init_db(conn):
                 preshared_key VARCHAR(128) NOT NULL,
                 ip_address VARCHAR(32) UNIQUE NOT NULL,
                 enabled TINYINT(1) NOT NULL DEFAULT 1,
+                internet_access TINYINT(1) NOT NULL DEFAULT 0,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             ) ENGINE=InnoDB
         """)
+        cur.execute("SHOW COLUMNS FROM wg_peers LIKE 'internet_access'")
+        if not cur.fetchone():
+            cur.execute("ALTER TABLE wg_peers ADD COLUMN internet_access TINYINT(1) NOT NULL DEFAULT 0 AFTER enabled")
         defaults = {
             "retention_count": "10",
             "sched_days": "*",
@@ -577,6 +601,10 @@ def init_db(conn):
         }
         for k, v in defaults.items():
             cur.execute("INSERT IGNORE INTO settings (k, v) VALUES (%s, %s)", (k, v))
+    _SCHEMA_READY = True
+
+def init_db(conn):
+    ensure_schema(conn, force=True)
     ensure_wg_server_keys()
     sync_system_to_db(conn)
     sync_wg_config(conn)
@@ -845,7 +873,8 @@ def run_full_backup(conn, mode="manual"):
             os.unlink(latest)
         os.symlink(snap_dest, latest)
 
-        data_sz = run(["du", "-sh", snap_dest]).stdout.split()[0]
+        du_out = run(["du", "-sh", snap_dest]).stdout.split()
+        data_sz = du_out[0] if du_out else "0"
 
         with conn.cursor() as cur:
             cur.execute("""
@@ -1337,25 +1366,34 @@ def api_files_paste(conn, username, mode, src_share, src_rel, dst_share, dst_rel
         _fix_perms_recursive(dest_path)
 
     if src_info["group"] != dst_info["group"] and (src_info["group"] is None or dst_info["group"] is None):
+        def _chk_src_readable():
+            if os.path.isdir(src_path):
+                os.listdir(src_path)
+            else:
+                with open(src_path, "rb"):
+                    pass
+        run_as_user_task(username, src_info["group"], _chk_src_readable)
         os.makedirs(UPLOAD_TMP_DIR, exist_ok=True)
         os.chmod(UPLOAD_TMP_DIR, 0o775)
         bridge = os.path.join(UPLOAD_TMP_DIR, "cb_" + os.urandom(12).hex())
         try:
             if os.path.isdir(src_path):
-                shutil.copytree(src_path, bridge)
+                shutil.copytree(src_path, bridge, symlinks=True)
             else:
-                shutil.copy2(src_path, bridge)
+                shutil.copy2(src_path, bridge, follow_symlinks=False)
             pw = pwd.getpwnam(username)
             os.chown(bridge, pw.pw_uid, pw.pw_gid)
             for r, dirs, files in os.walk(bridge):
                 for x in dirs + files:
-                    os.chown(os.path.join(r, x), pw.pw_uid, pw.pw_gid)
+                    p_x = os.path.join(r, x)
+                    if not os.path.islink(p_x):
+                        os.chown(p_x, pw.pw_uid, pw.pw_gid)
 
             def _do_from_bridge():
                 if os.path.isdir(bridge):
-                    shutil.copytree(bridge, dest_path)
+                    shutil.copytree(bridge, dest_path, symlinks=True)
                 else:
-                    shutil.copy2(bridge, dest_path)
+                    shutil.copy2(bridge, dest_path, follow_symlinks=False)
                 _fix_perms_recursive(dest_path)
 
             run_as_user_task(username, dst_info["group"], _do_from_bridge)
@@ -1377,7 +1415,23 @@ def api_files_paste(conn, username, mode, src_share, src_rel, dst_share, dst_rel
 
     log_audit(conn, f"WEB_{mode.upper()}", f"{base_name} -> {dst_info['label']}/{dst_rel}", f"By {username}")
 
+def _assert_staged_temp_path(path):
+    if not path:
+        raise RuntimeError("Invalid temporary path.")
+    real_p = os.path.realpath(path)
+    allowed_bases = [os.path.realpath(UPLOAD_TMP_DIR), os.path.realpath("/tmp/samba-manager-uploads")]
+    if not any(real_p.startswith(b + os.sep) for b in allowed_bases):
+        raise RuntimeError("Invalid staged temporary file path.")
+    return real_p
+
+def _assert_user_can_read(username, group_name, target_path):
+    def _chk():
+        with open(target_path, "rb"):
+            pass
+    run_as_user_task(username, group_name, _chk)
+
 def api_files_upload(conn, username, share_key, rel_path, orig_rel_path, tmp_staged_path):
+    safe_staged = _assert_staged_temp_path(tmp_staged_path)
     try:
         raw_rel = (orig_rel_path or "").replace("\\", "/").strip("/")
         parts = [sanitize_segment(p) for p in raw_rel.split("/") if p and p not in (".", "..")]
@@ -1390,11 +1444,11 @@ def api_files_upload(conn, username, share_key, rel_path, orig_rel_path, tmp_sta
         final_dir = os.path.join(base_dest_dir, *sub_dirs) if sub_dirs else base_dest_dir
         dest_file = os.path.join(final_dir, safe_name)
 
-        if not os.path.exists(tmp_staged_path):
-            raise RuntimeError(f"Temp file not found: {tmp_staged_path}")
+        if not os.path.isfile(safe_staged):
+            raise RuntimeError(f"Temp file not found: {safe_staged}")
         pw = pwd.getpwnam(username)
-        os.chown(tmp_staged_path, pw.pw_uid, pw.pw_gid)
-        os.chmod(tmp_staged_path, 0o600)
+        os.chown(safe_staged, pw.pw_uid, pw.pw_gid)
+        os.chmod(safe_staged, 0o600)
 
         def _do():
             if sub_dirs:
@@ -1407,7 +1461,7 @@ def api_files_upload(conn, username, share_key, rel_path, orig_rel_path, tmp_sta
                             os.chmod(cur_d, 0o2775 if info["group"] == "smbusers" else 0o2770)
                         else:
                             os.chmod(cur_d, 0o700)
-            with open(tmp_staged_path, "rb") as fsrc, open(dest_file, "wb") as fdst:
+            with open(safe_staged, "rb") as fsrc, open(dest_file, "wb") as fdst:
                 shutil.copyfileobj(fsrc, fdst, length=1024 * 1024)
             if info["group"]:
                 os.chmod(dest_file, 0o664 if info["group"] == "smbusers" else 0o660)
@@ -1417,8 +1471,8 @@ def api_files_upload(conn, username, share_key, rel_path, orig_rel_path, tmp_sta
         run_as_user_task(username, info["group"], _do)
         log_audit(conn, "WEB_UPLOAD", f"{info['label']}/{'/'.join(parts)}", f"By {username}")
     finally:
-        if tmp_staged_path and os.path.exists(tmp_staged_path):
-            os.unlink(tmp_staged_path)
+        if safe_staged and os.path.exists(safe_staged):
+            os.unlink(safe_staged)
 
 def api_files_delete(conn, username, share_key, item_rel_path):
     if not (item_rel_path or "").strip().strip("/"):
@@ -1440,6 +1494,7 @@ def api_files_resolve_download(conn, username, share_key, item_rel_path):
     info, base_real, target_path = resolve_safe_path(conn, username, share_key, item_rel_path)
     if target_path == base_real or not os.path.isfile(target_path):
         raise RuntimeError("File not found.")
+    _assert_user_can_read(username, info["group"], target_path)
     os.makedirs(UPLOAD_TMP_DIR, exist_ok=True)
     os.chmod(UPLOAD_TMP_DIR, 0o775)
     staged_dl = os.path.join(UPLOAD_TMP_DIR, "dl_" + os.urandom(12).hex())
@@ -1453,6 +1508,7 @@ def api_files_read(conn, username, share_key, item_rel_path):
     info, base_real, target_path = resolve_safe_path(conn, username, share_key, item_rel_path)
     if target_path == base_real or not os.path.isfile(target_path):
         raise RuntimeError("File not found.")
+    _assert_user_can_read(username, info["group"], target_path)
     size = os.path.getsize(target_path)
     if size > 5 * 1024 * 1024:
         raise RuntimeError("File too large for Notepad (max 5 MB).")
@@ -1475,8 +1531,38 @@ def api_files_read(conn, username, share_key, item_rel_path):
 def api_epub_read(conn, username, share_key, rel_path):
     from epub_helper import read_epub_file
     share_key = normalize_share_key(share_key)
-    _, base_real, target_path = resolve_safe_path(conn, username, share_key, rel_path)
+    info, base_real, target_path = resolve_safe_path(conn, username, share_key, rel_path)
+    if target_path == base_real or not os.path.isfile(target_path):
+        raise RuntimeError("EPUB file not found.")
+    _assert_user_can_read(username, info["group"], target_path)
     return read_epub_file(target_path, base_real)
+
+def _write_staged_file_as_user(username, info, base_real, src_tmp_file, target_path):
+    pw = pwd.getpwnam(username)
+    os.chown(src_tmp_file, pw.pw_uid, pw.pw_gid)
+    os.chmod(src_tmp_file, 0o600)
+    rel_parent = os.path.relpath(os.path.dirname(target_path), base_real)
+    sub_dirs = [] if rel_parent in (".", "") else rel_parent.split(os.sep)
+
+    def _do():
+        if sub_dirs:
+            cur_d = base_real
+            for sd in sub_dirs:
+                cur_d = os.path.join(cur_d, sd)
+                if not os.path.exists(cur_d):
+                    os.makedirs(cur_d, exist_ok=True)
+                    if info["group"]:
+                        os.chmod(cur_d, 0o2775 if info["group"] == "smbusers" else 0o2770)
+                    else:
+                        os.chmod(cur_d, 0o700)
+        with open(src_tmp_file, "rb") as fsrc, open(target_path, "wb") as fdst:
+            shutil.copyfileobj(fsrc, fdst, length=1024 * 1024)
+        if info["group"]:
+            os.chmod(target_path, 0o664 if info["group"] == "smbusers" else 0o660)
+        else:
+            os.chmod(target_path, 0o600)
+
+    run_as_user_task(username, info["group"], _do)
 
 def api_epub_convert(conn, username, share_key, rel_dir, base_name, out_fmt, payload_json):
     from epub_helper import convert_epub_format
@@ -1484,13 +1570,28 @@ def api_epub_convert(conn, username, share_key, rel_dir, base_name, out_fmt, pay
     info, base_real, target_dir = resolve_safe_path(conn, username, share_key, rel_dir or "")
     if not os.path.isdir(target_dir):
         target_dir = os.path.dirname(target_dir)
-    res = convert_epub_format(username, target_dir, base_name, out_fmt, payload_json, base_real)
-    log_audit(conn, "EPUB_CONVERT", f"{info['label']}/{res['rel']}", f"By {username} -> {out_fmt}")
-    return res
+    with tempfile.TemporaryDirectory(prefix="epub_out_") as tmpd:
+        os.chmod(tmpd, 0o711)
+        res = convert_epub_format(username, tmpd, base_name, out_fmt, payload_json, tmpd)
+        tmp_out = os.path.join(tmpd, res["name"])
+        stem, ext = os.path.splitext(res["name"])
+        out_name = res["name"]
+        out_path = os.path.join(target_dir, out_name)
+        idx = 1
+        while os.path.exists(out_path):
+            out_name = f"{stem} ({idx}){ext}"
+            out_path = os.path.join(target_dir, out_name)
+            idx += 1
+        _write_staged_file_as_user(username, info, base_real, tmp_out, out_path)
+    norm_rel = os.path.relpath(out_path, base_real).replace(os.sep, "/")
+    final_res = {"ok": True, "rel": norm_rel, "name": out_name, "format": res["format"]}
+    log_audit(conn, "EPUB_CONVERT", f"{info['label']}/{norm_rel}", f"By {username} -> {out_fmt}")
+    return final_res
 
 def api_epub_import(conn, username, staged_path, orig_filename):
     from epub_helper import import_file_as_epub
-    res = import_file_as_epub(staged_path, orig_filename)
+    safe_staged = _assert_staged_temp_path(staged_path)
+    res = import_file_as_epub(safe_staged, orig_filename)
     log_audit(conn, "EPUB_IMPORT", orig_filename, f"By {username}")
     return res
 
@@ -1503,8 +1604,14 @@ def api_epub_save(conn, username, share_key, rel_path, payload_json):
     info, base_real, target_path = resolve_safe_path(conn, username, share_key, rel_clean)
     if target_path == base_real:
         raise RuntimeError("Invalid EPUB file path.")
-    res = save_epub_file(username, target_path, base_real, payload_json)
-    log_audit(conn, "EPUB_SAVE", f"{info['label']}/{res['rel']}", f"By {username}")
+    with tempfile.TemporaryDirectory(prefix="epub_save_") as tmpd:
+        os.chmod(tmpd, 0o711)
+        tmp_epub = os.path.join(tmpd, os.path.basename(target_path))
+        save_epub_file(username, tmp_epub, tmpd, payload_json)
+        _write_staged_file_as_user(username, info, base_real, tmp_epub, target_path)
+    norm_rel = os.path.relpath(target_path, base_real).replace(os.sep, "/")
+    res = {"ok": True, "rel": norm_rel, "name": os.path.basename(target_path)}
+    log_audit(conn, "EPUB_SAVE", f"{info['label']}/{norm_rel}", f"By {username}")
     return res
 
 def api_files_write(conn, username, share_key, item_rel_path, content_b64):
@@ -1546,6 +1653,16 @@ def api_files_write(conn, username, share_key, item_rel_path, content_b64):
     log_audit(conn, "WEB_EDIT", f"{info['label']}/{norm_rel}", f"By {username} ({len(data)} B)")
     return {"share": share_key, "share_label": info["label"], "rel": norm_rel, "name": safe_name, "size": len(data)}
 
+def is_forbidden_system_dir(path):
+    norm = os.path.normpath((path or "").strip()).rstrip("/") or "/"
+    if not norm.startswith("/") or norm == "/":
+        return True
+    forbidden_roots = (
+        "/etc", "/usr", "/var", "/bin", "/sbin", "/lib", "/lib64",
+        "/root", "/boot", "/dev", "/proc", "/sys", "/run", "/opt/samba-manager"
+    )
+    return any(norm == root or norm.startswith(root + "/") for root in forbidden_roots)
+
 def get_available_mounts():
     mounts = []
     seen = set()
@@ -1569,8 +1686,7 @@ def get_available_mounts():
 
 def api_set_data_dir(conn, new_raw_dir, move_flag):
     new_dir = os.path.normpath((new_raw_dir or "").strip()).rstrip("/")
-    forbidden = ("/", "/etc", "/usr", "/var", "/bin", "/sbin", "/root", "/boot", "/dev", "/proc", "/sys", "/opt/samba-manager")
-    if not new_dir.startswith("/") or new_dir in forbidden:
+    if is_forbidden_system_dir(new_dir):
         raise RuntimeError("Invalid path. Choose a dedicated folder (e.g., /data or /mnt/storage/data).")
     old_dir = get_data_dir(conn)
     bdir = get_backup_dir(conn)
@@ -1692,7 +1808,7 @@ def _fw_detect_interfaces():
 
 
 def _fw_list_rules():
-    res = _sp.run(["iptables", "-L", "INPUT", "-n", "--line-numbers"], capture_output=True, text=True, check=False)
+    res = _sp.run(["iptables", "-L", "INPUT", "-v", "-n", "--line-numbers"], capture_output=True, text=True, check=False)
     pol = "DROP"
     rules = []
     for line in (res.stdout or "").splitlines():
@@ -1700,24 +1816,91 @@ def _fw_list_rules():
             pol = line.split("policy ", 1)[1].split(")", 1)[0].strip()
         elif line and line[0].isdigit():
             parts = line.split()
-            if len(parts) >= 5:
+            if len(parts) >= 10:
+                rules.append({
+                    "num": parts[0],
+                    "target": parts[3],
+                    "prot": parts[4],
+                    "iface": parts[6],
+                    "src": parts[8],
+                    "raw": line,
+                })
+            elif len(parts) >= 5:
                 rules.append({
                     "num": parts[0],
                     "target": parts[1],
                     "prot": parts[2],
+                    "iface": "*",
                     "src": parts[4],
                     "raw": line,
                 })
-    return {"policy": pol, "rules": rules}
+    return {"policy": pol, "rules": rules, "interfaces": _fw_detect_interfaces()}
 
 
 def _fw_save():
-    from pathlib import Path as _Path
-    _Path("/etc/iptables").mkdir(parents=True, exist_ok=True)
+    Path("/etc/iptables").mkdir(parents=True, exist_ok=True)
     saved = run(["iptables-save"])
+    if saved.returncode == 0 and saved.stdout.strip():
+        tmp_path = Path("/etc/iptables/rules.v4.tmp")
+        tmp_path.write_text(saved.stdout, encoding="utf-8")
+        os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, Path("/etc/iptables/rules.v4"))
 
 
-def get_system_monitoring():
+def _validate_fw_rule_params(proto, port, src_ip, iface=""):
+    p = (proto or "tcp").strip().lower()
+    if p not in ("tcp", "udp", "all"):
+        raise ValueError("Invalid firewall protocol (expected tcp, udp, or all).")
+    port_s = (port or "").strip()
+    if port_s == "":
+        if p != "all":
+            raise ValueError("Port is required for tcp/udp rules.")
+    else:
+        if p == "all":
+            raise ValueError("Port cannot be set when protocol is 'all'.")
+        m = re.match(r"^(\d{1,5})(?::(\d{1,5}))?$", port_s)
+        if not m:
+            raise ValueError("Invalid port or port range.")
+        p1 = int(m.group(1))
+        if not (1 <= p1 <= 65535):
+            raise ValueError("Port out of range (1-65535).")
+        if m.group(2) is not None:
+            p2 = int(m.group(2))
+            if not (1 <= p2 <= 65535) or p2 < p1:
+                raise ValueError("Invalid port range.")
+            port_s = f"{p1}:{p2}"
+        else:
+            port_s = str(p1)
+    src_s = (src_ip or "").strip()
+    if src_s in ("", "any", "0.0.0.0/0"):
+        src_s = ""
+    else:
+        try:
+            net = ipaddress.IPv4Network(src_s, strict=False)
+            src_s = str(net) if "/" in src_s else str(net.network_address)
+        except ValueError:
+            raise ValueError("Invalid IPv4/CIDR source address.")
+    if_s = (iface or "").strip()
+    if if_s in ("", "*"):
+        if_s = ""
+    elif not re.match(r"^[a-zA-Z0-9_.-]{1,32}$", if_s):
+        raise ValueError("Invalid network interface name.")
+    return p, port_s, src_s, if_s
+
+
+def _build_fw_rule_spec(proto, port, src_ip, iface):
+    spec = ["-p", proto]
+    if port and proto in ("tcp", "udp"):
+        spec += ["--dport", port]
+    if iface:
+        spec += ["-i", iface]
+    if src_ip:
+        spec += ["-s", src_ip]
+    spec += ["-j", "ACCEPT"]
+    return spec
+
+
+def get_system_monitoring(conn=None):
     import time
     def read_cpu():
         with open("/proc/stat") as f:
@@ -1822,7 +2005,7 @@ def get_system_monitoring():
         "swap_used_gb": round(swap_used / 1048576, 2),
         "swap_total_gb": round(swap_tot / 1048576, 2),
         "swap_pct": swap_pct,
-        "network": get_network_stats(),
+        "network": get_network_stats(conn=conn),
         "uptime": uptime_str,
         "sessions": sessions,
         "shares": shares
@@ -1911,6 +2094,7 @@ def api_status(conn):
     used_pct = min(100, round((used / total) * 100)) if total > 0 else 0
     b_used_pct = min(100, round((b_used / b_total) * 100)) if b_total > 0 else 0
     wg_subnet = st.get("wg_subnet", DEFAULT_WG_SUBNET)
+    bdir_mp = get_mount_pt(bdir)
 
     return {
         "version": get_local_version(),
@@ -1934,7 +2118,7 @@ def api_status(conn):
         },
         "backup_disk": {
             "path": bdir,
-            "mount": run(["df", "-P", bdir]).stdout.splitlines()[-1].split()[-1],
+            "mount": bdir_mp,
             "total_gb": round(b_total / (1024**3), 1),
             "used_gb": round(b_used / (1024**3), 1),
             "free_gb": round(b_free / (1024**3), 1),
@@ -1958,7 +2142,7 @@ def api_status(conn):
         "groups": groups,
         "backups": backups,
         "logs": db_logs,
-        "monitoring": get_system_monitoring(),
+        "monitoring": get_system_monitoring(conn=conn),
         "firewall": _fw_list_rules()
     }
 
@@ -1970,20 +2154,19 @@ def main(custom_argv=None, shared_conn=None):
         argv = ["samba-manager-db.py"] + json.loads(sys.stdin.read())
     else:
         argv = sys.argv
-    if "--api-fw-add" in argv:
-        idx = argv.index("--api-fw-add")
-        proto = (argv[idx + 1] if len(argv) > idx + 1 else "tcp").lower()
-        port = str(int(argv[idx + 2])) if len(argv) > idx + 2 else "0"
-        src_ip = (argv[idx + 3] if len(argv) > idx + 3 else "").strip()
-        if proto not in ("tcp", "udp") or not (1 <= int(port) <= 65535):
-            sys.exit("Invalid proto or port")
-        cmd_fw = ["iptables", "-I", "INPUT", "3", "-p", proto, "--dport", port]
-        iface = (argv[idx + 4] if len(argv) > idx + 4 else "").strip()
-        if iface and iface != "*":
-            cmd_fw += ["-i", iface]
-        if src_ip and src_ip != "0.0.0.0/0":
-            cmd_fw += ["-s", src_ip]
-        cmd_fw += ["-j", "ACCEPT"]
+
+    cmd = argv[1] if len(argv) > 1 else ""
+
+    if cmd == "--api-fw-add":
+        proto_raw = argv[2] if len(argv) > 2 else "tcp"
+        port_raw = argv[3] if len(argv) > 3 else ""
+        src_raw = argv[4] if len(argv) > 4 else ""
+        iface_raw = argv[5] if len(argv) > 5 else ""
+        try:
+            proto, port, src_ip, iface = _validate_fw_rule_params(proto_raw, port_raw, src_raw, iface_raw)
+        except ValueError as ve:
+            sys.exit(str(ve))
+        cmd_fw = ["iptables", "-I", "INPUT", "3"] + _build_fw_rule_spec(proto, port, src_ip, iface)
         r = run(cmd_fw)
         if r.returncode != 0:
             sys.exit(r.stderr or r.stdout)
@@ -1991,36 +2174,35 @@ def main(custom_argv=None, shared_conn=None):
         print("OK")
         return
 
-    if "--api-fw-edit" in argv:
-        idx = argv.index("--api-fw-edit")
-        fw_num = argv[idx + 1] if len(argv) > idx + 1 else ""
-        proto = (argv[idx + 2] if len(argv) > idx + 2 else "tcp").lower()
-        port = str(int(argv[idx + 3])) if len(argv) > idx + 3 else "0"
-        src_ip = (argv[idx + 4] if len(argv) > idx + 4 else "").strip()
-        if not fw_num.isdigit() or proto not in ("tcp", "udp") or not (1 <= int(port) <= 65535):
-            sys.exit("Invalid parameters for fw-edit")
+    if cmd == "--api-fw-edit":
+        fw_num = argv[2] if len(argv) > 2 else ""
+        proto_raw = argv[3] if len(argv) > 3 else "tcp"
+        port_raw = argv[4] if len(argv) > 4 else ""
+        src_raw = argv[5] if len(argv) > 5 else ""
+        iface_raw = argv[6] if len(argv) > 6 else ""
+        if not fw_num.isdigit() or int(fw_num) < 1:
+            sys.exit("Invalid rule number for fw-edit")
+        try:
+            proto, port, src_ip, iface = _validate_fw_rule_params(proto_raw, port_raw, src_raw, iface_raw)
+        except ValueError as ve:
+            sys.exit(str(ve))
         rules_now = _fw_list_rules().get("rules", [])
         line_txt = next((x["raw"] for x in rules_now if x["num"] == fw_num), "")
+        if not line_txt:
+            sys.exit("Firewall rule not found")
         if re.search(r"\bdpt:22\b", line_txt) or re.search(r"\bdports\s+[^\s]*\b22\b", line_txt):
             sys.exit("Refusing to edit SSH port 22 rule")
-        r_del = run(["iptables", "-D", "INPUT", fw_num])
-        if r_del.returncode != 0:
-            sys.exit(r_del.stderr or r_del.stdout)
-        cmd_fw = ["iptables", "-I", "INPUT", "3", "-p", proto, "--dport", port]
-        if src_ip:
-            cmd_fw += ["-s", src_ip]
-        cmd_fw += ["-j", "ACCEPT"]
-        r_add = run(cmd_fw)
-        if r_add.returncode != 0:
-            sys.exit(r_add.stderr or r_add.stdout)
+        cmd_fw = ["iptables", "-R", "INPUT", fw_num] + _build_fw_rule_spec(proto, port, src_ip, iface)
+        r_rep = run(cmd_fw)
+        if r_rep.returncode != 0:
+            sys.exit(r_rep.stderr or r_rep.stdout)
         _fw_save()
         print("OK")
         return
 
-    if "--api-fw-del" in argv:
-        idx = argv.index("--api-fw-del")
-        fw_rule_num = argv[idx + 1] if len(argv) > idx + 1 else ""
-        if not fw_rule_num.isdigit():
+    if cmd == "--api-fw-del":
+        fw_rule_num = argv[2] if len(argv) > 2 else ""
+        if not fw_rule_num.isdigit() or int(fw_rule_num) < 1:
             sys.exit("Invalid rule number")
         line_txt = next((x["raw"] for x in _fw_list_rules()["rules"] if x["num"] == fw_rule_num), "")
         if re.search(r"\bdpt:22\b", line_txt) or re.search(r"\bdports\s+[^\s]*\b22\b", line_txt):
@@ -2032,9 +2214,7 @@ def main(custom_argv=None, shared_conn=None):
         print("OK")
         return
 
-    cmd = argv[1] if len(argv) > 1 else ""
-
-    init_db(conn)
+    ensure_schema(conn)
     if cmd == "--init-db":
         init_db(conn)
         print("OK")
@@ -2096,7 +2276,6 @@ def main(custom_argv=None, shared_conn=None):
         with conn.cursor() as cur:
             cur.execute("UPDATE wg_peers SET enabled=%s WHERE username=%s", (en, u))
         sync_wg_config(conn)
-        sync_wg_internet_firewall(conn)
         log_audit(conn, "WG_TOGGLE", u, f"Enabled={bool(en)}")
         print("OK")
     elif cmd == "--api-wg-internet":
@@ -2108,7 +2287,9 @@ def main(custom_argv=None, shared_conn=None):
         log_audit(conn, "WG_INTERNET", u, f"Internet={bool(inet)}")
         print("OK")
     elif cmd == "--api-wg-settings":
-        ep = re.sub(r"[^a-zA-Z0-9._-]", "", argv[2].strip())
+        raw_ep = argv[2].strip()
+        host_part = raw_ep.split(":", 1)[0] if re.match(r"^[^:]+:\d{1,5}$", raw_ep) else raw_ep
+        ep = re.sub(r"[^a-zA-Z0-9._-]", "", host_part)
         port = str(int(argv[3])) if argv[3].isdigit() and 1 <= int(argv[3]) <= 65535 else DEFAULT_WG_PORT
         allowed = re.sub(r"[^0-9a-fA-F:.,/ ]", "", argv[4].strip()) or f"{DEFAULT_WG_SUBNET}.0/24"
         dns = re.sub(r"[^0-9., ]", "", argv[5].strip()) if len(argv) > 5 else "1.1.1.1"
@@ -2180,8 +2361,8 @@ def main(custom_argv=None, shared_conn=None):
         data_dir = get_data_dir(conn)
         g = re.sub(r"[^a-zA-Z0-9_-]", "", argv[2])
         q = int(argv[3]) if len(argv) > 3 and argv[3].isdigit() else 0
-        if not g:
-            sys.exit("Invalid name")
+        if not g or g.lower() in RESERVED_SAMBA_GROUPS:
+            sys.exit("Invalid or reserved group name")
         sys_g = GROUP_PREFIX + g
         gdir = f"{data_dir}/groups/{g}"
         run(["groupadd", "-f", sys_g])
@@ -2190,7 +2371,7 @@ def main(custom_argv=None, shared_conn=None):
         run(["chmod", "-R", "2770", gdir])
         with open("/etc/samba/smb.conf") as fs:
             conf_txt = fs.read()
-        if f"[{g}]" not in conf_txt:
+        if not re.search(rf"^\s*\[{re.escape(g)}\]\s*$", conf_txt, re.M):
             shutil.copy2("/etc/samba/smb.conf", f"/etc/samba/smb.conf.bak.{datetime.datetime.now().strftime('%F_%H%M%S')}")
             with open("/etc/samba/smb.conf", "a") as fs:
                 fs.write(f"\n[{g}]\n   comment = Group Share {g}\n   path = {gdir}\n   browseable = yes\n   read only = no\n   valid users = +{sys_g}\n   force group = {sys_g}\n   create mask = 0660\n   directory mask = 2770\n   dfree command = {BIN_DIR}/smb-dfree.sh\n   dfree cache time = 30\n")
@@ -2223,6 +2404,8 @@ def main(custom_argv=None, shared_conn=None):
     elif cmd == "--api-del-group":
         data_dir = get_data_dir(conn)
         g = re.sub(r"[^a-zA-Z0-9_-]", "", argv[2])
+        if not g or g.lower() in RESERVED_SAMBA_GROUPS:
+            sys.exit("Invalid or reserved group name")
         del_d = argv[3] == "1"
         sys_g = GROUP_PREFIX + g
         set_group_quota(g, 0, data_dir)
@@ -2230,10 +2413,11 @@ def main(custom_argv=None, shared_conn=None):
         out_lines, skip = [], False
         with open("/etc/samba/smb.conf") as fs:
             for line in fs:
-                if line.strip() == f"[{g}]":
+                stripped = line.strip()
+                if stripped == f"[{g}]":
                     skip = True
                     continue
-                if line.startswith("["):
+                if stripped.startswith("["):
                     skip = False
                 if not skip:
                     out_lines.append(line)
@@ -2302,8 +2486,7 @@ def main(custom_argv=None, shared_conn=None):
         raw_dir = os.path.normpath(argv[2].strip()).rstrip("/")
         move_flag = len(argv) > 3 and argv[3] == "1"
         data_dir = get_data_dir(conn)
-        forbidden = ("/", data_dir, "/etc", "/usr", "/var", "/bin", "/sbin", "/root", "/boot", "/dev", "/proc", "/sys", "/opt/samba-manager")
-        if not raw_dir.startswith("/") or raw_dir in forbidden or raw_dir.startswith(data_dir + "/"):
+        if is_forbidden_system_dir(raw_dir) or raw_dir == data_dir or raw_dir.startswith(data_dir + "/"):
             sys.exit("Invalid path. Choose a dedicated folder (e.g., /mnt/backup-data).")
         old_dir = get_backup_dir(conn)
         os.makedirs(raw_dir, exist_ok=True)
@@ -2347,33 +2530,6 @@ def main(custom_argv=None, shared_conn=None):
             cur.execute("REPLACE INTO settings (k, v) VALUES ('admin_users', %s)", (val,))
         log_audit(conn, "ADMIN_USERS", val, "Web admins updated")
         print("OK")
-    elif cmd == "--api-fw-add":
-        proto = (argv[2] if len(argv) > 2 else "tcp").lower()
-        port = str(int(argv[3])) if len(argv) > 3 else "0"
-        src_ip = (argv[4] if len(argv) > 4 else "").strip()
-        if proto not in ("tcp", "udp") or not (1 <= int(port) <= 65535):
-            sys.exit("Invalid proto or port")
-        cmd_fw = ["iptables", "-I", "INPUT", "3", "-p", proto, "--dport", port]
-        if src_ip:
-            cmd_fw += ["-s", src_ip]
-        cmd_fw += ["-j", "ACCEPT"]
-        r = run(cmd_fw)
-        if r.returncode != 0:
-            sys.exit(r.stderr or r.stdout)
-        _fw_save()
-        print("OK")
-    elif cmd == "--api-fw-del":
-        fw_rule_num = argv[2] if len(argv) > 2 else ""
-        if not fw_rule_num.isdigit():
-            sys.exit("Invalid rule number")
-        line_txt = next((x["raw"] for x in _fw_list_rules()["rules"] if x["num"] == fw_rule_num), "")
-        if re.search(r"\bdpt:22\b", line_txt) or re.search(r"\bdports\s+[^\s]*\b22\b", line_txt):
-            sys.exit("Refusing to delete SSH port 22 rule")
-        r = run(["iptables", "-D", "INPUT", fw_rule_num])
-        if r.returncode != 0:
-            sys.exit(r.stderr or r.stdout)
-        _fw_save()
-        print("OK")
     else:
         sys.exit("Unknown command")
 
@@ -2383,46 +2539,3 @@ if __name__ == "__main__":
     except Exception as e:
         print(str(e), file=sys.stderr)
         sys.exit(1)
-
-
-if "--api-fw-add" in sys.argv:
-    idx = sys.argv.index("--api-fw-add")
-    proto = (sys.argv[idx + 1] if len(sys.argv) > idx + 1 else "tcp").lower()
-    port = str(int(sys.argv[idx + 2])) if len(sys.argv) > idx + 2 else "0"
-    src_ip = (sys.argv[idx + 3] if len(sys.argv) > idx + 3 else "").strip()
-    if proto not in ("tcp", "udp") or not (1 <= int(port) <= 65535):
-        print("Invalid proto or port")
-        sys.exit(1)
-    cmd = ["iptables", "-I", "INPUT", "3", "-p", proto, "--dport", port]
-    if src_ip:
-        cmd += ["-s", src_ip]
-    cmd += ["-j", "ACCEPT"]
-    r = run(cmd)
-    if r.returncode != 0:
-        print(r.stderr or r.stdout)
-        sys.exit(1)
-    _fw_save()
-    print("OK")
-    sys.exit(0)
-
-if "--api-fw-del" in sys.argv:
-    idx = sys.argv.index("--api-fw-del")
-    fw_rule_num = sys.argv[idx + 1] if len(sys.argv) > idx + 1 else ""
-    if not fw_rule_num.isdigit():
-        print("Invalid rule number")
-        sys.exit(1)
-    line_txt = ""
-    for item in _fw_list_rules()["rules"]:
-        if item["num"] == fw_rule_num:
-            line_txt = item["raw"]
-            break
-    if re.search(r"\bdpt:22\b", line_txt) or re.search(r"\bdports\s+[^\s]*\b22\b", line_txt):
-        print("Refusing to delete SSH port 22 rule")
-        sys.exit(1)
-    r = run(["iptables", "-D", "INPUT", fw_rule_num])
-    if r.returncode != 0:
-        print(r.stderr or r.stdout)
-        sys.exit(1)
-    _fw_save()
-    print("OK")
-    sys.exit(0)

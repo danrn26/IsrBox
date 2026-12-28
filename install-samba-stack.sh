@@ -43,7 +43,7 @@ echo "================================================================="
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq git curl ca-certificates
+apt-get install -y -qq git curl ca-certificates rsync
 
 # Synchronisation initiale avec GitHub pour obtenir toute l'arborescence (web, js, api, VERSION)
 if [[ ! -d "${APP_DIR}/.git" ]]; then
@@ -214,16 +214,7 @@ systemctl restart smbd nmbd wsdd-server avahi-daemon
 msg "=== [5/7] Configuration des paramètres locaux dans ${BIN_DIR} ===" \
     "=== [5/7] Applying local parameters in ${BIN_DIR} ==="
 DETECTED_EP="${WG_ENDPOINT:-$(hostname -I | awk '{print $1}')}"
-if [[ -f "${BIN_DIR}/samba-manager-db.py" ]]; then
-   sed -i "s|__DATA_DIR_PLACEHOLDER__|${DATA_DIR}|g" "${BIN_DIR}/samba-manager-db.py"
-   sed -i "s|__BACKUP_DIR_PLACEHOLDER__|${BACKUP_DIR}|g" "${BIN_DIR}/samba-manager-db.py"
-   sed -i "s|__ADMIN_USER_PLACEHOLDER__|${ADMIN_USER}|g" "${BIN_DIR}/samba-manager-db.py"
-   sed -i "s|__DEFAULT_LANG_PLACEHOLDER__|${INST_LANG}|g" "${BIN_DIR}/samba-manager-db.py"
-   sed -i "s|__WG_PORT_PLACEHOLDER__|${WG_PORT}|g" "${BIN_DIR}/samba-manager-db.py"
-   sed -i "s|__WG_SUBNET_PLACEHOLDER__|${WG_SUBNET}|g" "${BIN_DIR}/samba-manager-db.py"
-   sed -i "s|__WG_ENDPOINT_PLACEHOLDER__|${DETECTED_EP}|g" "${BIN_DIR}/samba-manager-db.py"
-   chmod 750 "${BIN_DIR}/samba-manager-db.py"
-fi
+[[ -f "${BIN_DIR}/samba-manager-db.py" ]] && chmod 750 "${BIN_DIR}/samba-manager-db.py"
 chmod 755 "${BIN_DIR}/smb-dfree.sh" 2>/dev/null || true
 
 cat << EOF_WRAP > "${BIN_DIR}/samba-manager"
@@ -232,7 +223,7 @@ set -euo pipefail
 if [[ \$# -gt 0 ]]; then
    exec /usr/bin/python3 ${BIN_DIR}/samba-manager-db.py "\$@"
 fi
-VER=\$(cat ${APP_DIR}/VERSION 2>/dev/null || echo "0.7.3")
+VER=\$(cat ${APP_DIR}/VERSION 2>/dev/null || echo "0.7.4")
 echo "Samba Manager v\${VER} (${APP_DIR}) — Web Portal: https://\$(hostname -I | awk '{print \$1}'):8088"
 EOF_WRAP
 chmod 750 "${BIN_DIR}/samba-manager"
@@ -242,6 +233,18 @@ msg "=== [6/7] Initialisation de MariaDB, compte admin & timers systemd ===" \
     "=== [6/7] Initializing MariaDB, admin account & systemd timers ==="
 "${BIN_DIR}/samba-manager" --init-db >/dev/null
 "${BIN_DIR}/samba-manager" --apply-timers >/dev/null
+
+if [[ "$INSTALL_MODE" == "1" ]]; then
+   MYSQL_PWD="${DB_PASS}" mariadb -u "${DB_USER}" -h "${DB_HOST:-127.0.0.1}" "${DB_NAME}" << EOF_SET
+REPLACE INTO settings (k, v) VALUES
+  ('data_dir', '${DATA_DIR}'),
+  ('backup_dir', '${BACKUP_DIR}'),
+  ('default_lang', '${INST_LANG}'),
+  ('wg_endpoint', '${DETECTED_EP}'),
+  ('wg_port', '${WG_PORT}'),
+  ('wg_subnet', '${WG_SUBNET}');
+EOF_SET
+fi
 
 ADMIN_CREATED="0"
 if ! pdbedit -L 2>/dev/null | cut -d':' -f1 | grep -qx "${ADMIN_USER}"; then
@@ -274,6 +277,14 @@ Persistent=true
 WantedBy=timers.target
 EOF_UPD_TMR
 
+if systemctl list-unit-files | grep -q "wg-quick@wg0.service"; then
+   mkdir -p /etc/systemd/system/wg-quick@wg0.service.d
+   cat << 'WG_DROPIN' > /etc/systemd/system/wg-quick@wg0.service.d/internet-acl.conf
+[Service]
+ExecStartPost=/usr/bin/python3 -c 'import importlib.util; s=importlib.util.spec_from_file_location("m","/opt/samba-manager/bin/samba-manager-db.py"); mod=importlib.util.module_from_spec(s); s.loader.exec_module(mod); c=mod.get_db(); mod.sync_wg_internet_firewall(c); c.close()'
+WG_DROPIN
+fi
+
 systemctl daemon-reload
 if [[ "${AUTO_UPDATE}" == "1" ]]; then
    systemctl enable --now samba-manager-autoupdate.timer >/dev/null 2>&1
@@ -301,9 +312,9 @@ systemctl daemon-reload
 systemctl enable samba-manager-api.service >/dev/null 2>&1
 systemctl restart samba-manager-api.service
 
-sed -i "s|__DEFAULT_LANG_PLACEHOLDER__|${INST_LANG}|g" "${WEB_DIR}/index.php" 2>/dev/null || true
+sed -i "s/const DEFAULT_UI_LANG = '[^']*';/const DEFAULT_UI_LANG = '${INST_LANG}';/" "${WEB_DIR}/index.php" 2>/dev/null || true
 chown -R www-data:www-data "$WEB_DIR" "$TMP_DIR"
-chmod -R 755 "$WEB_DIR"
+chmod -R u=rwX,go=rX "$WEB_DIR"
 chmod 775 "$TMP_DIR"
 
 IP_ADDR=$(hostname -I | awk '{print $1}')

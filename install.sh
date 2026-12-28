@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO_URL="https://github.com/danrn26/samba-manager.git"
+REPO_URL="https://github.com/danrn26/IsrBox.git"
 APP_BASE="/opt/samba-manager"
 DATA_DIR="/data"
 BACKUP_DIR="/mnt/backup-data"
@@ -13,7 +13,7 @@ if [[ $EUID -ne 0 ]]; then
 fi
 
 echo "============================================================"
-echo "   Samba Manager — Full Installer (Ubuntu / Debian)"
+echo "   IsrBox / Samba Manager — Full Installer (Ubuntu / Debian)"
 echo "============================================================"
 echo ""
 
@@ -42,8 +42,8 @@ echo "📦 [1/6] Installing system dependencies..."
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 PKGS=(
-  git curl rsync quota
-  samba smbclient
+  git curl rsync quota iptables
+  samba smbclient wsdd-server avahi-daemon
   mariadb-server
   apache2 php libapache2-mod-php php-mysql php-mbstring php-xml php-zip
   python3 python3-pymysql
@@ -70,12 +70,15 @@ cp "${TMP_CLONE}/VERSION" "${APP_BASE}/VERSION"
 # Appliquer la langue par défaut choisie
 sed -i "s/const DEFAULT_UI_LANG = '[^']*';/const DEFAULT_UI_LANG = '${UI_LANG}';/" "${APP_BASE}/web/index.php"
 
+groupadd -f smbusers
 chown -R root:root "${APP_BASE}/bin"
 chown -R www-data:www-data "${APP_BASE}/web" "${APP_BASE}/tmp"
 chmod 750 "${APP_BASE}/bin/samba-manager-db.py" "${APP_BASE}/bin/samba-manager-socketd.py"
 [[ -f "${APP_BASE}/bin/smb-dfree.sh" ]] && chmod 755 "${APP_BASE}/bin/smb-dfree.sh"
+chmod -R u=rwX,go=rX "${APP_BASE}/web"
 chmod 775 "${APP_BASE}/tmp"
-chmod 1777 "${DATA_DIR}/global"
+chown root:smbusers "${DATA_DIR}/global"
+chmod 2775 "${DATA_DIR}/global"
 
 echo "🗄️  [3/6] Configuring MariaDB..."
 systemctl enable --now mariadb
@@ -205,8 +208,9 @@ cat << 'SMBCONF' > /etc/samba/smb.conf
    read only = no
    guest ok = no
    valid users = @smbusers
-   create mask = 0666
-   directory mask = 0777
+   force group = smbusers
+   create mask = 0664
+   directory mask = 2775
 SMBCONF
 
 systemctl daemon-reload
@@ -217,58 +221,10 @@ sleep 2
 
 echo "👤 [6/6] Creating initial admin user (${ADMIN_USER})..."
 
-# --- Détection endpoint / sous-réseau et remplacement des placeholders ---
 WG_PORT="51820"
 WG_SUBNET="10.66.66"
 WG_HOST="$(curl -4 -fsS --max-time 5 https://api.ipify.org 2>/dev/null || curl -4 -fsS --max-time 5 https://ifconfig.me 2>/dev/null || ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}' | head -n1)"
 WG_HOST="${WG_HOST:-127.0.0.1}"
-WG_ENDPOINT="${WG_HOST}:${WG_PORT}"
-
-ADMIN_USER="${ADMIN_USER}" UI_LANG="${UI_LANG}" WG_PORT="${WG_PORT}" WG_SUBNET="${WG_SUBNET}" WG_ENDPOINT="${WG_ENDPOINT}" python3 - << 'PY_REPL'
-import os, pathlib, subprocess
-
-data_dir = "/data"
-backup_dir = "/mnt/backup-data"
-admin_user = os.environ.get("ADMIN_USER", "admin")
-default_lang = os.environ.get("UI_LANG", "fr")
-wg_port = os.environ.get("WG_PORT", "51820")
-wg_subnet = os.environ.get("WG_SUBNET", "10.66.66")
-wg_endpoint = os.environ.get("WG_ENDPOINT", f"127.0.0.1:{wg_port}")
-
-replacements = {
-    "__DATA_DIR_PLACEHOLDER__": data_dir,
-    "__BACKUP_DIR_PLACEHOLDER__": backup_dir,
-    "__ADMIN_USER_PLACEHOLDER__": admin_user,
-    "__DEFAULT_LANG_PLACEHOLDER__": default_lang,
-    "__WG_PORT_PLACEHOLDER__": wg_port,
-    "__WG_SUBNET_PLACEHOLDER__": wg_subnet,
-    "__WG_ENDPOINT_PLACEHOLDER__": wg_endpoint,
-}
-
-for root in [pathlib.Path("/opt/samba-manager"), pathlib.Path("/etc/wireguard")]:
-    if root.exists():
-        for fp in root.rglob("*"):
-            if fp.is_file() and "__pycache__" not in fp.parts:
-                try:
-                    content = fp.read_text(encoding="utf-8")
-                except UnicodeDecodeError:
-                    continue
-                updated = content
-                for k, v in replacements.items():
-                    updated = updated.replace(k, v)
-                if updated != content:
-                    fp.write_text(updated, encoding="utf-8")
-
-sql = f"""
-UPDATE settings SET v = REPLACE(v, '__WG_SUBNET_PLACEHOLDER__', '{wg_subnet}') WHERE v LIKE '%__WG_SUBNET_PLACEHOLDER__%';
-UPDATE settings SET v = REPLACE(v, '__DEFAULT_LANG_PLACEHOLDER__', '{default_lang}') WHERE v LIKE '%__DEFAULT_LANG_PLACEHOLDER__%';
-UPDATE settings SET v = REPLACE(v, '__DATA_DIR_PLACEHOLDER__', '{data_dir}') WHERE v LIKE '%__DATA_DIR_PLACEHOLDER__%';
-UPDATE settings SET v = REPLACE(v, '__BACKUP_DIR_PLACEHOLDER__', '{backup_dir}') WHERE v LIKE '%__BACKUP_DIR_PLACEHOLDER__%';
-UPDATE settings SET v = '{wg_endpoint}' WHERE k = 'wg_endpoint';
-UPDATE wg_peers SET ip_address = REPLACE(ip_address, '__WG_SUBNET_PLACEHOLDER__', '{wg_subnet}') WHERE ip_address LIKE '%__WG_SUBNET_PLACEHOLDER__%';
-"""
-subprocess.run(["mysql", "samba_manager", "-e", sql], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-PY_REPL
 
 if ! id "${ADMIN_USER}" >/dev/null 2>&1; then
   if getent group "${ADMIN_USER}" >/dev/null 2>&1; then
@@ -278,9 +234,10 @@ if ! id "${ADMIN_USER}" >/dev/null 2>&1; then
   fi
 fi
 
-python3 "${APP_BASE}/bin/samba-manager-db.py" --api-status >/dev/null 2>&1 || true
+python3 "${APP_BASE}/bin/samba-manager-db.py" --init-db >/dev/null 2>&1 || true
+python3 "${APP_BASE}/bin/samba-manager-db.py" --api-wg-settings "${WG_HOST}" "${WG_PORT}" "${WG_SUBNET}.0/24" "1.1.1.1" >/dev/null 2>&1 || true
 python3 "${APP_BASE}/bin/samba-manager-db.py" --api-add-user "${ADMIN_USER}" "${ADMIN_PASS}" "0"
-usermod -aG smbusers "${ADMIN_USER}" || true || true
+usermod -aG smbusers "${ADMIN_USER}" || true
 python3 "${APP_BASE}/bin/samba-manager-db.py" --api-set-admins "${ADMIN_USER}" || true
 
 # Ouvrir les ports dans UFW si actif

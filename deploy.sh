@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-cd /home/dan/samba-manager
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
 
 echo "-> Déploiement vers /opt/samba-manager..."
 [[ -f VERSION ]] && sudo cp VERSION /opt/samba-manager/VERSION

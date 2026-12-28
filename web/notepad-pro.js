@@ -32,19 +32,29 @@
     return tmp.value.replace(/\n{3,}/g, '\n\n').trim();
   }
 
+  function isSafeCoverUri(uri) {
+    return /^data:image\/(?:jpeg|jpg|png|gif|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(String(uri || '').trim());
+  }
+
+  function sanitizeCss(rawCss) {
+    return String(rawCss || '').replace(/<\/style/gi, '');
+  }
+
   function sanitizeHtml(rawHtml) {
     try {
       const doc = new DOMParser().parseFromString(String(rawHtml || ''), 'text/html');
-      doc.querySelectorAll('script,iframe,object,embed,applet,form,meta,base,link').forEach(el => el.remove());
+      doc.querySelectorAll('script,iframe,object,embed,applet,form,meta,base,link,style,svg,math,template,noscript').forEach(el => el.remove());
       doc.body.querySelectorAll('*').forEach(el => {
         for (const attr of Array.from(el.attributes)) {
           const n = attr.name.toLowerCase();
-          const v = String(attr.value || '').trim().toLowerCase();
-          if (n.startsWith('on')) {
+          const v = String(attr.value || '').replace(/[\x00-\x20]+/g, '').toLowerCase();
+          if (n.startsWith('on') || n === 'srcdoc' || n === 'formaction') {
             el.removeAttribute(attr.name);
-          } else if ((n === 'href' || n === 'src' || n === 'xlink:href') &&
-                     (v.startsWith('javascript:') || v.startsWith('vbscript:') || v.startsWith('data:text/html'))) {
-            el.removeAttribute(attr.name);
+          } else if (n === 'href' || n === 'src' || n === 'xlink:href' || n === 'action') {
+            const isSafeDataImg = n === 'src' && el.tagName === 'IMG' && /^data:image\/(?:jpeg|jpg|png|gif|webp);base64,/i.test(v);
+            if (v.startsWith('javascript:') || v.startsWith('vbscript:') || (v.startsWith('data:') && !isSafeDataImg)) {
+              el.removeAttribute(attr.name);
+            }
           }
         }
       });
@@ -330,12 +340,13 @@
     function buildFullBookHtml(forPrint = false) {
       syncChapterFromEditor();
       const m = state.book.metadata;
-      const coverSec = state.book.cover_b64
-        ? `<div class="book-cover" style="text-align:center;page-break-after:always;margin-bottom:2em"><img src="${state.book.cover_b64}" style="max-width:100%;max-height:85vh;border-radius:6px"/><h1>${escHtml(m.title || '')}</h1><p style="font-style:italic">${escHtml(m.author || '')}</p></div>`
+      const safeCover = isSafeCoverUri(state.book.cover_b64) ? state.book.cover_b64 : '';
+      const coverSec = safeCover
+        ? `<div class="book-cover" style="text-align:center;page-break-after:always;margin-bottom:2em"><img src="${escHtml(safeCover)}" style="max-width:100%;max-height:85vh;border-radius:6px"/><h1>${escHtml(m.title || '')}</h1><p style="font-style:italic">${escHtml(m.author || '')}</p></div>`
         : `<div class="book-title" style="text-align:center;page-break-after:always;margin:3em 0"><h1>${escHtml(m.title || '')}</h1><p style="font-style:italic">${escHtml(m.author || '')}</p></div>`;
       const tocSec = `<nav class="book-toc" style="page-break-after:always;margin-bottom:2em"><h2>${npT('Table of Contents', 'Table des matières')}</h2><ol>${state.book.chapters.map((c, i) => `<li><a href="#ch_${i + 1}">${escHtml(c.title)}</a></li>`).join('')}</ol></nav>`;
       const bodySec = state.book.chapters.map((c, i) =>
-        `<section id="ch_${i + 1}" class="book-chapter" style="${forPrint ? 'page-break-before:always;' : 'margin-top:2.5em;'}">${c.html}</section>`
+        `<section id="ch_${i + 1}" class="book-chapter" style="${forPrint ? 'page-break-before:always;' : 'margin-top:2.5em;'}">${sanitizeHtml(c.html)}</section>`
       ).join('\n');
 
       return `<!DOCTYPE html>
@@ -345,7 +356,7 @@
 <meta name="author" content="${escHtml(m.author || '')}">
 <title>${escHtml(m.title || 'Book')}</title>
 <style>
-${state.book.css || ''}
+${sanitizeCss(state.book.css || '')}
 body { max-width: 780px; margin: 2em auto; padding: 0 1.2em; }
 img { max-width: 100%; height: auto; }
 @media print { body { max-width: none; margin: 1.5cm; } }
@@ -503,10 +514,11 @@ ${bodySec}
           sepia: 'body { background:#f4ecd8 !important; color:#5b4636 !important; }',
           night: 'body { background:#18181b !important; color:#e4e4e7 !important; } a { color:#60cdff; }'
         }[erTheme];
+        const safeCover = isSafeCoverUri(state.book.cover_b64) ? state.book.cover_b64 : '';
         const content = erIdx === -1
-          ? `<div style="text-align:center;padding:10px"><img src="${state.book.cover_b64}" style="max-width:100%;max-height:85vh;border-radius:6px"/></div>`
-          : (state.book.chapters[erIdx]?.html || '');
-        frame.srcdoc = `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>${state.book.css || ''}\n${palette}\nimg{max-width:100%;height:auto;}</style></head><body>${content}</body></html>`;
+          ? (safeCover ? `<div style="text-align:center;padding:10px"><img src="${escHtml(safeCover)}" style="max-width:100%;max-height:85vh;border-radius:6px"/></div>` : '')
+          : sanitizeHtml(state.book.chapters[erIdx]?.html || '');
+        frame.srcdoc = `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>${sanitizeCss(state.book.css || '')}\n${palette}\nimg{max-width:100%;height:auto;}</style></head><body>${content}</body></html>`;
       }
 
       chSel.onchange = () => { erIdx = parseInt(chSel.value, 10); renderFrame(); };
@@ -675,7 +687,7 @@ ${bodySec}
           <label style="font-size:.74rem;color:var(--win-muted)">${npT('Publisher', 'Éditeur')}<input type="text" class="np-ep-pub" value="${escHtml(m.publisher||'')}" style="font-size:.78rem;padding:4px 6px;margin-top:2px"></label>
           <label style="font-size:.74rem;color:var(--win-muted)">${npT('Description / Summary', 'Description / Résumé')}<textarea class="np-ep-desc" rows="3" style="width:100%;font-size:.76rem;padding:5px;margin-top:2px;background:var(--win-bg);color:var(--win-text);border:1px solid var(--win-border);border-radius:4px">${escHtml(m.description||'')}</textarea></label>
           <label style="font-size:.74rem;color:var(--win-muted)">${npT('Cover image (JPG/PNG)', 'Couverture (JPG/PNG)')}<input type="file" class="np-ep-cov" accept="image/jpeg,image/png,image/webp" style="width:100%;font-size:.72rem;margin-top:3px"></label>
-          ${state.book.cover_b64 ? `<img src="${state.book.cover_b64}" style="max-width:100%;border-radius:6px;border:1px solid var(--win-border)"><button type="button" class="btn-win sec np-ep-rmcov" style="font-size:.74rem">${npT('Remove cover', 'Retirer la couverture')}</button>` : ''}
+          ${isSafeCoverUri(state.book.cover_b64) ? `<img src="${escHtml(state.book.cover_b64)}" style="max-width:100%;border-radius:6px;border:1px solid var(--win-border)"><button type="button" class="btn-win sec np-ep-rmcov" style="font-size:.74rem">${npT('Remove cover', 'Retirer la couverture')}</button>` : ''}
         `;
         epubSideBody.querySelector('.np-ep-t').oninput = e => { state.book.metadata.title = e.target.value; state.dirty = true; };
         epubSideBody.querySelector('.np-ep-a').oninput = e => { state.book.metadata.author = e.target.value; state.dirty = true; };
@@ -806,7 +818,7 @@ ${bodySec}
       if (newMode === state.mode) return;
       if (newMode === 'rich') {
         richEl.innerHTML = plainEl.value.includes('<')
-          ? plainEl.value
+          ? sanitizeHtml(plainEl.value)
           : ('<p>' + escHtml(plainEl.value).replace(/\n\n+/g, '</p><p>').replace(/\n/g, '<br>') + '</p>');
       } else {
         plainEl.value = state.epubMode ? richEl.innerHTML : (richEl.innerText || '');
@@ -918,7 +930,8 @@ ${bodySec}
     meta.bodyEl.querySelector('.np-print').onclick = () => {
       if (state.epubMode) { exportBookAs('pdf'); return; }
       const w = window.open('', '_blank', 'width=820,height=700');
-      const content = state.mode === 'rich' ? richEl.innerHTML : ('<pre style="white-space:pre-wrap;font-family:monospace">' + escHtml(plainEl.value) + '</pre>');
+      if (!w) return;
+      const content = state.mode === 'rich' ? sanitizeHtml(richEl.innerHTML) : ('<pre style="white-space:pre-wrap;font-family:monospace">' + escHtml(plainEl.value) + '</pre>');
       w.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${escHtml(pathInp.value)}</title></head><body style="font-family:Georgia,serif;padding:24px">${content}</body></html>`);
       w.document.close();
       w.print();
@@ -1037,8 +1050,13 @@ ${bodySec}
     // Insert Link
     fmtBar.querySelector('.np-ins-link').onclick = () => {
       saveSelection();
-      const url = prompt(npT('Link URL (e.g. https://...):', 'URL du lien (ex : https://...) :'), 'https://');
+      const rawUrl = prompt(npT('Link URL (e.g. https://...):', 'URL du lien (ex : https://...) :'), 'https://');
+      const url = (rawUrl || '').trim();
       if (!url || url === 'https://') return;
+      if (!/^(?:https?:\/\/|mailto:)/i.test(url)) {
+        showToast(npT('Only http://, https:// or mailto: links are allowed.', 'Seuls les liens http://, https:// ou mailto: sont autorisés.'), 'err');
+        return;
+      }
       restoreSelection();
       const sel = window.getSelection();
       if (sel && sel.toString().trim()) {

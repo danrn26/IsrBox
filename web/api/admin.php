@@ -68,6 +68,30 @@ function validate_bool_flag(mixed $val): ?string {
     return null;
 }
 
+function validate_fw_iface(string $iface): ?string {
+    $iface = trim($iface);
+    if ($iface === '' || $iface === '*') {
+        return '';
+    }
+    return preg_match('/^[a-zA-Z0-9_.-]{1,32}$/', $iface) ? $iface : null;
+}
+
+function validate_restore_scope(string $raw): ?string {
+    $raw = trim($raw);
+    if ($raw === '' || $raw === 'all' || $raw === 'public' || $raw === 'commun') {
+        return $raw === '' ? 'all' : $raw;
+    }
+    if (str_starts_with($raw, 'user:')) {
+        $u = sanitize_username(substr($raw, 5));
+        return $u !== '' ? ('user:' . $u) : null;
+    }
+    if (str_starts_with($raw, 'group:')) {
+        $g = sanitize_username(substr($raw, 6));
+        return $g !== '' ? ('group:' . $g) : null;
+    }
+    return null;
+}
+
 function validate_ipv4_or_cidr(string $val, bool $allowCommaList = false): ?string {
     $val = trim($val);
     if ($val === '') return null;
@@ -78,7 +102,8 @@ function validate_ipv4_or_cidr(string $val, bool $allowCommaList = false): ?stri
         $okCidr = false;
         if (preg_match('/^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/', $item, $m)) {
             $pfx = (int)$m[2];
-            $okCidr = filter_var($m[1], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false && $pfx >= 1 && $pfx <= 32;
+            $validIp = filter_var($m[1], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false;
+            $okCidr = $validIp && (($pfx >= 1 && $pfx <= 32) || ($pfx === 0 && $m[1] === '0.0.0.0'));
         }
         if (!$okIp && !$okCidr) {
             return null;
@@ -94,6 +119,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['ajax_admin_status'])) {
     }
     api_json(['ok' => true, 'status' => json_decode($rawJson, true) ?: []]);
 }
+
+api_require_post();
 
 $sub = trim((string)($_POST['sub_action'] ?? ''));
 $rc = 1;
@@ -180,9 +207,11 @@ if ($sub === 'add_user') {
     $okMsg = 'Backup completed / Sauvegarde effectuée.';
 } elseif ($sub === 'restore') {
     $id = (int)($_POST['backup_id'] ?? 0);
-    $scope = in_array(($_POST['restore_scope'] ?? 'all'), ['all', 'users', 'groups', 'data'], true) ? $_POST['restore_scope'] : 'all';
+    $scope = validate_restore_scope((string)($_POST['restore_scope'] ?? 'all'));
     if ($id <= 0) {
         $msg = 'Invalid backup ID.';
+    } elseif ($scope === null) {
+        $msg = 'Invalid restore scope.';
     } else {
         [$rc, $msg] = call_mgr(['--api-restore', (string)$id, $scope]);
         $okMsg = 'Restore completed / Restauration effectuée.';
@@ -280,10 +309,11 @@ if ($sub === 'add_user') {
     $proto = validate_fw_proto((string)($_POST['fw_proto'] ?? 'tcp'));
     $port = validate_fw_port((string)($_POST['fw_port'] ?? ''), $proto ?? 'tcp');
     $src = validate_fw_source((string)($_POST['fw_source'] ?? ''));
-    if ($proto === null || $port === null || $src === null) {
-        $msg = 'Invalid firewall rule parameters (protocol, port/range, or IPv4/CIDR source).';
+    $iface = validate_fw_iface((string)($_POST['fw_iface'] ?? ''));
+    if ($proto === null || $port === null || $src === null || $iface === null) {
+        $msg = 'Invalid firewall rule parameters (protocol, port/range, interface, or IPv4/CIDR source).';
     } else {
-        [$rc, $msg] = call_mgr(['--api-fw-add', $proto, $port, $src]);
+        [$rc, $msg] = call_mgr(['--api-fw-add', $proto, $port, $src, $iface]);
         $okMsg = 'Firewall rule added / Règle pare-feu ajoutée.';
     }
 } elseif ($sub === 'fw_del') {
@@ -299,10 +329,11 @@ if ($sub === 'add_user') {
     $proto = validate_fw_proto((string)($_POST['fw_proto'] ?? 'tcp'));
     $port = validate_fw_port((string)($_POST['fw_port'] ?? ''), $proto ?? 'tcp');
     $src = validate_fw_source((string)($_POST['fw_source'] ?? ''));
-    if ($ruleNum === null || $proto === null || $port === null || $src === null) {
+    $iface = validate_fw_iface((string)($_POST['fw_iface'] ?? ''));
+    if ($ruleNum === null || $proto === null || $port === null || $src === null || $iface === null) {
         $msg = 'Invalid firewall rule edit parameters.';
     } else {
-        [$rc, $msg] = call_mgr(['--api-fw-edit', $ruleNum, $proto, $port, $src]);
+        [$rc, $msg] = call_mgr(['--api-fw-edit', $ruleNum, $proto, $port, $src, $iface]);
         $okMsg = 'Firewall rule updated / Règle pare-feu mise à jour.';
     }
 } elseif ($sub === 'check_update') {

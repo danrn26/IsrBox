@@ -2,9 +2,10 @@
 declare(strict_types=1);
 require_once __DIR__ . '/_common.php';
 
+api_require_post();
 $ctx = api_require_auth();
 $cur_user = $ctx['user'];
-$act = trim((string)($_POST['action'] ?? ($_GET['action'] ?? '')));
+$act = trim((string)($_POST['action'] ?? ''));
 
 if (session_status() === PHP_SESSION_ACTIVE) {
     @session_write_close();
@@ -69,7 +70,8 @@ if ($act === 'ajax_upload') {
     [$rc, $msg] = call_mgr(['--api-files-rename', $cur_user, $sh, $itemRel, $newName]);
     api_json(['ok' => $rc === 0, 'error' => $rc === 0 ? '' : $msg]);
 } elseif ($act === 'ajax_paste') {
-    $mode = in_array(($_POST['cb_mode'] ?? 'copy'), ['copy', 'cut', 'move'], true) ? $_POST['cb_mode'] : 'copy';
+    $rawMode = strtolower(trim((string)($_POST['cb_mode'] ?? 'copy')));
+    $mode = ($rawMode === 'cut' || $rawMode === 'move') ? 'cut' : 'copy';
     $srcSh = clean_str($_POST['src_share'] ?? 'home', 64) ?: 'home';
     $srcRel = clean_str($_POST['src_rel'] ?? '', 512);
     $dstSh = clean_str($_POST['dst_share'] ?? 'home', 64) ?: 'home';
@@ -139,8 +141,11 @@ if ($act === 'ajax_upload') {
     $relDir = clean_str($_POST['rel_dir'] ?? '', 512);
     $baseName = clean_str($_POST['base_name'] ?? 'book', 200) ?: 'book';
     $fmtRaw = strtolower(clean_str($_POST['out_fmt'] ?? 'docx', 16));
-    $allowedFmt = ['docx', 'epub', 'pdf', 'html', 'txt', 'md'];
-    $outFmt = in_array($fmtRaw, $allowedFmt, true) ? $fmtRaw : 'docx';
+    $allowedFmt = ['docx', 'mobi', 'azw3', 'rtf', 'odt', 'pdf'];
+    if (!in_array($fmtRaw, $allowedFmt, true)) {
+        api_json(['ok' => false, 'error' => "Unsupported export format: $fmtRaw"], 400);
+    }
+    $outFmt = $fmtRaw;
     $payload = (string)($_POST['payload'] ?? '{}');
     [$rc, $out] = call_mgr([
         '--api-epub-convert', $cur_user, $sh, $relDir, $baseName, $outFmt, $payload
