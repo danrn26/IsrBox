@@ -34,6 +34,12 @@ while true; do
   echo "⚠️  Password must be at least 4 characters."
 done
 
+read -rp "Web HTTPS port (default: 8088, or 443 for public domain): " INP_PORT < /dev/tty || INP_PORT="8088"
+INP_PORT="${INP_PORT:-8088}"
+if [[ "$INP_PORT" =~ ^[0-9]+$ ]] && (( INP_PORT >= 1 && INP_PORT <= 65535 )); then
+  WEB_PORT="$INP_PORT"
+fi
+
 read -rp "Install Calibre for EPUB <-> DOCX/MOBI/AZW3 conversion? [Y/n]: " INSTALL_CALIBRE < /dev/tty || INSTALL_CALIBRE="y"
 INSTALL_CALIBRE="${INSTALL_CALIBRE:-y}"
 
@@ -73,8 +79,12 @@ sed -i "s/const DEFAULT_UI_LANG = '[^']*';/const DEFAULT_UI_LANG = '${UI_LANG}';
 groupadd -f smbusers
 chown -R root:root "${APP_BASE}/bin"
 chown -R www-data:www-data "${APP_BASE}/web" "${APP_BASE}/tmp"
-chmod 750 "${APP_BASE}/bin/samba-manager-db.py" "${APP_BASE}/bin/samba-manager-socketd.py"
-[[ -f "${APP_BASE}/bin/smb-dfree.sh" ]] && chmod 755 "${APP_BASE}/bin/smb-dfree.sh"
+for pyf in samba-manager-db.py samba-manager-socketd.py firefox_manager.py pdf_manager.py security_manager.py; do
+  [[ -f "${APP_BASE}/bin/${pyf}" ]] && chmod 750 "${APP_BASE}/bin/${pyf}"
+done
+for shf in smb-dfree.sh samba-manager publish-release.sh; do
+  [[ -f "${APP_BASE}/bin/${shf}" ]] && chmod 755 "${APP_BASE}/bin/${shf}"
+done
 chmod -R u=rwX,go=rX "${APP_BASE}/web"
 chmod 775 "${APP_BASE}/tmp"
 chown root:smbusers "${DATA_DIR}/global"
@@ -117,7 +127,11 @@ max_execution_time = 300
 memory_limit = 512M
 PHPINI
 
-grep -q "Listen ${WEB_PORT}" /etc/apache2/ports.conf || echo "Listen ${WEB_PORT}" >> /etc/apache2/ports.conf
+if [[ "${WEB_PORT}" != "443" ]]; then
+  grep -Eq "^[[:space:]]*Listen[[:space:]]+${WEB_PORT}([[:space:]]|$)" /etc/apache2/ports.conf || echo "Listen ${WEB_PORT}" >> /etc/apache2/ports.conf
+else
+  a2dissite default-ssl.conf >/dev/null 2>&1 || true
+fi
 
 a2enmod ssl headers proxy proxy_http proxy_wstunnel rewrite >/dev/null
 SERVER_IP_TLS="$(hostname -I | awk '{print $1}')"
@@ -247,6 +261,9 @@ python3 "${APP_BASE}/bin/samba-manager-db.py" --api-set-admins "${ADMIN_USER}" |
 
 echo "🦊 Installing native Firefox & noVNC runtime (on-demand browser)..."
 python3 -c "import sys; sys.path.insert(0, '${APP_BASE}/bin'); import firefox_manager as fm; fm.firefox_install()" || echo "⚠️ Firefox auto-install will complete automatically on first launch."
+
+echo "🛡️ Applying Apache TLS hardening & Fail2ban protection..."
+python3 "${APP_BASE}/bin/samba-manager-db.py" --api-sec-set-settings '{"require_2fa_admins":false,"require_2fa_all":false,"session_idle_timeout_min":60,"hsts_enabled":false,"fail2ban_enabled":true,"fail2ban_maxretry":5,"fail2ban_findtime_min":15,"fail2ban_bantime_min":60,"fail2ban_protect_ssh":true,"trust_proxy_headers":false}' >/dev/null 2>&1 || echo "⚠️ Security hardening can be configured anytime in Admin -> Security."
 
 # Ouvrir les ports dans UFW si actif
 if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
