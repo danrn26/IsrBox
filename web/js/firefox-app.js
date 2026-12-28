@@ -124,10 +124,10 @@
         const res = await ffApi('start', { width: dims.width, height: dims.height, lang });
         if (!res.ok) {
           if (res.installed === false) {
-            renderInstallPrompt(res.missing || []);
+            await autoInstallAndLaunch();
             return;
           }
-          setLed('err', ffT('Error', 'Erreur', 'Error'));
+          setLed('is-err', ffT('Error', 'Erreur', 'Error'));
           showOverlay(
             ffT('Failed to start Firefox', 'Impossible de démarrer Firefox', 'No se pudo iniciar Firefox'),
             res.error || 'Error',
@@ -141,7 +141,7 @@
         setLed('ok', ffT('Active (1 session)', 'Actif (1 session)', 'Activo (1 sesión)'));
         showFrame(res.url);
       } catch (e) {
-        setLed('err', ffT('Network error', 'Erreur réseau', 'Error de red'));
+        setLed('is-err', ffT('Network error', 'Erreur réseau', 'Error de red'));
         showOverlay(
           ffT('Network error', 'Erreur réseau', 'Error de red'),
           String(e && e.message ? e.message : e),
@@ -152,51 +152,36 @@
       }
     }
 
-    function renderInstallPrompt(missingList) {
-      setLed('idle', ffT('Not installed', 'Non installé', 'No instalado'));
-      const missStr = (missingList && missingList.length)
-        ? ffT('Missing packages: ', 'Paquets manquants : ', 'Paquetes faltantes: ') + missingList.join(', ')
-        : '';
-      if (typeof IS_ADMIN !== 'undefined' && IS_ADMIN) {
-        showOverlay(
-          ffT('Native Firefox is not installed on this server yet.', 'Firefox natif n\'est pas encore installé sur ce serveur.', 'Firefox nativo aún no está instalado en este servidor.'),
-          missStr + ' — ' + ffT('Click below to automatically install native Firefox + noVNC + Apache WebSocket proxy (~1–2 min).', 'Cliquez ci-dessous pour installer automatiquement Firefox natif + noVNC + proxy WebSocket Apache (~1–2 min).', 'Haz clic abajo para instalar automáticamente Firefox nativo + noVNC + proxy WebSocket Apache (~1–2 min).'),
-          `<button type="button" class="btn-win ff-install-btn">⬇️ ${escHtml(ffT('Install Firefox on server', 'Installer Firefox sur le serveur', 'Instalar Firefox en el servidor'))}</button>`
-        );
-        const instBtn = actEl.querySelector('.ff-install-btn');
-        if (instBtn) {
-          instBtn.onclick = async () => {
-            setLed('busy', ffT('Installing...', 'Installation...', 'Instalando...'));
-            showOverlay(
-              ffT('Installing native Firefox & noVNC...', 'Installation de Firefox natif & noVNC en cours...', 'Instalando Firefox nativo y noVNC...'),
-              ffT('Please wait 1 to 2 minutes while packages and Apache proxy are configured...', 'Veuillez patienter 1 à 2 minutes pendant la configuration des paquets et du proxy Apache...', 'Espera 1 a 2 minutos mientras se configuran los paquetes y el proxy Apache...')
-            );
-            try {
-              const r = await ffApi('install');
-              if (!r.ok) {
-                setLed('err', ffT('Install failed', 'Échec installation', 'Error de instalación'));
-                showOverlay(
-                  ffT('Installation failed', 'Échec de l\'installation', 'Error de instalación'),
-                  r.error || 'Error',
-                  `<button type="button" class="btn-win ff-retry-btn">🔄 ${escHtml(ffT('Retry', 'Réessayer', 'Reintentar'))}</button>`
-                );
-                const rb = actEl.querySelector('.ff-retry-btn');
-                if (rb) rb.onclick = () => checkAndBoot();
-                return;
-              }
-              showToast(ffT('Firefox installed successfully!', 'Firefox installé avec succès !', '¡Firefox instalado correctamente!'), 'ok');
-              await launchSession();
-            } catch (err) {
-              setLed('err', ffT('Error', 'Erreur', 'Error'));
-              showOverlay(ffT('Installation error', 'Erreur d\'installation', 'Error de instalación'), String(err));
-            }
-          };
+    async function autoInstallAndLaunch() {
+      setLed('busy', ffT('Auto-installing...', 'Installation auto...', 'Instalación auto...'));
+      showOverlay(
+        ffT('Preparing Firefox & noVNC automatically (first launch)...', 'Installation automatique de Firefox & noVNC (1ère ouverture)...', 'Instalación automática de Firefox y noVNC (primer uso)...'),
+        ffT('This only happens once (~1–2 min). Firefox will open automatically as soon as it is ready.', 'Cela ne se fait qu\'une seule fois (~1–2 min). Firefox s\'ouvrira automatiquement dès que tout est prêt.', 'Esto solo ocurre una vez (~1–2 min). Firefox se abrirá automáticamente en cuanto esté listo.')
+      );
+      try {
+        const r = await ffApi('install');
+        if (!r.ok) {
+          setLed('is-err', ffT('Install failed', 'Échec installation', 'Error de instalación'));
+          showOverlay(
+            ffT('Automatic installation failed', 'Échec de l\'installation automatique', 'Error en la instalación automática'),
+            r.error || 'Error',
+            `<button type="button" class="btn-win ff-retry-btn">🔄 ${escHtml(ffT('Retry', 'Réessayer', 'Reintentar'))}</button>`
+          );
+          const rb = actEl.querySelector('.ff-retry-btn');
+          if (rb) rb.onclick = () => checkAndBoot();
+          return;
         }
-      } else {
+        showToast(ffT('Firefox ready!', 'Firefox prêt !', '¡Firefox listo!'), 'ok');
+        await launchSession();
+      } catch (err) {
+        setLed('is-err', ffT('Error', 'Erreur', 'Error'));
         showOverlay(
-          ffT('Firefox is not installed on this server.', 'Firefox n\'est pas installé sur ce serveur.', 'Firefox no está instalado en este servidor.'),
-          ffT('Ask an IsrBox administrator to open Firefox once and click "Install Firefox on server".', 'Demandez à un administrateur IsrBox d\'ouvrir Firefox une fois et de cliquer sur « Installer Firefox sur le serveur ».', 'Pide a un administrador de IsrBox que abra Firefox una vez y haga clic en «Instalar Firefox en el servidor».')
+          ffT('Installation error', 'Erreur d\'installation', 'Error de instalación'),
+          String(err && err.message ? err.message : err),
+          `<button type="button" class="btn-win ff-retry-btn">🔄 ${escHtml(ffT('Retry', 'Réessayer', 'Reintentar'))}</button>`
         );
+        const rb = actEl.querySelector('.ff-retry-btn');
+        if (rb) rb.onclick = () => checkAndBoot();
       }
     }
 
@@ -205,12 +190,12 @@
       try {
         const st = await ffApi('status');
         if (!st.ok) {
-          setLed('err', ffT('Error', 'Erreur', 'Error'));
+          setLed('is-err', ffT('Error', 'Erreur', 'Error'));
           showOverlay(ffT('Firefox unavailable', 'Firefox indisponible', 'Firefox no disponible'), st.error || 'Error');
           return;
         }
         if (!st.installed) {
-          renderInstallPrompt(st.missing || []);
+          await autoInstallAndLaunch();
           return;
         }
         if (st.running && st.url) {
@@ -221,7 +206,7 @@
           await launchSession();
         }
       } catch (e) {
-        setLed('err', ffT('Network error', 'Erreur réseau', 'Error de red'));
+        setLed('is-err', ffT('Network error', 'Erreur réseau', 'Error de red'));
         showOverlay(ffT('Network error', 'Erreur réseau', 'Error de red'), String(e));
       }
     }

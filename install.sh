@@ -246,6 +246,9 @@ python3 "${APP_BASE}/bin/samba-manager-db.py" --api-add-user "${ADMIN_USER}" "${
 usermod -aG smbusers "${ADMIN_USER}" || true
 python3 "${APP_BASE}/bin/samba-manager-db.py" --api-set-admins "${ADMIN_USER}" || true
 
+echo "🦊 Installing native Firefox & noVNC runtime (on-demand browser)..."
+python3 -c "import sys; sys.path.insert(0, '${APP_BASE}/bin'); import firefox_manager as fm; fm.firefox_install()" || echo "⚠️ Firefox auto-install will complete automatically on first launch."
+
 # Ouvrir les ports dans UFW si actif
 if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
   ufw allow "${WEB_PORT}/tcp" >/dev/null || true

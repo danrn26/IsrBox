@@ -78,7 +78,27 @@ def _session_file(username):
 
 
 def _passwd_file(username):
-    return os.path.join(RUN_DIR, f"vnc_{username}.passwd")
+    return os.path.join(PROFILE_BASE_DIR, username, "vnc.passwd")
+
+
+def _tail_file(path, max_chars=300):
+    try:
+        if os.path.isfile(path):
+            with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                data = f.read().strip()
+            if data:
+                return data[-max_chars:]
+    except Exception:
+        pass
+    return ""
+
+
+def _ensure_x11_unix_dir():
+    try:
+        os.makedirs("/tmp/.X11-unix", exist_ok=True)
+        os.chmod("/tmp/.X11-unix", 0o1777)
+    except OSError:
+        pass
 
 
 def _is_pid_alive(pid):
@@ -478,8 +498,11 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
     u = _validate_user(username)
     w = max(640, min(2560, int(width or 1280)))
     h = max(480, min(1600, int(height or 800)))
-    with _LOCK:
+    stack = check_stack_installed()
+    if not stack["installed"]:
+        firefox_install()
         stack = check_stack_installed()
+    with _LOCK:
         if not stack["installed"]:
             return {
                 "ok": False,
@@ -511,6 +534,7 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
 
         # Clean any stale remnants before launching fresh single session
         _cleanup_user_session_unlocked(u)
+        _ensure_x11_unix_dir()
 
         env_info = _prepare_user_env(u, lang, data_dir)
         disp = _allocate_display_unlocked()
@@ -523,6 +547,15 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
             f.write(vnc_pass + "\n")
         os.chown(pw_file, env_info["uid"], env_info["gid"])
         os.chmod(pw_file, 0o600)
+
+        xvfb_log_path = os.path.join(env_info["user_root"], "xvfb.log")
+        vnc_log_path = os.path.join(env_info["user_root"], "x11vnc.log")
+        ff_log_path = os.path.join(env_info["user_root"], "firefox.log")
+        for lp in (xvfb_log_path, vnc_log_path, ff_log_path):
+            with open(lp, "wb") as lf:
+                lf.write(b"")
+            os.chown(lp, env_info["uid"], env_info["gid"])
+            os.chmod(lp, 0o600)
 
         base_env = {
             "HOME": env_info["user_root"],
@@ -542,24 +575,30 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
 
         xvfb_proc = wm_proc = ff_proc = vnc_proc = None
         try:
+            xvfb_log = open(xvfb_log_path, "ab")
             xvfb_proc = subprocess.Popen(
                 ["Xvfb", f":{disp}", "-screen", "0", f"{w}x{h}x24", "-nolisten", "tcp", "+extension", "RANDR"],
                 stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                stdout=xvfb_log,
+                stderr=xvfb_log,
                 env=base_env,
                 preexec_fn=preexec,
             )
+            xvfb_log.close()
+
             sock_x = f"/tmp/.X11-unix/X{disp}"
-            deadline = time.time() + 4.0
+            deadline = time.time() + 5.0
             while time.time() < deadline:
                 if os.path.exists(sock_x):
                     break
                 if xvfb_proc.poll() is not None:
-                    raise RuntimeError("Xvfb failed to start.")
+                    detail = _tail_file(xvfb_log_path)
+                    raise RuntimeError(f"Xvfb failed to start. {detail}".strip())
                 time.sleep(0.08)
             if not os.path.exists(sock_x):
-                raise RuntimeError("Timed out waiting for Xvfb display.")
+                detail = _tail_file(xvfb_log_path)
+                raise RuntimeError(f"Timed out waiting for Xvfb display. {detail}".strip())
+            time.sleep(0.2)
 
             wm_proc = subprocess.Popen(
                 ["openbox", "--config-file", env_info["rc_path"]],
@@ -570,6 +609,7 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
                 preexec_fn=preexec,
             )
 
+            ff_log = open(ff_log_path, "ab")
             ff_cmd = [
                 stack["firefox_bin"],
                 "--no-remote",
@@ -581,12 +621,14 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
             ff_proc = subprocess.Popen(
                 ff_cmd,
                 stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                stdout=ff_log,
+                stderr=ff_log,
                 env=base_env,
                 preexec_fn=preexec,
             )
+            ff_log.close()
 
+            vnc_log = open(vnc_log_path, "ab")
             vnc_cmd = [
                 "x11vnc",
                 "-display", f":{disp}",
@@ -596,28 +638,29 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
                 "-forever",
                 "-shared",
                 "-noxdamage",
-                "-xrandr", "resize",
                 "-ncache", "0",
-                "-quiet",
             ]
             vnc_proc = subprocess.Popen(
                 vnc_cmd,
                 stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                stdout=vnc_log,
+                stderr=vnc_log,
                 env=base_env,
                 preexec_fn=preexec,
             )
+            vnc_log.close()
 
-            deadline = time.time() + 5.0
+            deadline = time.time() + 6.0
             while time.time() < deadline:
                 if _is_port_open(vnc_port):
                     break
                 if vnc_proc.poll() is not None:
-                    raise RuntimeError("x11vnc failed to start.")
+                    detail = _tail_file(vnc_log_path)
+                    raise RuntimeError(f"x11vnc failed to start. {detail}".strip())
                 time.sleep(0.1)
             if not _is_port_open(vnc_port):
-                raise RuntimeError("Timed out waiting for x11vnc port.")
+                detail = _tail_file(vnc_log_path)
+                raise RuntimeError(f"Timed out waiting for x11vnc port. {detail}".strip())
 
             sess = {
                 "username": u,

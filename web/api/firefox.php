@@ -23,7 +23,8 @@ switch ($action) {
         if (!in_array($lang, ['fr', 'en', 'es'], true)) {
             $lang = 'en';
         }
-        [$rc, $out] = call_mgr(['--api-firefox-start', $curUser, (string)$w, (string)$h, $lang], 45);
+        set_time_limit(600);
+        [$rc, $out] = call_mgr(['--api-firefox-start', $curUser, (string)$w, (string)$h, $lang], 600);
         break;
 
     case 'stop':
@@ -37,9 +38,6 @@ switch ($action) {
         break;
 
     case 'install':
-        if (!$isAdmin) {
-            api_json(['ok' => false, 'error' => 'Admin access required to install Firefox on the server.'], 403);
-        }
         set_time_limit(600);
         [$rc, $out] = call_mgr(['--api-firefox-install'], 600);
         break;
