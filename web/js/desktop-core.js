@@ -785,8 +785,29 @@ function openExplorerWindow(initialShare = 'home', initialPath = '', initialTitl
     icon: '📁',
     width: 960,
     height: 610,
-    type: 'explorer'
+    type: 'explorer',
+    singletonKey: 'app_explorer'
   });
+
+  // Strictly ONE Explorer window per user: if already open, switch to existing tab or open a new tab inside it
+  if (meta.explorerState && meta.bodyEl.hasChildNodes()) {
+    const st = meta.explorerState;
+    const reqShare = initialShare || 'home';
+    const reqPath = initialPath || '';
+    const existingTab = st.tabs.find(tb => tb.share === reqShare && (tb.path || '') === reqPath);
+    if (existingTab) {
+      if (st.activeTabId !== existingTab.id) {
+        st.activeTabId = existingTab.id;
+        navigateExplorerWindowTab(meta, existingTab.id, existingTab.share, existingTab.path);
+      }
+    } else {
+      const newTabId = 'tab_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
+      st.tabs.push({ id: newTabId, share: reqShare, path: reqPath, title });
+      st.activeTabId = newTabId;
+      navigateExplorerWindowTab(meta, newTabId, reqShare, reqPath);
+    }
+    return meta;
+  }
 
   const tpl = document.getElementById('tpl-explorer-body');
   meta.bodyEl.appendChild(tpl.content.cloneNode(true));
@@ -1592,7 +1613,8 @@ function showItemContextMenu(x, y, meta) {
   const ctxWp = document.getElementById('ctx-set-wp');
   if (ctxWp) ctxWp.style.display = (selList.length === 1 && !selList[0].is_dir && isImageFile(selList[0].name)) ? 'flex' : 'none';
   document.getElementById('ctx-newtab').style.display = singleDir ? 'flex' : 'none';
-  document.getElementById('ctx-newwin').style.display = singleDir ? 'flex' : 'none';
+  const ctxNewWin = document.getElementById('ctx-newwin');
+  if (ctxNewWin) ctxNewWin.style.display = 'none';
   document.getElementById('ctx-pin').style.display = selList.some(i => i.is_dir) ? 'flex' : 'none';
   document.getElementById('ctx-rename').style.display = selList.length === 1 ? 'flex' : 'none';
   document.getElementById('ctx-paste').style.display = hasCb ? 'flex' : 'none';

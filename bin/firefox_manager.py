@@ -1,0 +1,772 @@
+#!/usr/bin/env python3
+"""
+IsrBox On-Demand Native Firefox Manager (Xvfb + Openbox + x11vnc + noVNC/websockify).
+Enforces strictly ONE Firefox session per user, isolated Linux credentials/profile,
+direct Downloads into the user's Samba home share, and zero RAM usage when closed.
+"""
+import os
+import re
+import pwd
+import grp
+import time
+import json
+import errno
+import signal
+import shutil
+import socket
+import secrets
+import threading
+import subprocess
+
+RUN_DIR = "/run/samba-manager-firefox"
+TOKENS_FILE = os.path.join(RUN_DIR, "tokens.cfg")
+WEBSOCKIFY_PID_FILE = os.path.join(RUN_DIR, "websockify.pid")
+PROFILE_BASE_DIR = "/var/lib/isrbox-firefox"
+APACHE_SITE_CONF = "/etc/apache2/sites-available/samba-manager.conf"
+NOVNC_WEB_DIR = "/usr/share/novnc"
+WEBSOCKIFY_PORT = 6080
+DISPLAY_MIN = 20
+DISPLAY_MAX = 99
+
+_LOCK = threading.Lock()
+_SAFE_USER_RE = re.compile(r"^[a-zA-Z0-9._-]{1,64}$")
+
+OPENBOX_RC_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<openbox_config xmlns="http://openbox.org/3.4/rc">
+  <desktops>
+    <number>1</number>
+    <firstdesk>1</firstdesk>
+    <popupTime>0</popupTime>
+  </desktops>
+  <applications>
+    <application class="*">
+      <decor>no</decor>
+      <maximized>yes</maximized>
+      <position force="yes"><x>0</x><y>0</y></position>
+    </application>
+  </applications>
+</openbox_config>
+"""
+
+APACHE_PROXY_MARKER = "# IsrBox Firefox noVNC Proxy"
+APACHE_PROXY_BLOCK = f"""    {APACHE_PROXY_MARKER}
+    ProxyPreserveHost On
+    ProxyPass /firefox-vnc/websockify ws://127.0.0.1:{WEBSOCKIFY_PORT}/websockify
+    ProxyPassReverse /firefox-vnc/websockify ws://127.0.0.1:{WEBSOCKIFY_PORT}/websockify
+    ProxyPass /firefox-vnc/ http://127.0.0.1:{WEBSOCKIFY_PORT}/
+    ProxyPassReverse /firefox-vnc/ http://127.0.0.1:{WEBSOCKIFY_PORT}/
+"""
+
+
+def _validate_user(username):
+    u = str(username or "").strip()
+    if not _SAFE_USER_RE.match(u):
+        raise RuntimeError("Invalid username.")
+    return u
+
+
+def _ensure_run_dir():
+    os.makedirs(RUN_DIR, mode=0o750, exist_ok=True)
+    if not os.path.exists(TOKENS_FILE):
+        with open(TOKENS_FILE, "w", encoding="utf-8") as f:
+            f.write("")
+        os.chmod(TOKENS_FILE, 0o600)
+
+
+def _session_file(username):
+    return os.path.join(RUN_DIR, f"session_{username}.json")
+
+
+def _passwd_file(username):
+    return os.path.join(RUN_DIR, f"vnc_{username}.passwd")
+
+
+def _is_pid_alive(pid):
+    try:
+        p = int(pid)
+        if p <= 1:
+            return False
+        os.kill(p, 0)
+        # Ensure it's not a zombie
+        stat_p = f"/proc/{p}/stat"
+        if os.path.isfile(stat_p):
+            with open(stat_p, "r", encoding="utf-8", errors="ignore") as f:
+                data = f.read()
+            rp = data.rfind(")")
+            if rp > 0 and data[rp + 2:rp + 3] == "Z":
+                return False
+        return True
+    except (ValueError, TypeError, ProcessLookupError):
+        return False
+    except PermissionError:
+        return True
+
+
+def _kill_pid(pid, wait_sec=0.8):
+    try:
+        p = int(pid)
+        if p <= 1:
+            return
+        os.kill(p, signal.SIGTERM)
+    except Exception:
+        return
+    deadline = time.time() + wait_sec
+    while time.time() < deadline:
+        if not _is_pid_alive(p):
+            return
+        time.sleep(0.08)
+    try:
+        os.kill(p, signal.SIGKILL)
+    except Exception:
+        pass
+
+
+def _is_port_open(port, host="127.0.0.1"):
+    try:
+        with socket.create_connection((host, int(port)), timeout=0.4):
+            return True
+    except OSError:
+        return False
+
+
+def _find_firefox_binary():
+    for candidate in ("/usr/bin/firefox", "/usr/bin/firefox-esr", "/usr/local/bin/firefox"):
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            # Detect Ubuntu Snap wrapper script which breaks with custom HOME / non-login users
+            try:
+                with open(candidate, "rb") as f:
+                    head = f.read(512)
+                if b"snap" in head and head.startswith(b"#!"):
+                    continue
+            except Exception:
+                pass
+            return candidate
+    for name in ("firefox", "firefox-esr"):
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
+
+
+def _find_websockify_cmd():
+    if shutil.which("websockify"):
+        return ["websockify"]
+    try:
+        r = subprocess.run(["python3", "-c", "import websockify"], capture_output=True, timeout=4)
+        if r.returncode == 0:
+            return ["python3", "-m", "websockify"]
+    except Exception:
+        pass
+    return None
+
+
+def check_apache_proxy_configured():
+    if not os.path.isfile(APACHE_SITE_CONF):
+        return False
+    try:
+        with open(APACHE_SITE_CONF, "r", encoding="utf-8", errors="ignore") as f:
+            txt = f.read()
+        return "/firefox-vnc/websockify" in txt and "/firefox-vnc/" in txt
+    except Exception:
+        return False
+
+
+def ensure_apache_proxy():
+    if not os.path.isfile(APACHE_SITE_CONF):
+        return False
+    try:
+        subprocess.run(["a2enmod", "proxy", "proxy_http", "proxy_wstunnel"], capture_output=True, timeout=20)
+        with open(APACHE_SITE_CONF, "r", encoding="utf-8") as f:
+            txt = f.read()
+        if "/firefox-vnc/websockify" not in txt:
+            idx = txt.rfind("</VirtualHost>")
+            if idx == -1:
+                return False
+            new_txt = txt[:idx] + "\n" + APACHE_PROXY_BLOCK + txt[idx:]
+            with open(APACHE_SITE_CONF, "w", encoding="utf-8") as f:
+                f.write(new_txt)
+        chk = subprocess.run(["apache2ctl", "configtest"], capture_output=True, text=True, timeout=15)
+        if chk.returncode != 0:
+            raise RuntimeError(f"Apache configtest failed: {chk.stderr or chk.stdout}")
+        subprocess.run(["systemctl", "reload", "apache2"], capture_output=True, timeout=20)
+        return True
+    except Exception as e:
+        raise RuntimeError(f"Failed to configure Apache WebSocket proxy: {e}")
+
+
+def check_stack_installed():
+    missing = []
+    ff_bin = _find_firefox_binary()
+    if not ff_bin:
+        missing.append("firefox (native .deb)")
+    if not shutil.which("Xvfb"):
+        missing.append("xvfb")
+    if not shutil.which("openbox"):
+        missing.append("openbox")
+    if not shutil.which("x11vnc"):
+        missing.append("x11vnc")
+    if not _find_websockify_cmd():
+        missing.append("python3-websockify")
+    if not os.path.isfile(os.path.join(NOVNC_WEB_DIR, "vnc.html")):
+        missing.append("novnc")
+    proxy_ok = check_apache_proxy_configured()
+    return {
+        "installed": len(missing) == 0,
+        "missing": missing,
+        "firefox_bin": ff_bin or "",
+        "apache_proxy_ok": proxy_ok,
+    }
+
+
+def _read_session(username):
+    p = _session_file(username)
+    if not os.path.isfile(p):
+        return None
+    try:
+        with open(p, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def _write_session(username, sess):
+    _ensure_run_dir()
+    p = _session_file(username)
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(sess, f)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, p)
+
+
+def _is_session_alive(sess):
+    if not sess:
+        return False
+    return (
+        _is_pid_alive(sess.get("xvfb_pid"))
+        and _is_pid_alive(sess.get("vnc_pid"))
+        and _is_pid_alive(sess.get("firefox_pid"))
+    )
+
+
+def _list_all_sessions():
+    _ensure_run_dir()
+    out = {}
+    for fn in os.listdir(RUN_DIR):
+        if fn.startswith("session_") and fn.endswith(".json"):
+            u = fn[len("session_"):-len(".json")]
+            s = _read_session(u)
+            if s:
+                out[u] = s
+    return out
+
+
+def _sync_tokens_file():
+    _ensure_run_dir()
+    lines = []
+    for u, s in _list_all_sessions().items():
+        if _is_session_alive(s) and s.get("token") and s.get("vnc_port"):
+            lines.append(f"{s['token']}: 127.0.0.1:{int(s['vnc_port'])}\n")
+    tmp = TOKENS_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.writelines(lines)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, TOKENS_FILE)
+
+
+def _ensure_websockify_running():
+    _ensure_run_dir()
+    if os.path.isfile(WEBSOCKIFY_PID_FILE):
+        try:
+            with open(WEBSOCKIFY_PID_FILE, "r", encoding="utf-8") as f:
+                old_pid = int(f.read().strip())
+            if _is_pid_alive(old_pid) and _is_port_open(WEBSOCKIFY_PORT):
+                return old_pid
+        except Exception:
+            pass
+    if _is_port_open(WEBSOCKIFY_PORT):
+        return 0
+    cmd_base = _find_websockify_cmd()
+    if not cmd_base:
+        raise RuntimeError("websockify is not installed.")
+    cmd = cmd_base + [
+        "--web", NOVNC_WEB_DIR,
+        "--token-plugin", "TokenFile",
+        "--token-source", TOKENS_FILE,
+        f"127.0.0.1:{WEBSOCKIFY_PORT}",
+    ]
+    log_f = open(os.path.join(RUN_DIR, "websockify.log"), "ab")
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=log_f,
+        stderr=log_f,
+        start_new_session=True,
+    )
+    log_f.close()
+    with open(WEBSOCKIFY_PID_FILE, "w", encoding="utf-8") as f:
+        f.write(str(proc.pid))
+    os.chmod(WEBSOCKIFY_PID_FILE, 0o600)
+    deadline = time.time() + 4.0
+    while time.time() < deadline:
+        if _is_port_open(WEBSOCKIFY_PORT):
+            return proc.pid
+        if proc.poll() is not None:
+            raise RuntimeError("websockify exited unexpectedly.")
+        time.sleep(0.1)
+    raise RuntimeError("websockify failed to bind on 127.0.0.1:6080.")
+
+
+def _cleanup_user_session_unlocked(username):
+    sess = _read_session(username)
+    if sess:
+        for key in ("firefox_pid", "vnc_pid", "wm_pid", "xvfb_pid"):
+            _kill_pid(sess.get(key))
+        disp = sess.get("display")
+        if disp is not None:
+            for stale in (f"/tmp/.X{disp}-lock", f"/tmp/.X11-unix/X{disp}"):
+                try:
+                    if os.path.exists(stale):
+                        os.unlink(stale)
+                except OSError:
+                    pass
+    for fp in (_session_file(username), _passwd_file(username)):
+        try:
+            if os.path.exists(fp):
+                os.unlink(fp)
+        except OSError:
+            pass
+    _sync_tokens_file()
+
+
+def _allocate_display_unlocked():
+    used = set()
+    for s in _list_all_sessions().values():
+        if _is_session_alive(s) and s.get("display") is not None:
+            used.add(int(s["display"]))
+    for d in range(DISPLAY_MIN, DISPLAY_MAX + 1):
+        if d in used:
+            continue
+        if os.path.exists(f"/tmp/.X{d}-lock") or os.path.exists(f"/tmp/.X11-unix/X{d}"):
+            continue
+        if _is_port_open(5900 + d):
+            continue
+        return d
+    raise RuntimeError("No free X11 display available for Firefox.")
+
+
+def _prepare_user_env(username, lang, data_dir):
+    pw = pwd.getpwnam(username)
+    uid, gid = pw.pw_uid, pw.pw_gid
+    try:
+        smb_gid = grp.getgrnam("smbusers").gr_gid
+    except KeyError:
+        smb_gid = gid
+
+    user_root = os.path.join(PROFILE_BASE_DIR, username)
+    prof_dir = os.path.join(user_root, "profile")
+    cfg_dir = os.path.join(user_root, ".config", "openbox")
+    cache_dir = os.path.join(user_root, ".cache")
+    downloads_dir = os.path.join(data_dir, "users", username, "Downloads")
+
+    os.makedirs(PROFILE_BASE_DIR, mode=0o755, exist_ok=True)
+    for d in (user_root, prof_dir, os.path.join(user_root, ".config"), cfg_dir, cache_dir):
+        os.makedirs(d, exist_ok=True)
+        os.chown(d, uid, smb_gid)
+        os.chmod(d, 0o700)
+
+    os.makedirs(downloads_dir, exist_ok=True)
+    try:
+        os.chown(downloads_dir, uid, smb_gid)
+        os.chmod(downloads_dir, 0o770)
+    except OSError:
+        pass
+
+    rc_path = os.path.join(cfg_dir, "rc.xml")
+    with open(rc_path, "w", encoding="utf-8") as f:
+        f.write(OPENBOX_RC_XML)
+    os.chown(rc_path, uid, smb_gid)
+    os.chmod(rc_path, 0o600)
+
+    accept_lang = {
+        "fr": "fr-FR, fr, en-US, en",
+        "es": "es-ES, es, en-US, en",
+    }.get(str(lang or "en").lower(), "en-US, en")
+
+    user_js_path = os.path.join(prof_dir, "user.js")
+    dl_escaped = json.dumps(downloads_dir)
+    user_js = f"""// Managed by IsrBox Firefox Manager
+user_pref("browser.download.folderList", 2);
+user_pref("browser.download.dir", {dl_escaped});
+user_pref("browser.download.useDownloadDir", true);
+user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("browser.tabs.warnOnClose", false);
+user_pref("browser.startup.homepage_override.mstone", "ignore");
+user_pref("datareporting.policy.firstRunURL", "");
+user_pref("datareporting.healthreport.uploadEnabled", false);
+user_pref("toolkit.telemetry.enabled", false);
+user_pref("intl.accept_languages", {json.dumps(accept_lang)});
+user_pref("dom.ipc.processCount", 2);
+user_pref("browser.aboutwelcome.enabled", false);
+user_pref("trailhead.firstrun.didSeeAboutWelcome", true);
+user_pref("browser.tabs.inTitlebar", 0);
+"""
+    with open(user_js_path, "w", encoding="utf-8") as f:
+        f.write(user_js)
+    os.chown(user_js_path, uid, smb_gid)
+    os.chmod(user_js_path, 0o600)
+
+    return {
+        "uid": uid,
+        "gid": gid,
+        "smb_gid": smb_gid,
+        "user_root": user_root,
+        "prof_dir": prof_dir,
+        "rc_path": rc_path,
+        "cache_dir": cache_dir,
+        "downloads_dir": downloads_dir,
+    }
+
+
+def _drop_privs_fn(uid, gid, extra_groups=None):
+    def _preexec():
+        if extra_groups:
+            os.setgroups(extra_groups)
+        else:
+            os.setgroups([gid])
+        os.setgid(gid)
+        os.setuid(uid)
+        os.setsid()
+    return _preexec
+
+
+def _build_novnc_url(token, vnc_password):
+    from urllib.parse import quote
+    ws_path = quote(f"firefox-vnc/websockify?token={token}", safe="")
+    pw = quote(vnc_password, safe="")
+    return f"/firefox-vnc/vnc.html?autoconnect=1&resize=remote&reconnect=1&show_dot=true&path={ws_path}&password={pw}"
+
+
+def firefox_status(username):
+    u = _validate_user(username)
+    with _LOCK:
+        stack = check_stack_installed()
+        sess = _read_session(u)
+        if sess and not _is_session_alive(sess):
+            _cleanup_user_session_unlocked(u)
+            sess = None
+        if sess:
+            return {
+                "ok": True,
+                **stack,
+                "running": True,
+                "display": sess["display"],
+                "width": sess.get("width", 1280),
+                "height": sess.get("height", 800),
+                "started_at": sess.get("started_at", 0),
+                "downloads_rel": "Downloads",
+                "url": _build_novnc_url(sess["token"], sess["vnc_password"]),
+            }
+        return {
+            "ok": True,
+            **stack,
+            "running": False,
+        }
+
+
+def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data"):
+    u = _validate_user(username)
+    w = max(640, min(2560, int(width or 1280)))
+    h = max(480, min(1600, int(height or 800)))
+    with _LOCK:
+        stack = check_stack_installed()
+        if not stack["installed"]:
+            return {
+                "ok": False,
+                "installed": False,
+                "missing": stack["missing"],
+                "apache_proxy_ok": stack["apache_proxy_ok"],
+                "error": "Firefox stack is not installed on the server (" + ", ".join(stack["missing"]) + ").",
+            }
+        if not stack["apache_proxy_ok"]:
+            ensure_apache_proxy()
+
+        # STRICT SINGLETON PER USER: reuse existing live session instead of starting a 2nd Firefox
+        existing = _read_session(u)
+        if existing and _is_session_alive(existing):
+            _sync_tokens_file()
+            _ensure_websockify_running()
+            return {
+                "ok": True,
+                "installed": True,
+                "running": True,
+                "already_running": True,
+                "display": existing["display"],
+                "width": existing.get("width", w),
+                "height": existing.get("height", h),
+                "started_at": existing.get("started_at", 0),
+                "downloads_rel": "Downloads",
+                "url": _build_novnc_url(existing["token"], existing["vnc_password"]),
+            }
+
+        # Clean any stale remnants before launching fresh single session
+        _cleanup_user_session_unlocked(u)
+
+        env_info = _prepare_user_env(u, lang, data_dir)
+        disp = _allocate_display_unlocked()
+        vnc_port = 5900 + disp
+        token = secrets.token_urlsafe(32)
+        vnc_pass = secrets.token_urlsafe(12)[:16]
+
+        pw_file = _passwd_file(u)
+        with open(pw_file, "w", encoding="utf-8") as f:
+            f.write(vnc_pass + "\n")
+        os.chown(pw_file, env_info["uid"], env_info["gid"])
+        os.chmod(pw_file, 0o600)
+
+        base_env = {
+            "HOME": env_info["user_root"],
+            "USER": u,
+            "LOGNAME": u,
+            "DISPLAY": f":{disp}",
+            "XDG_CONFIG_HOME": os.path.join(env_info["user_root"], ".config"),
+            "XDG_CACHE_HOME": env_info["cache_dir"],
+            "XDG_RUNTIME_DIR": env_info["user_root"],
+            "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "LANG": "fr_FR.UTF-8" if lang == "fr" else ("es_ES.UTF-8" if lang == "es" else "en_US.UTF-8"),
+            "MOZ_ENABLE_WAYLAND": "0",
+            "GTK_THEME": "Adwaita",
+        }
+        groups = list({env_info["gid"], env_info["smb_gid"]})
+        preexec = _drop_privs_fn(env_info["uid"], env_info["gid"], groups)
+
+        xvfb_proc = wm_proc = ff_proc = vnc_proc = None
+        try:
+            xvfb_proc = subprocess.Popen(
+                ["Xvfb", f":{disp}", "-screen", "0", f"{w}x{h}x24", "-nolisten", "tcp", "+extension", "RANDR"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env=base_env,
+                preexec_fn=preexec,
+            )
+            sock_x = f"/tmp/.X11-unix/X{disp}"
+            deadline = time.time() + 4.0
+            while time.time() < deadline:
+                if os.path.exists(sock_x):
+                    break
+                if xvfb_proc.poll() is not None:
+                    raise RuntimeError("Xvfb failed to start.")
+                time.sleep(0.08)
+            if not os.path.exists(sock_x):
+                raise RuntimeError("Timed out waiting for Xvfb display.")
+
+            wm_proc = subprocess.Popen(
+                ["openbox", "--config-file", env_info["rc_path"]],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env=base_env,
+                preexec_fn=preexec,
+            )
+
+            ff_cmd = [
+                stack["firefox_bin"],
+                "--no-remote",
+                "--profile", env_info["prof_dir"],
+                "--width", str(w),
+                "--height", str(h),
+                "about:newtab",
+            ]
+            ff_proc = subprocess.Popen(
+                ff_cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env=base_env,
+                preexec_fn=preexec,
+            )
+
+            vnc_cmd = [
+                "x11vnc",
+                "-display", f":{disp}",
+                "-rfbport", str(vnc_port),
+                "-localhost",
+                "-passwdfile", pw_file,
+                "-forever",
+                "-shared",
+                "-noxdamage",
+                "-xrandr", "resize",
+                "-ncache", "0",
+                "-quiet",
+            ]
+            vnc_proc = subprocess.Popen(
+                vnc_cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env=base_env,
+                preexec_fn=preexec,
+            )
+
+            deadline = time.time() + 5.0
+            while time.time() < deadline:
+                if _is_port_open(vnc_port):
+                    break
+                if vnc_proc.poll() is not None:
+                    raise RuntimeError("x11vnc failed to start.")
+                time.sleep(0.1)
+            if not _is_port_open(vnc_port):
+                raise RuntimeError("Timed out waiting for x11vnc port.")
+
+            sess = {
+                "username": u,
+                "display": disp,
+                "vnc_port": vnc_port,
+                "token": token,
+                "vnc_password": vnc_pass,
+                "width": w,
+                "height": h,
+                "started_at": int(time.time()),
+                "xvfb_pid": xvfb_proc.pid,
+                "wm_pid": wm_proc.pid,
+                "firefox_pid": ff_proc.pid,
+                "vnc_pid": vnc_proc.pid,
+            }
+            _write_session(u, sess)
+            _sync_tokens_file()
+            _ensure_websockify_running()
+
+            return {
+                "ok": True,
+                "installed": True,
+                "running": True,
+                "already_running": False,
+                "display": disp,
+                "width": w,
+                "height": h,
+                "started_at": sess["started_at"],
+                "downloads_rel": "Downloads",
+                "url": _build_novnc_url(token, vnc_pass),
+            }
+        except Exception:
+            for p in (ff_proc, vnc_proc, wm_proc, xvfb_proc):
+                if p and p.pid:
+                    _kill_pid(p.pid)
+            _cleanup_user_session_unlocked(u)
+            raise
+
+
+def firefox_stop(username):
+    u = _validate_user(username)
+    with _LOCK:
+        _cleanup_user_session_unlocked(u)
+        return {"ok": True, "running": False}
+
+
+def firefox_resize(username, width, height):
+    u = _validate_user(username)
+    w = max(640, min(2560, int(width or 1280)))
+    h = max(480, min(1600, int(height or 800)))
+    with _LOCK:
+        sess = _read_session(u)
+        if not sess or not _is_session_alive(sess):
+            return {"ok": False, "error": "Firefox is not running."}
+        sess["width"] = w
+        sess["height"] = h
+        _write_session(u, sess)
+        if shutil.which("xrandr"):
+            try:
+                subprocess.run(
+                    ["xrandr", "--display", f":{sess['display']}", "--fb", f"{w}x{h}"],
+                    capture_output=True,
+                    timeout=3,
+                )
+            except Exception:
+                pass
+        return {"ok": True, "width": w, "height": h}
+
+
+def firefox_install():
+    """Admin-only: install native Firefox (.deb on Ubuntu/Debian) + Xvfb + Openbox + x11vnc + noVNC + Apache WS proxy."""
+    with _LOCK:
+        env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+
+        # Detect OS (Ubuntu vs Debian)
+        os_id = ""
+        try:
+            with open("/etc/os-release", "r", encoding="utf-8") as f:
+                for line in f:
+                    if line.startswith("ID="):
+                        os_id = line.split("=", 1)[1].strip().strip('"').lower()
+        except Exception:
+            pass
+
+        # Base X11 / VNC / noVNC packages
+        base_pkgs = [
+            "xvfb", "openbox", "x11vnc", "novnc", "python3-websockify",
+            "xclip", "x11-xserver-utils", "fonts-dejavu-core", "fonts-liberation",
+            "ca-certificates", "curl", "gnupg",
+        ]
+        r0 = subprocess.run(["apt-get", "update", "-qq"], env=env, capture_output=True, text=True, timeout=180)
+        if r0.returncode != 0:
+            raise RuntimeError(f"apt-get update failed: {r0.stderr[-400:]}")
+
+        r1 = subprocess.run(["apt-get", "install", "-y", "-qq"] + base_pkgs, env=env, capture_output=True, text=True, timeout=300)
+        if r1.returncode != 0:
+            raise RuntimeError(f"Base package installation failed: {r1.stderr[-400:]}")
+
+        # Install native Firefox .deb (avoiding Ubuntu Snap wrapper)
+        if not _find_firefox_binary():
+            if os_id == "ubuntu":
+                os.makedirs("/etc/apt/keyrings", mode=0o755, exist_ok=True)
+                key_path = "/etc/apt/keyrings/packages.mozilla.org.asc"
+                rk = subprocess.run(
+                    ["curl", "-fsSL", "https://packages.mozilla.org/apt/repo-signing-key.gpg", "-o", key_path],
+                    capture_output=True, text=True, timeout=60,
+                )
+                if rk.returncode != 0:
+                    raise RuntimeError(f"Failed to download Mozilla APT key: {rk.stderr}")
+                os.chmod(key_path, 0o644)
+                with open("/etc/apt/sources.list.d/mozilla.list", "w", encoding="utf-8") as f:
+                    f.write(f"deb [signed-by={key_path}] https://packages.mozilla.org/apt mozilla main\n")
+                with open("/etc/apt/preferences.d/mozilla", "w", encoding="utf-8") as f:
+                    f.write("Package: *\nPin: origin packages.mozilla.org\nPin-Priority: 1000\n")
+                subprocess.run(["apt-get", "update", "-qq"], env=env, capture_output=True, text=True, timeout=180)
+                rf = subprocess.run(
+                    ["apt-get", "install", "-y", "-qq", "--allow-downgrades", "firefox"],
+                    env=env, capture_output=True, text=True, timeout=360,
+                )
+                if rf.returncode != 0:
+                    raise RuntimeError(f"Native Firefox installation failed: {rf.stderr[-400:]}")
+            else:
+                rf = subprocess.run(
+                    ["apt-get", "install", "-y", "-qq", "firefox-esr"],
+                    env=env, capture_output=True, text=True, timeout=360,
+                )
+                if rf.returncode != 0:
+                    rf2 = subprocess.run(
+                        ["apt-get", "install", "-y", "-qq", "firefox"],
+                        env=env, capture_output=True, text=True, timeout=360,
+                    )
+                    if rf2.returncode != 0:
+                        raise RuntimeError(f"Firefox installation failed: {rf2.stderr[-400:]}")
+
+        ensure_apache_proxy()
+        st = check_stack_installed()
+        if not st["installed"]:
+            raise RuntimeError("Installation completed, but components are still missing: " + ", ".join(st["missing"]))
+        return {"ok": True, **st, "message": "Firefox & noVNC installed and configured successfully!"}
+
+
+def stop_all_sessions():
+    with _LOCK:
+        for u in list(_list_all_sessions().keys()):
+            _cleanup_user_session_unlocked(u)
+        if os.path.isfile(WEBSOCKIFY_PID_FILE):
+            try:
+                with open(WEBSOCKIFY_PID_FILE, "r", encoding="utf-8") as f:
+                    _kill_pid(int(f.read().strip()))
+                os.unlink(WEBSOCKIFY_PID_FILE)
+            except Exception:
+                pass

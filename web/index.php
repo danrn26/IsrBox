@@ -377,6 +377,11 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
     <span class="d-lbl" data-i18n="desk_mail">Messagerie</span>
   </div>
 
+  <div class="desktop-icon" onclick="openFirefoxWindow()">
+    <span class="d-ico">🦊</span>
+    <span class="d-lbl" data-i18n="desk_firefox">Firefox</span>
+  </div>
+
   <div class="desktop-icon" onclick="openCalculatorWindow()">
     <span class="d-ico">🧮</span>
     <span class="d-lbl" data-i18n="desk_calc">Calculatrice</span>
@@ -410,11 +415,12 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
     </div>
     <a class="btn-win danger" href="?logout=1" data-i18n="logout">Déconnexion</a>
   </div>
-  <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openExplorerWindow('home', '', null)">📁 <span data-i18n="sm_new_exp">Nouvelle fenêtre Explorateur</span></button>
+  <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openExplorerWindow('home', '', null)">📁 <span data-i18n="sm_new_exp">Explorateur de fichiers</span></button>
   <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openExplorerWindow('public', '', 'Public')">🌐 <span data-i18n="sm_public">Partage Public</span></button>
   <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openNotepadWindow()">📝 <span data-i18n="desk_notepad">Bloc-notes Pro</span></button>
   <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openEpubEditor()">📖 <span data-i18n="desk_epub">Éditeur EPUB</span></button>
   <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openMailWindow()">📧 <span data-i18n="desk_mail">Messagerie</span></button>
+  <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openFirefoxWindow()">🦊 <span data-i18n="desk_firefox">Firefox</span></button>
   <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openCalculatorWindow()">🧮 <span data-i18n="desk_calc">Calculatrice</span></button>
   <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openSettingsWindow()">⚙️ <span data-i18n="sm_settings">Paramètres, Langue &amp; Quotas</span></button>
   <?php if ($is_admin): ?>
@@ -483,7 +489,8 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
 
 <div class="taskbar">
   <button type="button" class="start-btn" onclick="toggleStartMenu()">⊞ <span data-i18n="start">Démarrer</span></button>
-  <button type="button" class="taskbar-app-btn" style="border-bottom-color:transparent" onclick="openExplorerWindow('home', '', null)">+ 📁 <span data-i18n="tb_win">Fenêtre</span></button>
+  <button type="button" class="taskbar-app-btn" style="border-bottom-color:transparent" onclick="openExplorerWindow('home', '', null)">📁 <span data-i18n="desk_explorer">Explorateur</span></button>
+  <button type="button" class="taskbar-app-btn" style="border-bottom-color:transparent" onclick="openFirefoxWindow()">🦊 <span data-i18n="desk_firefox">Firefox</span></button>
   <div id="taskbar-apps" class="taskbar-apps"></div>
   <div class="taskbar-tray">
     <?php if ($is_admin): ?>
@@ -905,6 +912,7 @@ function updateClock() {
 <script src="/js/notepad-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/epub-studio.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/mail-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
+<script src="/js/firefox-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <?php if ($is_admin): ?>
 <script src="/js/admin-panel.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <?php endif; ?>

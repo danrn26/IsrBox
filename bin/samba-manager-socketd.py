@@ -18,6 +18,7 @@ MUTATING_CMDS = {
     "--api-backup-manual", "--api-restore", "--api-del-backup",
     "--api-set-retention", "--api-set-schedule", "--api-set-data-dir",
     "--api-set-backup-dir", "--api-set-admins", "--api-do-update",
+    "--api-firefox-install", "--api-firefox-start", "--api-firefox-stop",
 }
 
 MUTATE_LOCK = threading.Lock()
@@ -70,6 +71,14 @@ def main():
     try:
         srv.serve_forever()
     finally:
+        try:
+            bin_dir = os.path.dirname(os.path.abspath(__file__))
+            if bin_dir not in sys.path:
+                sys.path.insert(0, bin_dir)
+            import firefox_manager as fm
+            fm.stop_all_sessions()
+        except Exception:
+            pass
         srv.server_close()
         if os.path.exists(SOCK_PATH):
             try:

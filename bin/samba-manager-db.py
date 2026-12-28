@@ -121,7 +121,7 @@ def api_do_update(conn):
         except OSError:
             pass
 
-    if saved_lang in ("fr", "en") and os.path.isfile(idx_php):
+    if saved_lang in ("fr", "en", "es") and os.path.isfile(idx_php):
         try:
             txt = open(idx_php, encoding="utf-8").read()
             new_txt = re.sub(r"const DEFAULT_UI_LANG\s*=\s*'[^']*';", f"const DEFAULT_UI_LANG = '{saved_lang}';", txt, count=1)
@@ -2476,6 +2476,27 @@ def dispatch_command(argv, conn):
                 resolve_share_file_fn=_resolve_share_att
             ))
         raise RuntimeError(f"Unknown mail command: {cmd}")
+    elif cmd.startswith("--api-firefox-"):
+        if BIN_DIR not in sys.path:
+            sys.path.insert(0, BIN_DIR)
+        import firefox_manager as fm
+        if cmd == "--api-firefox-status":
+            return json.dumps(fm.firefox_status(argv[2]))
+        elif cmd == "--api-firefox-start":
+            u = argv[2]
+            w = int(argv[3]) if len(argv) > 3 else 1280
+            h = int(argv[4]) if len(argv) > 4 else 800
+            lang = argv[5] if len(argv) > 5 else "en"
+            return json.dumps(fm.firefox_start(u, width=w, height=h, lang=lang, data_dir=get_data_dir(conn)))
+        elif cmd == "--api-firefox-stop":
+            return json.dumps(fm.firefox_stop(argv[2]))
+        elif cmd == "--api-firefox-resize":
+            return json.dumps(fm.firefox_resize(argv[2], int(argv[3]), int(argv[4])))
+        elif cmd == "--api-firefox-install":
+            res = fm.firefox_install()
+            log_audit(conn, "FIREFOX_INSTALL", "system", "Installed native Firefox + noVNC stack")
+            return json.dumps(res)
+        raise RuntimeError(f"Unknown firefox command: {cmd}")
     elif cmd == "--api-wg-user-config":
         return json.dumps(api_wg_user_config(conn, argv[2]))
     elif cmd == "--api-wg-regen":

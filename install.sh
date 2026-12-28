@@ -119,7 +119,7 @@ PHPINI
 
 grep -q "Listen ${WEB_PORT}" /etc/apache2/ports.conf || echo "Listen ${WEB_PORT}" >> /etc/apache2/ports.conf
 
-a2enmod ssl headers >/dev/null
+a2enmod ssl headers proxy proxy_http proxy_wstunnel >/dev/null
 SERVER_IP_TLS="$(hostname -I | awk '{print $1}')"
 if [[ ! -f /etc/ssl/certs/samba-manager.crt ]]; then
   openssl req -x509 -nodes -days 3650 -newkey rsa:2048 \
@@ -144,6 +144,12 @@ cat <<VHOST > /etc/apache2/sites-available/samba-manager.conf
         AllowOverride All
         Require all granted
     </Directory>
+    # IsrBox Firefox noVNC Proxy
+    ProxyPreserveHost On
+    ProxyPass /firefox-vnc/websockify ws://127.0.0.1:6080/websockify
+    ProxyPassReverse /firefox-vnc/websockify ws://127.0.0.1:6080/websockify
+    ProxyPass /firefox-vnc/ http://127.0.0.1:6080/
+    ProxyPassReverse /firefox-vnc/ http://127.0.0.1:6080/
     ErrorLog \${APACHE_LOG_DIR}/samba-manager-error.log
     CustomLog \${APACHE_LOG_DIR}/samba-manager-access.log combined
 </VirtualHost>
