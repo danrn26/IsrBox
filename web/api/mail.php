@@ -148,6 +148,19 @@ if ($act === 'accounts_list') {
     $cid = (string)(int)($_POST['contact_id'] ?? 0);
     [$rc, $out] = call_mgr(['--api-mail-contact-del', $cur_user, $cid]);
     api_json($rc === 0 ? ['ok' => true] : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'events_list') {
+    $from = mail_clean($_POST['start_from'] ?? '', 32);
+    $to = mail_clean($_POST['end_to'] ?? '', 32);
+    [$rc, $out] = call_mgr(['--api-mail-events', $cur_user, $from, $to]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'event_save') {
+    $payload = (string)($_POST['payload'] ?? '{}');
+    [$rc, $out] = call_mgr(['--api-mail-event-save', $cur_user, $payload]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'event_delete') {
+    $eid = (string)(int)($_POST['event_id'] ?? 0);
+    [$rc, $out] = call_mgr(['--api-mail-event-del', $cur_user, $eid]);
+    api_json($rc === 0 ? ['ok' => true] : ['ok' => false, 'error' => $out]);
 } elseif ($act === 'send' || $act === 'save_draft') {
     $accId = (string)(int)($_POST['account_id'] ?? 0);
     $payload = (string)($_POST['payload'] ?? '{}');

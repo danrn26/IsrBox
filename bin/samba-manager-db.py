@@ -653,16 +653,51 @@ def ensure_schema(conn, force=False):
                 INDEX idx_mail_user (username)
             ) ENGINE=InnoDB
         """)
+        for col, ddl in (
+            ("display_name", "ALTER TABLE mail_accounts ADD COLUMN display_name VARCHAR(120) NOT NULL DEFAULT '' AFTER label"),
+            ("aliases", "ALTER TABLE mail_accounts ADD COLUMN aliases TEXT AFTER email_address"),
+        ):
+            cur.execute(f"SHOW COLUMNS FROM mail_accounts LIKE '{col}'")
+            if not cur.fetchone():
+                cur.execute(ddl)
         cur.execute("""
             CREATE TABLE IF NOT EXISTS mail_contacts (
                 id INT AUTO_INCREMENT PRIMARY KEY,
                 username VARCHAR(64) NOT NULL,
                 name VARCHAR(120) NOT NULL,
                 email VARCHAR(255) NOT NULL,
+                phone VARCHAR(64) NOT NULL DEFAULT '',
+                company VARCHAR(120) NOT NULL DEFAULT '',
+                category VARCHAR(64) NOT NULL DEFAULT '',
+                birthday VARCHAR(16) NOT NULL DEFAULT '',
                 notes VARCHAR(500) NOT NULL DEFAULT '',
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 UNIQUE KEY uniq_user_email (username, email),
                 INDEX idx_mc_user (username)
+            ) ENGINE=InnoDB
+        """)
+        for col, ddl in (
+            ("phone", "ALTER TABLE mail_contacts ADD COLUMN phone VARCHAR(64) NOT NULL DEFAULT '' AFTER email"),
+            ("company", "ALTER TABLE mail_contacts ADD COLUMN company VARCHAR(120) NOT NULL DEFAULT '' AFTER phone"),
+            ("category", "ALTER TABLE mail_contacts ADD COLUMN category VARCHAR(64) NOT NULL DEFAULT '' AFTER company"),
+            ("birthday", "ALTER TABLE mail_contacts ADD COLUMN birthday VARCHAR(16) NOT NULL DEFAULT '' AFTER category"),
+        ):
+            cur.execute(f"SHOW COLUMNS FROM mail_contacts LIKE '{col}'")
+            if not cur.fetchone():
+                cur.execute(ddl)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS mail_events (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                username VARCHAR(64) NOT NULL,
+                title VARCHAR(200) NOT NULL,
+                start_dt VARCHAR(32) NOT NULL,
+                end_dt VARCHAR(32) NOT NULL,
+                all_day TINYINT(1) NOT NULL DEFAULT 0,
+                location VARCHAR(255) NOT NULL DEFAULT '',
+                category VARCHAR(32) NOT NULL DEFAULT 'blue',
+                description TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_me_user_start (username, start_dt)
             ) ENGINE=InnoDB
         """)
         defaults = {
@@ -2418,6 +2453,16 @@ def dispatch_command(argv, conn):
             return json.dumps(mh.mail_save_contact(conn, argv[2], argv[3]))
         elif cmd == "--api-mail-contact-del":
             return json.dumps(mh.mail_delete_contact(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-events":
+            return json.dumps(mh.mail_list_events(
+                conn, argv[2],
+                argv[3] if len(argv) > 3 else "",
+                argv[4] if len(argv) > 4 else "",
+            ))
+        elif cmd == "--api-mail-event-save":
+            return json.dumps(mh.mail_save_event(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-event-del":
+            return json.dumps(mh.mail_delete_event(conn, argv[2], argv[3]))
         elif cmd in ("--api-mail-send", "--api-mail-draft"):
             def _resolve_share_att(c, u, sh_k, sh_rel):
                 info, base_real, target_p = resolve_safe_path(c, u, sh_k, sh_rel)

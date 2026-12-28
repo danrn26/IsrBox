@@ -257,10 +257,21 @@ def _connect_smtp(acc):
     return S
 
 
+def _normalize_aliases(raw_aliases):
+    out = []
+    seen = set()
+    for part in re.split(r"[,;\r\n]+", str(raw_aliases or "")):
+        em = part.strip().lower()
+        if em and re.match(r"^[^@\s]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$", em) and em not in seen:
+            seen.add(em)
+            out.append(em)
+    return ", ".join(out[:20])
+
+
 def mail_list_accounts(conn, username):
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT id, label, email_address, imap_host, imap_port, imap_security, "
+            "SELECT id, label, display_name, email_address, aliases, imap_host, imap_port, imap_security, "
             "smtp_host, smtp_port, smtp_security, login_user, signature, allow_self_signed "
             "FROM mail_accounts WHERE username=%s ORDER BY id ASC",
             (username,),
@@ -276,6 +287,8 @@ def mail_save_account(conn, username, payload_json):
     if not email_addr or "@" not in email_addr or len(email_addr) > 250:
         raise RuntimeError("Invalid email address.")
     label = str(d.get("label") or email_addr).strip()[:120]
+    display_name = str(d.get("display_name") or "").strip()[:120]
+    aliases = _normalize_aliases(d.get("aliases") or "")
     imap_host = _validate_host(d.get("imap_host"))
     imap_port = _validate_port(d.get("imap_port"), 993)
     imap_sec = _validate_sec(d.get("imap_security"), "ssl")
@@ -292,11 +305,12 @@ def mail_save_account(conn, username, payload_json):
         enc_pass = encrypt_secret(raw_pass) if raw_pass else existing["password_enc"]
         with conn.cursor() as cur:
             cur.execute(
-                "UPDATE mail_accounts SET label=%s, email_address=%s, imap_host=%s, imap_port=%s, "
-                "imap_security=%s, smtp_host=%s, smtp_port=%s, smtp_security=%s, login_user=%s, "
-                "password_enc=%s, signature=%s, allow_self_signed=%s WHERE id=%s AND username=%s",
-                (label, email_addr, imap_host, imap_port, imap_sec, smtp_host, smtp_port, smtp_sec,
-                 login_user, enc_pass, signature, allow_ss, int(acc_id), username),
+                "UPDATE mail_accounts SET label=%s, display_name=%s, email_address=%s, aliases=%s, "
+                "imap_host=%s, imap_port=%s, imap_security=%s, smtp_host=%s, smtp_port=%s, "
+                "smtp_security=%s, login_user=%s, password_enc=%s, signature=%s, allow_self_signed=%s "
+                "WHERE id=%s AND username=%s",
+                (label, display_name, email_addr, aliases, imap_host, imap_port, imap_sec, smtp_host,
+                 smtp_port, smtp_sec, login_user, enc_pass, signature, allow_ss, int(acc_id), username),
             )
         new_id = int(acc_id)
     else:
@@ -305,11 +319,12 @@ def mail_save_account(conn, username, payload_json):
         enc_pass = encrypt_secret(raw_pass)
         with conn.cursor() as cur:
             cur.execute(
-                "INSERT INTO mail_accounts (username, label, email_address, imap_host, imap_port, "
-                "imap_security, smtp_host, smtp_port, smtp_security, login_user, password_enc, "
-                "signature, allow_self_signed) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                (username, label, email_addr, imap_host, imap_port, imap_sec, smtp_host, smtp_port,
-                 smtp_sec, login_user, enc_pass, signature, allow_ss),
+                "INSERT INTO mail_accounts (username, label, display_name, email_address, aliases, "
+                "imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, "
+                "login_user, password_enc, signature, allow_self_signed) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                (username, label, display_name, email_addr, aliases, imap_host, imap_port, imap_sec,
+                 smtp_host, smtp_port, smtp_sec, login_user, enc_pass, signature, allow_ss),
             )
             new_id = cur.lastrowid
     return {"id": new_id}
@@ -827,11 +842,20 @@ def mail_send_or_draft(conn, username, account_id, payload_json, staged_files_js
         raise RuntimeError("Recipient (To) is required.")
 
     msg = EmailMessage()
-    sender_lbl = acc.get("label") or ""
-    if sender_lbl and sender_lbl != acc["email_address"]:
-        msg["From"] = f'"{sender_lbl.replace(chr(34), "")}" <{acc["email_address"]}>'
+    allowed_from = {acc["email_address"].strip().lower()}
+    for al in re.split(r"[,;\r\n]+", str(acc.get("aliases") or "")):
+        al_c = al.strip().lower()
+        if al_c and "@" in al_c:
+            allowed_from.add(al_c)
+    req_from = str(d.get("from_email") or "").strip().lower()
+    send_from_email = req_from if req_from in allowed_from else acc["email_address"]
+    sender_lbl = str(d.get("from_name") or acc.get("display_name") or acc.get("label") or "").strip()
+    if sender_lbl and sender_lbl.lower() != send_from_email.lower():
+        msg["From"] = f'"{sender_lbl.replace(chr(34), "")}" <{send_from_email}>'
     else:
-        msg["From"] = acc["email_address"]
+        msg["From"] = send_from_email
+    if send_from_email.lower() != acc["email_address"].strip().lower():
+        msg["Reply-To"] = send_from_email
     if to_addr:
         msg["To"] = to_addr
     if cc_addr:
@@ -1154,7 +1178,8 @@ def mail_stage_eml_download(conn, username, account_id, folder, uid):
 def mail_list_contacts(conn, username):
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT id, name, email, notes FROM mail_contacts WHERE username=%s ORDER BY name ASC, email ASC",
+            "SELECT id, name, email, phone, company, category, birthday, notes "
+            "FROM mail_contacts WHERE username=%s ORDER BY name ASC, email ASC",
             (username,),
         )
         rows = cur.fetchall()
@@ -1168,19 +1193,26 @@ def mail_save_contact(conn, username, payload_json):
     if not email_addr or "@" not in email_addr or len(email_addr) > 250:
         raise RuntimeError("Invalid contact email address.")
     name = str(d.get("name") or email_addr.split("@")[0]).strip()[:120]
+    phone = str(d.get("phone") or "").strip()[:64]
+    company = str(d.get("company") or "").strip()[:120]
+    category = str(d.get("category") or "").strip()[:64]
+    birthday = str(d.get("birthday") or "").strip()[:16]
     notes = str(d.get("notes") or "").strip()[:500]
     with conn.cursor() as cur:
         if cid:
             cur.execute(
-                "UPDATE mail_contacts SET name=%s, email=%s, notes=%s WHERE id=%s AND username=%s",
-                (name, email_addr, notes, int(cid), username),
+                "UPDATE mail_contacts SET name=%s, email=%s, phone=%s, company=%s, category=%s, birthday=%s, notes=%s "
+                "WHERE id=%s AND username=%s",
+                (name, email_addr, phone, company, category, birthday, notes, int(cid), username),
             )
             new_id = int(cid)
         else:
             cur.execute(
-                "INSERT INTO mail_contacts (username, name, email, notes) VALUES (%s, %s, %s, %s) "
-                "ON DUPLICATE KEY UPDATE name=VALUES(name), notes=VALUES(notes)",
-                (username, name, email_addr, notes),
+                "INSERT INTO mail_contacts (username, name, email, phone, company, category, birthday, notes) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
+                "ON DUPLICATE KEY UPDATE name=VALUES(name), phone=VALUES(phone), company=VALUES(company), "
+                "category=VALUES(category), birthday=VALUES(birthday), notes=VALUES(notes)",
+                (username, name, email_addr, phone, company, category, birthday, notes),
             )
             new_id = cur.lastrowid
     return {"id": new_id}
@@ -1189,5 +1221,63 @@ def mail_save_contact(conn, username, payload_json):
 def mail_delete_contact(conn, username, contact_id):
     with conn.cursor() as cur:
         cur.execute("DELETE FROM mail_contacts WHERE id=%s AND username=%s", (int(contact_id), username))
+    return {"ok": True}
+
+
+def mail_list_events(conn, username, start_from="", end_to=""):
+    with conn.cursor() as cur:
+        if start_from and end_to:
+            cur.execute(
+                "SELECT id, title, start_dt, end_dt, all_day, location, category, description "
+                "FROM mail_events WHERE username=%s AND end_dt >= %s AND start_dt <= %s ORDER BY start_dt ASC",
+                (username, str(start_from)[:32], str(end_to)[:32]),
+            )
+        else:
+            cur.execute(
+                "SELECT id, title, start_dt, end_dt, all_day, location, category, description "
+                "FROM mail_events WHERE username=%s ORDER BY start_dt ASC LIMIT 500",
+                (username,),
+            )
+        rows = cur.fetchall()
+    return {"events": rows}
+
+
+def mail_save_event(conn, username, payload_json):
+    d = json.loads(payload_json or "{}")
+    eid = d.get("id")
+    title = str(d.get("title") or "").strip()[:200]
+    if not title:
+        raise RuntimeError("Event title is required.")
+    start_dt = str(d.get("start_dt") or "").strip()[:32]
+    end_dt = str(d.get("end_dt") or start_dt).strip()[:32]
+    if not start_dt:
+        raise RuntimeError("Start date/time is required.")
+    all_day = 1 if d.get("all_day") else 0
+    location = str(d.get("location") or "").strip()[:255]
+    cat = str(d.get("category") or "blue").strip().lower()
+    if cat not in ("blue", "green", "amber", "red", "purple"):
+        cat = "blue"
+    desc = str(d.get("description") or "").strip()[:4000]
+    with conn.cursor() as cur:
+        if eid:
+            cur.execute(
+                "UPDATE mail_events SET title=%s, start_dt=%s, end_dt=%s, all_day=%s, location=%s, category=%s, description=%s "
+                "WHERE id=%s AND username=%s",
+                (title, start_dt, end_dt, all_day, location, cat, desc, int(eid), username),
+            )
+            new_id = int(eid)
+        else:
+            cur.execute(
+                "INSERT INTO mail_events (username, title, start_dt, end_dt, all_day, location, category, description) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                (username, title, start_dt, end_dt, all_day, location, cat, desc),
+            )
+            new_id = cur.lastrowid
+    return {"id": new_id}
+
+
+def mail_delete_event(conn, username, event_id):
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM mail_events WHERE id=%s AND username=%s", (int(event_id), username))
     return {"ok": True}
 
