@@ -967,7 +967,14 @@ async function submitAdminAction(payloadObj) {
       }
     }
     const resp = await fetch('/', { method: 'POST', body: fd });
-    const res = await resp.json();
+    const rawTxt = await resp.text();
+    let res = null;
+    try { res = JSON.parse(rawTxt); } catch (_) { res = null; }
+    if (!res) {
+      showToast(`${t('err_network')} (HTTP ${resp.status})`, 'err');
+      if (meta && typeof refreshAdminStatus === 'function') setTimeout(() => refreshAdminStatus(meta, { silent: true }), 2000);
+      return;
+    }
     if (res.status) adminStatusData = res.status;
     if (res.ok) {
       showToast(res.message || 'OK', 'ok');
@@ -978,6 +985,7 @@ async function submitAdminAction(payloadObj) {
     reloadAllExplorerWindows();
   } catch (e) {
     showToast(t('err_network'), 'err');
+    if (meta && typeof refreshAdminStatus === 'function') setTimeout(() => refreshAdminStatus(meta, { silent: true }), 2000);
   } finally {
     if (busy) busy.style.display = 'none';
   }
@@ -2774,6 +2782,9 @@ async function renderUserWebdavBox(container, justCreated = null) {
     }
     const baseUrl = `${window.location.origin}${st.url_path || '/webdav/'}`;
     const davsUrl = baseUrl.replace(/^https:/i, 'davs:').replace(/^http:/i, 'dav:');
+    const winPort = window.location.port ? `@${window.location.port}` : '';
+    const winSsl = window.location.protocol === 'https:' ? '@SSL' : '';
+    const winUnc = `\\\\${window.location.hostname}${winSsl}${winPort}\\DavWWWRoot\\webdav`;
     const running = !!(st.enabled && st.active);
     const list = Array.isArray(st.app_passwords) ? st.app_passwords : [];
 
@@ -2836,7 +2847,7 @@ async function renderUserWebdavBox(container, justCreated = null) {
           <summary style="cursor:pointer;font-weight:600;font-size:.82rem">📖 ${escHtml(secT('How to mount as a network drive (Windows / macOS / Linux / Mobile)', 'Comment monter en lecteur réseau (Windows / macOS / Linux / Mobile)', 'Cómo montar como unidad de red (Windows / macOS / Linux / Móvil)'))}</summary>
           <div style="margin-top:8px;display:flex;flex-direction:column;gap:6px;font-size:.8rem;color:var(--win-text)">
             <div><strong>📂 ${escHtml(secT('Available folders:', 'Dossiers disponibles :', 'Carpetas disponibles:'))}</strong> <code>/Home/</code>, <code>/Public/</code>, <code>/Groups/&lt;groupe&gt;/</code></div>
-            <div><strong>🪟 Windows :</strong> ${escHtml(secT('File Explorer → Map network drive → paste', 'Explorateur → Connecter un lecteur réseau → coller', 'Explorador → Conectar unidad de red → pegar'))} <code>${escHtml(baseUrl)}</code> (${escHtml(secT('check "Connect using different credentials"', 'cocher « Se connecter à l\'aide d\'informations d\'identification différentes »', 'marcar "Conectar con otras credenciales"'))})</div>
+            <div><strong>🪟 Windows :</strong> ${escHtml(secT('File Explorer → Map network drive → paste', 'Explorateur → Connecter un lecteur réseau → coller', 'Explorador → Conectar unidad de red → pegar'))} <code>${escHtml(baseUrl)}</code> ${escHtml(secT('or', 'ou', 'o'))} <code>${escHtml(winUnc)}</code> (${escHtml(secT('check "Connect using different credentials" & ensure Windows "WebClient" service is running', 'cocher « Informations d\'identification différentes » et vérifier que le service Windows « WebClient » est démarré', 'marcar "Otras credenciales" y verificar el servicio "WebClient" de Windows'))})</div>
             <div><strong>🍎 macOS :</strong> ${escHtml(secT('Finder → Go → Connect to Server (⌘K) →', 'Finder → Aller → Se connecter au serveur (⌘K) →', 'Finder → Ir → Conectarse al servidor (⌘K) →'))} <code>${escHtml(baseUrl)}</code></div>
             <div><strong>🐧 Linux :</strong> ${escHtml(secT('Files (Nautilus / Dolphin) →', 'Fichiers (Nautilus / Dolphin) →', 'Archivos (Nautilus / Dolphin) →'))} <code>${escHtml(davsUrl)}</code></div>
             <div><strong>📱 Android / iOS :</strong> ${escHtml(secT('Solid Explorer, CX File Explorer, Owlfiles or macOS/iOS Files with URL', 'Solid Explorer, CX File Explorer, Owlfiles ou Fichiers avec l\'URL', 'Solid Explorer, CX File Explorer, Owlfiles o Archivos con la URL'))} <code>${escHtml(baseUrl)}</code></div>

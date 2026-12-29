@@ -1991,10 +1991,12 @@ function renderSecurityAdminTab(d) {
               fwTri('Global Read-Only Mode', 'Mode lecture seule global', 'Modo solo lectura global'),
               fwTri('Blocks uploads, edits, moves and deletions over WebDAV for all users', 'Bloque les ajouts, modifications, déplacements et suppressions via WebDAV', 'Bloquea subidas, ediciones, movimientos y borrados por WebDAV'))}
           </div>
-          <div style="display:flex;justify-content:flex-end">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn-win sec" onclick="secAdmDiagnoseWebdav(this)">🔍 ${escHtml(fwTri('Diagnose WebDAV', 'Diagnostiquer WebDAV', 'Diagnosticar WebDAV'))}</button>
             <button type="submit" class="btn-win">💾 ${escHtml(fwTri('Apply WebDAV Settings', 'Appliquer WebDAV', 'Aplicar WebDAV'))}</button>
           </div>
         </form>
+        <div class="sec-webdav-diag-out" style="display:none;margin-top:8px"></div>
       </div>`;
     })()}
 
@@ -2041,6 +2043,57 @@ function secAdmCopyWebdavUrl(url) {
   }
 }
 window.secAdmCopyWebdavUrl = secAdmCopyWebdavUrl;
+
+async function secAdmDiagnoseWebdav(btnEl) {
+  const card = btnEl && btnEl.closest('.sec-card');
+  const out = card && card.querySelector('.sec-webdav-diag-out');
+  if (!out) return;
+  out.style.display = 'block';
+  out.innerHTML = `<small style="color:var(--win-muted)">⏳ ${escHtml(fwTri('Running WebDAV diagnostic...', 'Diagnostic WebDAV en cours...', 'Ejecutando diagnóstico WebDAV...'))}</small>`;
+  try {
+    const r = await fetch('/api/admin.php?ajax_admin_webdav_diag=1');
+    const j = await r.json();
+    if (!j.ok || !j.diag) {
+      out.innerHTML = `<small style="color:var(--danger)">${escHtml(j.error || 'Error')}</small>`;
+      return;
+    }
+    const d = j.diag;
+    const fmtProbe = (p) => p && p.ok
+      ? `HTTP ${p.status} ${p.reason || ''}${p.dav ? ` (DAV: ${p.dav})` : ''}${p.www_auth ? ` [${p.www_auth}]` : ''}`
+      : `ERR: ${(p && p.error) || 'unreachable'}`;
+    const lines = [
+      '=== ISRBOX WEBDAV DIAGNOSTIC ===',
+      `${d.enabled ? '✅' : '❌'} Config enabled: ${d.enabled} (read_only=${d.read_only})`,
+      `${d.service_active ? '✅' : '❌'} Service isrbox-webdav: ${d.service_active ? 'Active' : 'Stopped'}`,
+      `${d.proxy_configured ? '✅' : '❌'} Apache Proxy v2: ${d.proxy_configured ? 'OK' : 'Missing'} (vhosts: ${(d.vhosts || []).join(', ')})`,
+      `${d.direct_options?.status === 200 ? '✅' : '❌'} Direct 127.0.0.1:8089 OPTIONS /webdav/: ${fmtProbe(d.direct_options)}`,
+      `${d.direct_propfind?.status === 401 ? '✅' : '❌'} Direct 127.0.0.1:8089 PROPFIND /webdav/: ${fmtProbe(d.direct_propfind)}`,
+      `${d.apache_options?.status === 200 ? '✅' : '❌'} Apache HTTPS :${d.web_port} OPTIONS /webdav/: ${fmtProbe(d.apache_options)}`,
+      `${d.apache_propfind?.status === 401 ? '✅' : '❌'} Apache HTTPS :${d.web_port} PROPFIND /webdav/: ${fmtProbe(d.apache_propfind)}`,
+      `${d.apache_root_options?.status === 200 && d.apache_root_options?.dav ? '✅' : '⚠️'} Apache HTTPS :${d.web_port} OPTIONS /: ${fmtProbe(d.apache_root_options)}`,
+      `apache2ctl configtest: ${d.apache_configtest || '—'}`,
+      '',
+      '--- journalctl -u isrbox-webdav ---',
+      d.journal_tail || '(empty)',
+      '',
+      '--- apache error.log ---',
+      d.apache_error_tail || '(empty)',
+    ].join('\n');
+    out.innerHTML = `
+      <div style="border:1px solid var(--win-border);border-radius:8px;padding:10px;background:var(--win-layer)">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+          <strong style="font-size:.82rem">🔍 ${escHtml(fwTri('WebDAV Diagnostic Report', 'Rapport de diagnostic WebDAV', 'Informe de diagnóstico WebDAV'))}</strong>
+          <button type="button" class="btn-win sec wd-diag-copy" style="padding:3px 8px;font-size:.74rem">📋 ${escHtml(fwTri('Copy report', 'Copier le rapport', 'Copiar informe'))}</button>
+        </div>
+        <pre style="margin:0;max-height:260px;overflow:auto;font-size:.74rem;line-height:1.45;white-space:pre-wrap;background:var(--input-bg);padding:8px;border-radius:6px;border:1px solid var(--win-border)">${escHtml(lines)}</pre>
+      </div>`;
+    const cp = out.querySelector('.wd-diag-copy');
+    if (cp) cp.onclick = () => navigator.clipboard?.writeText(lines).then(() => showToast(fwTri('Report copied!', 'Rapport copié !', '¡Informe copiado!'), 'ok'));
+  } catch (e) {
+    out.innerHTML = `<small style="color:var(--danger)">${escHtml(String(e))}</small>`;
+  }
+}
+window.secAdmDiagnoseWebdav = secAdmDiagnoseWebdav;
 
 
 

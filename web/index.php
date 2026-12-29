@@ -1,4 +1,13 @@
 <?php
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') {
+    header('DAV: 1, 2');
+    header('MS-Author-Via: DAV');
+    header('Allow: OPTIONS, GET, HEAD, POST, PUT, DELETE, MKCOL, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK');
+    header('Public: OPTIONS, GET, HEAD, POST, PUT, DELETE, MKCOL, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK');
+    header('Content-Length: 0');
+    http_response_code(200);
+    exit;
+}
 const APP_BASE = '/opt/samba-manager';
 const TMP_UPLOAD_DIR = APP_BASE . '/tmp';
 const DEFAULT_UI_LANG = 'en';

@@ -152,6 +152,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['ajax_admin_firefox'])) 
     api_json(['ok' => true, 'firefox' => $decoded]);
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['ajax_admin_webdav_diag'])) {
+    [$wRc, $wJson] = call_mgr(['--api-webdav-diag'], 25);
+    if ($wRc !== 0) {
+        api_json(['ok' => false, 'error' => $wJson]);
+    }
+    $decoded = json_decode($wJson, true) ?: [];
+    api_json(['ok' => true, 'diag' => $decoded['diag'] ?? $decoded]);
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['ajax_admin_status'])) {
     [$stRc, $rawJson] = call_mgr(['--api-status']);
     if ($stRc !== 0) {

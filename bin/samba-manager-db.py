@@ -3303,6 +3303,8 @@ def dispatch_command(argv, conn):
             wm.touch_auth_epoch()
             log_audit(conn, "WEBDAV_APPPASS_DEL", u, f"Revoked App Password #{pid}")
             return json.dumps({"ok": True})
+        elif cmd == "--api-webdav-diag":
+            return json.dumps({"ok": True, "diag": wm.diagnose_webdav()})
         raise RuntimeError(f"Unknown WebDAV command: {cmd}")
     elif cmd == "--api-user-passwd":
         api_user_change_own_password(conn, argv[2], argv[3], argv[4])

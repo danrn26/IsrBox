@@ -18,15 +18,15 @@ WEBDAV_PORT = 8089
 WEBDAV_UNIT = "/etc/systemd/system/isrbox-webdav.service"
 WEBDAV_SERVICE = "isrbox-webdav.service"
 
-APACHE_PROXY_MARKER = "# IsrBox WebDAV Proxy v1"
+APACHE_PROXY_MARKER = "# IsrBox WebDAV Proxy v2"
 APACHE_PROXY_BLOCK = f"""    {APACHE_PROXY_MARKER}
     <Location /webdav>
         LimitRequestBody 0
         RequestHeader set X-Forwarded-Proto "https"
     </Location>
-    ProxyPass /webdav/ http://127.0.0.1:{WEBDAV_PORT}/webdav/ flushpackets=on timeout=3600
+    ProxyPass /webdav/ http://127.0.0.1:{WEBDAV_PORT}/webdav/ flushpackets=on timeout=3600 disablereuse=On
     ProxyPassReverse /webdav/ http://127.0.0.1:{WEBDAV_PORT}/webdav/
-    ProxyPassMatch ^/webdav$ http://127.0.0.1:{WEBDAV_PORT}/webdav/ flushpackets=on timeout=3600
+    ProxyPassMatch ^/webdav$ http://127.0.0.1:{WEBDAV_PORT}/webdav/ flushpackets=on timeout=3600 disablereuse=On
     # End IsrBox WebDAV Proxy"""
 
 DEFAULT_CONFIG = {
@@ -156,7 +156,14 @@ def ensure_apache_proxy():
                         f.write(orig_txt)
                 raise RuntimeError(f"Apache configtest failed: {(chk.stderr or chk.stdout)[-400:]}")
         if changed and shutil.which("systemctl") and os.path.isdir("/run/systemd/system"):
-            subprocess.run(["systemctl", "reload", "apache2"], capture_output=True, timeout=20)
+            subprocess.Popen(
+                ["/bin/sh", "-c", "sleep 1 && (systemctl reload apache2 >/dev/null 2>&1 || systemctl restart apache2 >/dev/null 2>&1)"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
+            )
         return True
     except Exception as e:
         for p, orig_txt in backups.items():
@@ -237,3 +244,104 @@ def apply_webdav_settings(enabled, read_only=False):
         if shutil.which("systemctl") and os.path.isdir("/run/systemd/system"):
             subprocess.run(["systemctl", "disable", "--now", WEBDAV_SERVICE], capture_output=True, timeout=20)
     return get_webdav_status()
+
+
+def _detect_apache_web_port():
+    for p in _apache_site_conf_paths():
+        try:
+            txt = open(p, "r", encoding="utf-8", errors="ignore").read()
+            m = re.search(r"<VirtualHost\s+[^:>]+:(\d+)\s*>", txt)
+            if m:
+                return int(m.group(1))
+        except Exception:
+            pass
+    return 8088
+
+
+def _probe_http(host, port, method, path, use_tls=False, timeout=4):
+    import http.client
+    import ssl
+    conn = None
+    try:
+        if use_tls:
+            ctx = ssl._create_unverified_context()
+            conn = http.client.HTTPSConnection(host, port, timeout=timeout, context=ctx)
+        else:
+            conn = http.client.HTTPConnection(host, port, timeout=timeout)
+        conn.request(method, path, headers={"Host": f"{host}:{port}", "Depth": "0"})
+        resp = conn.getresponse()
+        resp.read(4096)
+        hdrs = {k.lower(): v for k, v in resp.getheaders()}
+        return {
+            "ok": True,
+            "status": resp.status,
+            "reason": resp.reason,
+            "dav": hdrs.get("dav", ""),
+            "www_auth": hdrs.get("www-authenticate", ""),
+            "ms_author": hdrs.get("ms-author-via", ""),
+        }
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def diagnose_webdav():
+    cfg = load_config()
+    svc_active = is_service_active()
+    proxy_ok = check_apache_proxy_configured()
+    vhosts = _apache_site_conf_paths()
+    web_port = _detect_apache_web_port()
+
+    direct_opt = _probe_http("127.0.0.1", WEBDAV_PORT, "OPTIONS", "/webdav/", use_tls=False)
+    direct_pf = _probe_http("127.0.0.1", WEBDAV_PORT, "PROPFIND", "/webdav/", use_tls=False)
+    apache_opt = _probe_http("127.0.0.1", web_port, "OPTIONS", "/webdav/", use_tls=True)
+    apache_pf = _probe_http("127.0.0.1", web_port, "PROPFIND", "/webdav/", use_tls=True)
+    apache_root_opt = _probe_http("127.0.0.1", web_port, "OPTIONS", "/", use_tls=True)
+
+    cfg_test = ""
+    if shutil.which("apache2ctl"):
+        try:
+            r = subprocess.run(["apache2ctl", "configtest"], capture_output=True, text=True, timeout=10)
+            cfg_test = ((r.stderr or "") + (r.stdout or "")).strip()[-300:]
+        except Exception as e:
+            cfg_test = str(e)
+
+    journal = ""
+    if shutil.which("journalctl"):
+        try:
+            r = subprocess.run(["journalctl", "-u", WEBDAV_SERVICE, "-n", "20", "--no-pager"], capture_output=True, text=True, timeout=8)
+            journal = (r.stdout or "").strip()[-1500:]
+        except Exception as e:
+            journal = str(e)
+
+    apache_err = ""
+    for lp in ("/var/log/apache2/samba-manager-error.log", "/var/log/apache2/error.log"):
+        if os.path.isfile(lp):
+            try:
+                lines = open(lp, "r", encoding="utf-8", errors="ignore").read().splitlines()[-25:]
+                apache_err = "\n".join(lines)[-1500:]
+                break
+            except OSError:
+                pass
+
+    return {
+        "enabled": bool(cfg.get("enabled", False)),
+        "read_only": bool(cfg.get("read_only", False)),
+        "service_active": svc_active,
+        "proxy_configured": proxy_ok,
+        "vhosts": vhosts,
+        "web_port": web_port,
+        "direct_options": direct_opt,
+        "direct_propfind": direct_pf,
+        "apache_options": apache_opt,
+        "apache_propfind": apache_pf,
+        "apache_root_options": apache_root_opt,
+        "apache_configtest": cfg_test,
+        "journal_tail": journal,
+        "apache_error_tail": apache_err,
+    }

@@ -184,14 +184,14 @@ cat <<VHOST > /etc/apache2/sites-available/samba-manager.conf
     ProxyPass /firefox-vnc/ http://127.0.0.1:6080/
     ProxyPassReverse /firefox-vnc/ http://127.0.0.1:6080/
     # End IsrBox Firefox noVNC Proxy
-    # IsrBox WebDAV Proxy v1
+    # IsrBox WebDAV Proxy v2
     <Location /webdav>
         LimitRequestBody 0
         RequestHeader set X-Forwarded-Proto "https"
     </Location>
-    ProxyPass /webdav/ http://127.0.0.1:8089/webdav/ flushpackets=on timeout=3600
+    ProxyPass /webdav/ http://127.0.0.1:8089/webdav/ flushpackets=on timeout=3600 disablereuse=On
     ProxyPassReverse /webdav/ http://127.0.0.1:8089/webdav/
-    ProxyPassMatch ^/webdav$ http://127.0.0.1:8089/webdav/ flushpackets=on timeout=3600
+    ProxyPassMatch ^/webdav$ http://127.0.0.1:8089/webdav/ flushpackets=on timeout=3600 disablereuse=On
     # End IsrBox WebDAV Proxy
     ErrorLog \${APACHE_LOG_DIR}/samba-manager-error.log
     CustomLog \${APACHE_LOG_DIR}/samba-manager-access.log combined

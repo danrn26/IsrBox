@@ -396,9 +396,30 @@ def unban_fail2ban_ip(jail, ip_addr):
 # 4. Apache TLS Hardening & Let's Encrypt (Certbot) Assistant
 # =============================================================================
 
+def schedule_apache_reload():
+    """Reload Apache detached ~1s later so the current HTTPS PHP response completes cleanly."""
+    if shutil.which("systemctl") and os.path.isdir("/run/systemd/system"):
+        subprocess.Popen(
+            ["/bin/sh", "-c", "sleep 1 && (systemctl reload apache2 >/dev/null 2>&1 || systemctl restart apache2 >/dev/null 2>&1)"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            close_fds=True,
+        )
+
+
 def apply_apache_hardening(enable_hsts=False):
     if not os.path.isdir("/etc/apache2/conf-available"):
         return {"applied": False, "reason": "Apache2 config directory not found"}
+
+    prev_exists = os.path.isfile(APACHE_SEC_CONF)
+    prev_txt = None
+    if prev_exists:
+        try:
+            prev_txt = open(APACHE_SEC_CONF, "r", encoding="utf-8").read()
+        except OSError:
+            prev_txt = None
 
     hsts_line = (
         '    Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"\n'
@@ -447,9 +468,20 @@ def apply_apache_hardening(enable_hsts=False):
     if shutil.which("apache2ctl"):
         chk = subprocess.run(["apache2ctl", "configtest"], capture_output=True, text=True, timeout=15)
         if chk.returncode != 0:
+            # Roll back so Apache config stays healthy
+            try:
+                if prev_exists and prev_txt is not None:
+                    with open(APACHE_SEC_CONF, "w", encoding="utf-8") as f:
+                        f.write(prev_txt)
+                else:
+                    if shutil.which("a2disconf"):
+                        subprocess.run(["a2disconf", "isrbox-security"], capture_output=True, timeout=15)
+                    if os.path.exists(APACHE_SEC_CONF):
+                        os.remove(APACHE_SEC_CONF)
+            except OSError:
+                pass
             raise RuntimeError(f"Apache configtest failed: {(chk.stderr or chk.stdout)[-400:]}")
-    if shutil.which("systemctl") and os.path.isdir("/run/systemd/system"):
-        subprocess.run(["systemctl", "reload", "apache2"], capture_output=True, timeout=20)
+    schedule_apache_reload()
     return {"applied": True, "hsts_enabled": bool(enable_hsts)}
 
 
@@ -589,6 +621,6 @@ def issue_letsencrypt_cert(domain, email, mode="standalone"):
 
     if shutil.which("systemctl") and os.path.isdir("/run/systemd/system"):
         subprocess.run(["systemctl", "enable", "--now", "certbot.timer"], capture_output=True, timeout=15)
-        subprocess.run(["systemctl", "reload", "apache2"], capture_output=True, timeout=20)
+    schedule_apache_reload()
 
     return {"ok": True, "domain": dom, "tls": get_tls_certificate_info()}

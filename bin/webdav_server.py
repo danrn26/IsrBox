@@ -430,10 +430,14 @@ class WebDAVHandler(BaseHTTPRequestHandler):
                     return parts[-1]
         return remote
 
-    def _send_empty(self, status, extra_headers=None):
+    def _send_empty(self, status, extra_headers=None, close_conn=False):
+        if close_conn:
+            self.close_connection = True
         self.send_response(status)
         self.send_header("Content-Length", "0")
         self.send_header("Cache-Control", "no-store, private")
+        if close_conn:
+            self.send_header("Connection", "close")
         for k, v in (extra_headers or {}).items():
             self.send_header(k, v)
         self.end_headers()
@@ -450,12 +454,26 @@ class WebDAVHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _send_auth_required(self):
-        self._send_empty(401, {"WWW-Authenticate": 'Basic realm="IsrBox WebDAV", charset="UTF-8"'})
+        # Drain small request body (e.g. unauthenticated PROPFIND XML) and close connection
+        # so Apache mod_proxy never reuses a desynced socket (prevents 502 / Windows 0x80070043).
+        try:
+            self._drain_small_body()
+        except Exception:
+            pass
+        self._send_empty(
+            401,
+            {
+                "WWW-Authenticate": 'Basic realm="IsrBox WebDAV"',
+                "DAV": "1, 2",
+                "MS-Author-Via": "DAV",
+            },
+            close_conn=True,
+        )
 
     def _authenticate(self):
         ip = self._client_ip()
         if _rate_limit_check(ip):
-            self._send_empty(429, {"Retry-After": "900"})
+            self._send_empty(429, {"Retry-After": "900"}, close_conn=True)
             return None
 
         auth = self.headers.get("Authorization", "")
@@ -576,9 +594,21 @@ class WebDAVHandler(BaseHTTPRequestHandler):
                 yield blk
 
     def _drain_small_body(self):
+        te = (self.headers.get("Transfer-Encoding") or "").lower()
+        if "chunked" in te:
+            buf = bytearray()
+            for blk in self._iter_request_body():
+                if len(buf) < 1024 * 1024:
+                    buf.extend(blk[: (1024 * 1024) - len(buf)])
+                else:
+                    self.close_connection = True
+                    break
+            return bytes(buf)
         clen = int(self.headers.get("Content-Length") or "0")
         if 0 < clen <= 1024 * 1024:
             return self.rfile.read(clen)
+        if clen > 1024 * 1024:
+            self.close_connection = True
         return b""
 
     def _prop_response_xml(self, href, displayname, is_dir, size=0, mtime=None, etag="", ctype="", quota=None):
@@ -615,10 +645,12 @@ class WebDAVHandler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self):
         # Allow pre-auth or authenticated OPTIONS for Windows/macOS discovery
+        methods = "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK"
         self._send_empty(200, {
             "DAV": "1, 2",
             "MS-Author-Via": "DAV",
-            "Allow": "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK",
+            "Allow": methods,
+            "Public": methods,
         })
 
     def do_PROPFIND(self):
