@@ -40,11 +40,11 @@ SUPPORTED_OFFICE_EXTS = {
     "pptx", "ppt", "odp", "ppsx", "potx",
 }
 
-APACHE_OFFICE_MARKER = "# IsrBox Collabora Office Proxy v2"
+APACHE_OFFICE_MARKER = "# IsrBox Collabora Office Proxy v3"
 APACHE_OFFICE_BLOCK = f"""    {APACHE_OFFICE_MARKER}
     AllowEncodedSlashes NoDecode
     ProxyPreserveHost On
-    <LocationMatch "^/(browser|hosting|cool|lool)">
+    <LocationMatch "^/(browser|hosting|cool|lool|livez|readyz)">
         RequestHeader set X-Forwarded-Proto "https"
         LimitRequestBody 0
     </LocationMatch>
@@ -55,11 +55,16 @@ APACHE_OFFICE_BLOCK = f"""    {APACHE_OFFICE_MARKER}
     ProxyPass /hosting/capabilities http://127.0.0.1:{COOL_PORT}/hosting/capabilities retry=0
     ProxyPassReverse /hosting/capabilities http://127.0.0.1:{COOL_PORT}/hosting/capabilities
     ProxyPassMatch "/cool/(.*)/ws$" ws://127.0.0.1:{COOL_PORT}/cool/$1/ws nocanon timeout=3600
+    ProxyPass /cool/ws ws://127.0.0.1:{COOL_PORT}/cool/ws nocanon timeout=3600
     ProxyPass /cool/adminws ws://127.0.0.1:{COOL_PORT}/cool/adminws timeout=3600
     ProxyPass /cool http://127.0.0.1:{COOL_PORT}/cool timeout=3600
     ProxyPassReverse /cool http://127.0.0.1:{COOL_PORT}/cool
     ProxyPass /lool http://127.0.0.1:{COOL_PORT}/cool timeout=3600
     ProxyPassReverse /lool http://127.0.0.1:{COOL_PORT}/cool
+    ProxyPass /livez http://127.0.0.1:{COOL_PORT}/livez retry=0
+    ProxyPassReverse /livez http://127.0.0.1:{COOL_PORT}/livez
+    ProxyPass /readyz http://127.0.0.1:{COOL_PORT}/readyz retry=0
+    ProxyPassReverse /readyz http://127.0.0.1:{COOL_PORT}/readyz
     # End IsrBox Collabora Office Proxy"""
 
 DEFAULT_CONFIG = {
@@ -772,8 +777,9 @@ def diagnose_office():
         if not shutil.which("journalctl"):
             return ""
         try:
-            r = subprocess.run(["journalctl", "-u", unit, "-n", "18", "--no-pager"], capture_output=True, text=True, timeout=8)
-            return (r.stdout or "").strip()[-1500:]
+            r = subprocess.run(["journalctl", "-u", unit, "-n", "18", "--no-pager", "-a"], capture_output=True, text=True, timeout=8)
+            txt = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", (r.stdout or ""))
+            return txt.strip()[-2000:]
         except Exception as e:
             return str(e)
 
