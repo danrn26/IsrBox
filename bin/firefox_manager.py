@@ -413,9 +413,9 @@ APACHE_PROXY_MARKER_V3 = "# IsrBox Firefox noVNC Proxy v3"
 APACHE_PROXY_END_MARKER = "# End IsrBox Firefox noVNC Proxy"
 APACHE_PROXY_BLOCK = f"""    {APACHE_PROXY_MARKER_V3}
     ProxyTimeout 3600
-    ProxyPass /firefox-vnc/websockify ws://127.0.0.1:{WEBSOCKIFY_PORT}/websockify nocanon
+    ProxyPass /firefox-vnc/websockify ws://127.0.0.1:{WEBSOCKIFY_PORT}/websockify
     ProxyPassReverse /firefox-vnc/websockify ws://127.0.0.1:{WEBSOCKIFY_PORT}/websockify
-    ProxyPass /firefox-vnc/ http://127.0.0.1:{WEBSOCKIFY_PORT}/ nocanon
+    ProxyPass /firefox-vnc/ http://127.0.0.1:{WEBSOCKIFY_PORT}/
     ProxyPassReverse /firefox-vnc/ http://127.0.0.1:{WEBSOCKIFY_PORT}/
     {APACHE_PROXY_END_MARKER}
 """
@@ -424,7 +424,7 @@ APACHE_PROXY_BLOCK_LEGACY = f"""    {APACHE_PROXY_MARKER_V3}
     RewriteEngine On
     RewriteCond %{{HTTP:Upgrade}} =websocket [NC]
     RewriteRule ^/firefox-vnc/(.*)$ ws://127.0.0.1:{WEBSOCKIFY_PORT}/$1 [P,L]
-    ProxyPass /firefox-vnc/ http://127.0.0.1:{WEBSOCKIFY_PORT}/ nocanon
+    ProxyPass /firefox-vnc/ http://127.0.0.1:{WEBSOCKIFY_PORT}/
     ProxyPassReverse /firefox-vnc/ http://127.0.0.1:{WEBSOCKIFY_PORT}/
     {APACHE_PROXY_END_MARKER}
 """
@@ -636,7 +636,7 @@ def check_apache_proxy_configured():
         for p in paths:
             with open(p, "r", encoding="utf-8", errors="ignore") as f:
                 txt = f.read()
-            if APACHE_PROXY_MARKER_V3 not in txt or "ws://127.0.0.1:" not in txt:
+            if APACHE_PROXY_MARKER_V3 not in txt or "ws://127.0.0.1:" not in txt or "nocanon" in txt:
                 return False
         if shutil.which("apache2ctl"):
             r_mod = subprocess.run(["apache2ctl", "-M"], capture_output=True, text=True, timeout=8)
@@ -1179,6 +1179,7 @@ def firefox_diagnose(username):
         ap_confs = _apache_site_conf_paths()
         ws_log = _tail_file(os.path.join(RUN_DIR, "websockify.log"), 600)
         vnc_log = _tail_file(os.path.join(PROFILE_BASE_DIR, u, "x11vnc.log"), 500)
+        ff_log = _tail_file(os.path.join(PROFILE_BASE_DIR, u, "firefox.log"), 600)
         ap_err = _tail_file("/var/log/apache2/samba-manager-error.log", 600)
         ws_pid = 0
         ws_cmdline = ""
@@ -1192,6 +1193,9 @@ def firefox_diagnose(username):
         return {
             "ok": True,
             "session_alive": alive,
+            "xvfb_alive": bool(sess and _is_pid_alive(sess.get("xvfb_pid"))),
+            "vnc_alive": bool(sess and _is_pid_alive(sess.get("vnc_pid"))),
+            "firefox_alive": bool(sess and _is_pid_alive(sess.get("firefox_pid"))),
             "display": sess.get("display") if sess else None,
             "vnc_port": vnc_port,
             "vnc_rfb_ok": vnc_rfb_ok,
@@ -1209,6 +1213,7 @@ def firefox_diagnose(username):
             "apache_ws": ap_probe,
             "websockify_log": ws_log,
             "x11vnc_log": vnc_log,
+            "firefox_log": ff_log,
             "apache_error_log": ap_err,
         }
 
@@ -1254,6 +1259,7 @@ def firefox_status(username):
         return {
             "ok": True,
             **stack,
+            "apache_proxy_error": proxy_err,
             "running": False,
             "stop_reason": stop_info["reason"] if stop_info else "",
             "limits": _build_user_limits_meta(limits, u, None),
@@ -1261,7 +1267,10 @@ def firefox_status(username):
 
 
 def _build_cgroup_firefox_cmd(username, env_info, limits, ff_cmd):
-    """Wrap Firefox command in a systemd cgroups v2 transient scope when available."""
+    """Wrap Firefox in a systemd cgroups v2 transient scope (valid resource-control props only).
+    Privilege dropping (uid, gid, supplementary smbusers group) is done via os.execvp inside the scope
+    because systemd .scope units reject service-only properties like SupplementaryGroups=.
+    """
     max_ram = int(limits.get("max_ram_mb") or 0)
     max_cpu = int(limits.get("max_cpu_pct") or 0)
     max_tasks = int(limits.get("max_tasks") or 0)
@@ -1277,25 +1286,26 @@ def _build_cgroup_firefox_cmd(username, env_info, limits, ff_cmd):
         "--quiet",
         f"--unit={unit}",
         "--slice=isrbox-firefox.slice",
-        f"--uid={env_info['uid']}",
-        f"--gid={env_info['gid']}",
         "-p", "MemoryAccounting=yes",
         "-p", "CPUAccounting=yes",
         "-p", "TasksAccounting=yes",
     ]
-    if env_info.get("smb_gid") and env_info["smb_gid"] != env_info["gid"]:
-        try:
-            gname = grp.getgrgid(env_info["smb_gid"]).gr_name
-            cmd += ["-p", f"SupplementaryGroups={gname}"]
-        except KeyError:
-            pass
     if max_ram > 0:
         cmd += ["-p", f"MemoryMax={max_ram}M", "-p", "MemorySwapMax=256M"]
     if max_cpu > 0:
         cmd += ["-p", f"CPUQuota={max_cpu}%"]
     if max_tasks > 0:
         cmd += ["-p", f"TasksMax={max_tasks}"]
-    cmd += ["--"] + ff_cmd
+
+    uid = int(env_info["uid"])
+    gid = int(env_info["gid"])
+    groups = sorted(list({gid, int(env_info.get("smb_gid") or gid)}))
+    py_bin = "/usr/bin/python3" if os.path.isfile("/usr/bin/python3") else (shutil.which("python3") or "python3")
+    drop_code = (
+        f"import os,sys; os.setgroups({groups!r}); os.setgid({gid}); os.setuid({uid}); "
+        "os.execvp(sys.argv[1], sys.argv[1:])"
+    )
+    cmd += ["--", py_bin, "-c", drop_code] + ff_cmd
     return unit, cmd
 
 
@@ -1536,6 +1546,30 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
             if not _is_port_open(vnc_port):
                 detail = _tail_file(vnc_log_path)
                 raise RuntimeError(f"Timed out waiting for x11vnc port. {detail}".strip())
+
+            # Verify Firefox process stayed alive; if systemd-run --scope failed (e.g. container/cgroup restriction), fall back cleanly
+            time.sleep(0.35)
+            if ff_proc.poll() is not None and cgroup_unit:
+                try:
+                    with open(ff_log_path, "ab") as lf:
+                        lf.write(f"\n[isrbox] systemd-run scope exited (rc={ff_proc.returncode}); falling back to direct Firefox launch.\n".encode("utf-8"))
+                except OSError:
+                    pass
+                cgroup_unit = None
+                ff_log2 = open(ff_log_path, "ab")
+                ff_proc = subprocess.Popen(
+                    ff_cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=ff_log2,
+                    stderr=ff_log2,
+                    env=base_env,
+                    preexec_fn=preexec,
+                )
+                ff_log2.close()
+                time.sleep(0.5)
+            if ff_proc.poll() is not None:
+                detail = _tail_file(ff_log_path)
+                raise RuntimeError(f"Firefox exited immediately (rc={ff_proc.returncode}). {detail}".strip())
 
             now_ts = int(time.time())
             sess = {

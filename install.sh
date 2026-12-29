@@ -160,9 +160,9 @@ cat <<VHOST > /etc/apache2/sites-available/samba-manager.conf
     </Directory>
     # IsrBox Firefox noVNC Proxy v3
     ProxyTimeout 3600
-    ProxyPass /firefox-vnc/websockify ws://127.0.0.1:6080/websockify nocanon
+    ProxyPass /firefox-vnc/websockify ws://127.0.0.1:6080/websockify
     ProxyPassReverse /firefox-vnc/websockify ws://127.0.0.1:6080/websockify
-    ProxyPass /firefox-vnc/ http://127.0.0.1:6080/ nocanon
+    ProxyPass /firefox-vnc/ http://127.0.0.1:6080/
     ProxyPassReverse /firefox-vnc/ http://127.0.0.1:6080/
     # End IsrBox Firefox noVNC Proxy
     ErrorLog \${APACHE_LOG_DIR}/samba-manager-error.log
