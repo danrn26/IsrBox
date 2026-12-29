@@ -565,20 +565,8 @@
     };
     btnStop.onclick = () => stopSession(true);
 
-    // Debounced resize sync when user resizes or maximizes the OS window
-    let ro = null;
-    if (typeof ResizeObserver === 'function') {
-      ro = new ResizeObserver(() => {
-        if (!isRunning || isClosing) return;
-        clearTimeout(resizeTimer);
-        resizeTimer = setTimeout(() => {
-          if (!isRunning || isClosing) return;
-          const dims = getStageDims();
-          ffApi('resize', dims).catch(() => {});
-        }, 450);
-      });
-      ro.observe(stageEl);
-    }
+    // noVNC runs with resize=scale so maximizing/restoring/resizing the window scales smoothly
+    // client-side without mutating Xvfb via xrandr (which causes x11vnc X_GetImage BadMatch crashes).
 
     // Stop server-side Firefox automatically whenever user closes the Firefox window -> 0 RAM
     // (Page refreshes keep the live session intact; idle watchdog reaps abandoned browser tabs)
@@ -586,7 +574,6 @@
       isClosing = true;
       stopHeartbeat();
       clearTimeout(resizeTimer);
-      if (ro) ro.disconnect();
       window.removeEventListener('keydown', markActivity, true);
       sendStopNow(false);
     });

@@ -1525,6 +1525,7 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
                 "-forever",
                 "-shared",
                 "-noxdamage",
+                "-xrandr", "resize",
                 "-ncache", "0",
             ]
             vnc_proc = subprocess.Popen(
@@ -1812,25 +1813,14 @@ def start_watchdog():
 
 def firefox_resize(username, width, height):
     u = _validate_user(username)
-    w = max(640, min(2560, int(width or 1280)))
-    h = max(480, min(1600, int(height or 800)))
     with _LOCK:
         sess = _read_session(u)
         if not sess or not _is_session_alive(sess):
             return {"ok": False, "error": "Firefox is not running."}
-        sess["width"] = w
-        sess["height"] = h
-        _write_session(u, sess)
-        if shutil.which("xrandr"):
-            try:
-                subprocess.run(
-                    ["xrandr", "--display", f":{sess['display']}", "--fb", f"{w}x{h}"],
-                    capture_output=True,
-                    timeout=3,
-                )
-            except Exception:
-                pass
-        return {"ok": True, "width": w, "height": h}
+        # Do not invoke `xrandr --fb` on Xvfb: shrinking Xvfb's framebuffer mid-poll triggers
+        # fatal `BadMatch (73 X_GetImage)` crashes in x11vnc, while noVNC `resize=scale` already
+        # scales smoothly to any window or fullscreen dimension.
+        return {"ok": True, "width": int(sess.get("width") or 1280), "height": int(sess.get("height") or 800)}
 
 
 UNATTENDED_FF_CONF = "/etc/apt/apt.conf.d/51unattended-upgrades-firefox"
