@@ -1945,7 +1945,60 @@ function renderSecurityAdminTab(d) {
       </div>
     </div>
 
-    <!-- 5. Fail2ban Jails & Auth Failures -->
+    <!-- 5. WebDAV HTTPS Network Drive Server -->
+    ${(() => {
+      const wd = d.webdav || {};
+      const wdUrl = `${window.location.origin}${wd.url_path || '/webdav/'}`;
+      const wdRunning = !!(wd.enabled && wd.active);
+      return `
+      <div class="sec-card" style="margin-bottom:14px">
+        <div class="sec-card-head">
+          <h3>🌐 ${escHtml(fwTri('WebDAV Server (HTTPS Network Drive)', 'Serveur WebDAV (Lecteur réseau HTTPS)', 'Servidor WebDAV (Unidad de red HTTPS)'))}</h3>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+            <span class="sec-pill ${wdRunning ? 'ok' : (wd.enabled ? 'warn' : '')}">
+              ${wdRunning
+                ? '● ' + escHtml(fwTri('Running', 'Actif', 'Activo'))
+                : (wd.enabled ? '⏳ ' + escHtml(fwTri('Enabled (Stopped)', 'Activé (Arrêté)', 'Activado (Detenido)')) : escHtml(fwTri('Disabled', 'Désactivé', 'Desactivado')))}
+            </span>
+            ${wd.read_only ? `<span class="sec-pill warn">👁️ ${escHtml(fwTri('Read-Only', 'Lecture seule', 'Solo lectura'))}</span>` : ''}
+            <span class="sec-pill ${wd.proxy_configured ? 'ok' : ''}">
+              Apache ${wd.proxy_configured ? '✓' : '—'}
+            </span>
+            <span class="sec-pill">🔑 ${Number(wd.app_passwords_total || 0)} ${escHtml(fwTri('app pass', 'mdp app', 'claves app'))}</span>
+          </div>
+        </div>
+        <div class="sec-cert-box" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <div>
+            <strong>${escHtml(fwTri('Endpoint URL:', 'URL WebDAV :', 'URL WebDAV:'))}</strong>
+            <code>${escHtml(wdUrl)}</code>
+            <small style="color:var(--win-muted);display:block;margin-top:2px">
+              ${escHtml(fwTri(
+                'Uses the exact same Samba users, Linux UID/GID permissions, group shares, quotas & Fail2ban protection. 2FA users authenticate via revocable App Passwords.',
+                'Utilise exactement les mêmes utilisateurs Samba, permissions Linux UID/GID, partages de groupes, quotas et protection Fail2ban. Les comptes 2FA utilisent des mots de passe d\'application révocables.',
+                'Usa los mismos usuarios Samba, permisos Linux UID/GID, carpetas de grupo, cuotas y Fail2ban. Usuarios con 2FA usan contraseñas de aplicación revocables.'
+              ))}
+            </small>
+          </div>
+          <button type="button" class="btn-win sec" style="padding:5px 10px;font-size:.78rem" onclick="secAdmCopyWebdavUrl(${escHtml(JSON.stringify(wdUrl))})">📋 ${escHtml(fwTri('Copy URL', 'Copier URL', 'Copiar URL'))}</button>
+        </div>
+        <form onsubmit="handleAdminForm(event, this)" class="act-stack" style="gap:10px">
+          <input type="hidden" name="sub_action" value="webdav_set">
+          <div class="sec-toggle-list">
+            ${swRow('webdav_enabled', !!wd.enabled,
+              fwTri('Enable WebDAV over HTTPS (/webdav/)', 'Activer WebDAV via HTTPS (/webdav/)', 'Activar WebDAV por HTTPS (/webdav/)'),
+              fwTri('Mounts /Home, /Public and /Groups on Windows, macOS, Linux & Mobile without extra firewall ports', 'Monte /Home, /Public et /Groups sur Windows, macOS, Linux et Mobile sans port supplémentaire', 'Monta /Home, /Public y /Groups en Windows, macOS, Linux y móvil sin puertos adicionales'))}
+            ${swRow('webdav_read_only', !!wd.read_only,
+              fwTri('Global Read-Only Mode', 'Mode lecture seule global', 'Modo solo lectura global'),
+              fwTri('Blocks uploads, edits, moves and deletions over WebDAV for all users', 'Bloque les ajouts, modifications, déplacements et suppressions via WebDAV', 'Bloquea subidas, ediciones, movimientos y borrados por WebDAV'))}
+          </div>
+          <div style="display:flex;justify-content:flex-end">
+            <button type="submit" class="btn-win">💾 ${escHtml(fwTri('Apply WebDAV Settings', 'Appliquer WebDAV', 'Aplicar WebDAV'))}</button>
+          </div>
+        </form>
+      </div>`;
+    })()}
+
+    <!-- 6. Fail2ban Jails & Auth Failures -->
     <div class="sec-card">
       <div class="sec-card-head">
         <h3>🛡️ ${escHtml(fwTri('Fail2ban Active Jails & Banned IPs', 'Fail2ban — Jails actives & IP bannies', 'Fail2ban — Jails activas e IPs baneadas'))}</h3>
@@ -1978,6 +2031,16 @@ function renderSecurityAdminTab(d) {
       </details>
     </div>`;
 }
+
+function secAdmCopyWebdavUrl(url) {
+  if (!url) return;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(url).then(() => {
+      showToast(fwTri('WebDAV URL copied!', 'URL WebDAV copiée !', '¡URL WebDAV copiada!'), 'ok');
+    }).catch(() => {});
+  }
+}
+window.secAdmCopyWebdavUrl = secAdmCopyWebdavUrl;
 
 
 

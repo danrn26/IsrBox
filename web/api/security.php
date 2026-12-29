@@ -34,6 +34,20 @@ switch ($action) {
         [$rc, $out] = call_mgr(['--api-sec-2fa-regen-codes', $curUser, $code], 20);
         break;
 
+    case 'webdav_status':
+        [$rc, $out] = call_mgr(['--api-webdav-status', $curUser], 20);
+        break;
+
+    case 'webdav_app_pass_create':
+        $label = trim((string)($_POST['label'] ?? 'WebDAV Device'));
+        [$rc, $out] = call_mgr(['--api-webdav-app-pass-create', $curUser, $label], 20);
+        break;
+
+    case 'webdav_app_pass_revoke':
+        $pid = (string)max(0, (int)($_POST['id'] ?? 0));
+        [$rc, $out] = call_mgr(['--api-webdav-app-pass-revoke', $curUser, $pid], 20);
+        break;
+
     default:
         api_json(['ok' => false, 'error' => 'Unknown security action.'], 400);
 }

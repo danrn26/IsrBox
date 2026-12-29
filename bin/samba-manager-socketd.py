@@ -25,6 +25,7 @@ MUTATING_CMDS = {
     "--api-pdf-install",
     "--api-sec-set-settings", "--api-sec-apply-hardening", "--api-sec-letsencrypt",
     "--api-sec-f2b-unban", "--api-sec-2fa-admin-reset",
+    "--api-webdav-set",
 }
 
 MUTATE_LOCK = threading.Lock()
@@ -85,6 +86,13 @@ def main():
             fm.ensure_firefox_unattended_upgrades()
             fm.apply_firefox_policies()
             fm.start_watchdog()
+        except Exception:
+            pass
+        try:
+            import webdav_manager as wm
+            wm.ensure_systemd_unit()
+            if wm.load_config().get("enabled") and not wm.check_apache_proxy_configured():
+                wm.ensure_apache_proxy()
         except Exception:
             pass
 

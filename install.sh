@@ -80,7 +80,7 @@ groupadd -f smbusers
 chown -R root:root "${APP_BASE}/bin"
 chown -R www-data:www-data "${APP_BASE}/web"
 chown root:www-data "${APP_BASE}/tmp"
-for pyf in samba-manager-db.py samba-manager-socketd.py firefox_manager.py pdf_manager.py security_manager.py mail_helper.py epub_helper.py; do
+for pyf in samba-manager-db.py samba-manager-socketd.py firefox_manager.py pdf_manager.py security_manager.py mail_helper.py epub_helper.py webdav_manager.py webdav_server.py; do
   [[ -f "${APP_BASE}/bin/${pyf}" ]] && chmod 750 "${APP_BASE}/bin/${pyf}"
 done
 for shf in smb-dfree.sh samba-manager publish-release.sh; do
@@ -184,6 +184,15 @@ cat <<VHOST > /etc/apache2/sites-available/samba-manager.conf
     ProxyPass /firefox-vnc/ http://127.0.0.1:6080/
     ProxyPassReverse /firefox-vnc/ http://127.0.0.1:6080/
     # End IsrBox Firefox noVNC Proxy
+    # IsrBox WebDAV Proxy v1
+    <Location /webdav>
+        LimitRequestBody 0
+        RequestHeader set X-Forwarded-Proto "https"
+    </Location>
+    ProxyPass /webdav/ http://127.0.0.1:8089/webdav/ flushpackets=on timeout=3600
+    ProxyPassReverse /webdav/ http://127.0.0.1:8089/webdav/
+    ProxyPassMatch ^/webdav$ http://127.0.0.1:8089/webdav/ flushpackets=on timeout=3600
+    # End IsrBox WebDAV Proxy
     ErrorLog \${APACHE_LOG_DIR}/samba-manager-error.log
     CustomLog \${APACHE_LOG_DIR}/samba-manager-access.log combined
 </VirtualHost>
@@ -206,6 +215,23 @@ WorkingDirectory=${APP_BASE}/bin
 ExecStart=/usr/bin/python3 ${APP_BASE}/bin/samba-manager-socketd.py
 Restart=always
 RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+cat <<UNIT > /etc/systemd/system/isrbox-webdav.service
+[Unit]
+Description=IsrBox Native WebDAV Server (Samba Users & Permissions)
+After=network.target mariadb.service smbd.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=${APP_BASE}/bin
+ExecStart=/usr/bin/python3 ${APP_BASE}/bin/webdav_server.py
+Restart=on-failure
+RestartSec=3
 
 [Install]
 WantedBy=multi-user.target

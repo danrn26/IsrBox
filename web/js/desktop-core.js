@@ -772,6 +772,7 @@ function openSettingsWindow() {
   renderDetailedQuotas(meta.bodyEl.querySelector('.settings-quota-details'));
   renderUserWireGuardBox(meta.bodyEl.querySelector('.settings-wg-box'));
   renderUser2faBox(meta.bodyEl.querySelector('.settings-2fa-box'));
+  renderUserWebdavBox(meta.bodyEl.querySelector('.settings-webdav-box'));
   return meta;
 }
 
@@ -2707,6 +2708,8 @@ async function renderUser2faBox(container) {
           if (!r.ok) { showToast(r.error || 'Error', 'err'); return; }
           showToast(secT('2FA disabled.', '2FA désactivée.', '2FA desactivada.'), 'ok');
           renderUser2faBox(container);
+          const wdb = container.closest('.admin-pad')?.querySelector('.settings-webdav-box');
+          if (wdb) renderUserWebdavBox(wdb);
         });
       };
       return;
@@ -2749,6 +2752,8 @@ async function renderUser2faBox(container) {
         const cnf = await secApiCall('2fa_confirm', { code });
         if (!cnf.ok) { showToast(cnf.error || 'Invalid code', 'err'); return; }
         renderRecoveryCodesCard(container, cnf.recovery_codes || []);
+        const wdb = container.closest('.admin-pad')?.querySelector('.settings-webdav-box');
+        if (wdb) renderUserWebdavBox(wdb);
       };
       area.querySelector('.tfa-verify-inp').focus();
     };
@@ -2757,6 +2762,140 @@ async function renderUser2faBox(container) {
   }
 }
 window.renderUser2faBox = renderUser2faBox;
+
+async function renderUserWebdavBox(container, justCreated = null) {
+  if (!container) return;
+  container.innerHTML = `<small style="color:var(--win-muted)">⏳ ${escHtml(secT('Loading WebDAV status...', 'Chargement du statut WebDAV...', 'Cargando estado WebDAV...'))}</small>`;
+  try {
+    const st = await secApiCall('webdav_status');
+    if (!st.ok) {
+      container.innerHTML = `<small style="color:var(--danger)">${escHtml(st.error || 'Error')}</small>`;
+      return;
+    }
+    const baseUrl = `${window.location.origin}${st.url_path || '/webdav/'}`;
+    const davsUrl = baseUrl.replace(/^https:/i, 'davs:').replace(/^http:/i, 'dav:');
+    const running = !!(st.enabled && st.active);
+    const list = Array.isArray(st.app_passwords) ? st.app_passwords : [];
+
+    const statusBadge = running
+      ? `<span class="tag" style="background:rgba(22,163,74,0.2);color:#16a34a;font-weight:700">✅ ${escHtml(secT('WebDAV Active', 'WebDAV Actif', 'WebDAV Activo'))}</span>`
+      : (st.enabled
+        ? `<span class="tag" style="background:rgba(245,158,11,0.2);color:#f59e0b;font-weight:700">⏳ ${escHtml(secT('Starting / Stopped', 'Activé (Arrêté)', 'Activado (Detenido)'))}</span>`
+        : `<span class="tag" style="background:var(--win-layer);color:var(--win-muted)">⏸️ ${escHtml(secT('Disabled by administrator', 'Désactivé par l\'administrateur', 'Desactivado por el administrador'))}</span>`);
+
+    const roBadge = st.read_only
+      ? `<span class="tag" style="background:rgba(245,158,11,0.2);color:#f59e0b;font-weight:700">👁️ ${escHtml(secT('Read-Only', 'Lecture seule', 'Solo lectura'))}</span>`
+      : '';
+
+    const tfaNotice = st.user_has_2fa
+      ? `<div style="padding:8px 10px;border-radius:7px;background:rgba(245,158,11,0.14);border:1px solid #f59e0b;color:#f59e0b;font-size:.8rem">🔐 ${escHtml(secT(
+          '2FA is active on your account: your regular Samba password is blocked on WebDAV. Create a dedicated App Password below for each device.',
+          'La 2FA est active sur votre compte : votre mot de passe Samba habituel est bloqué sur WebDAV. Créez un mot de passe d\'application dédié ci-dessous pour chaque appareil.',
+          '2FA está activa en tu cuenta: tu contraseña Samba normal está bloqueada en WebDAV. Crea una contraseña de aplicación abajo para cada dispositivo.'
+        ))}</div>`
+      : `<small style="color:var(--win-muted)">${escHtml(secT(
+          'Sign in with your Samba username and password, or generate a revocable App Password below for extra safety on mobile/shared devices.',
+          'Connectez-vous avec votre identifiant et mot de passe Samba, ou générez un mot de passe d\'application révocable ci-dessous pour vos appareils.',
+          'Inicia sesión con tu usuario y contraseña Samba, o genera una contraseña de aplicación revocable abajo para tus dispositivos.'
+        ))}</small>`;
+
+    const createdBanner = (justCreated && justCreated.password)
+      ? `<div style="padding:10px;border-radius:8px;border:1px solid var(--ok);background:rgba(22,163,74,0.12);display:flex;flex-direction:column;gap:8px">
+           <strong style="color:var(--ok)">🔑 ${escHtml(secT('App Password created — copy it now, it will not be shown again:', 'Mot de passe d\'application créé — copiez-le maintenant, il ne sera plus affiché :', 'Contraseña de aplicación creada — cópiala ahora, no volverá a mostrarse:'))}</strong>
+           <div class="act-row" style="gap:8px;flex-wrap:wrap">
+             <span class="tag">${escHtml(justCreated.label || 'WebDAV')}</span>
+             <code style="padding:6px 10px;border-radius:6px;background:var(--input-bg);border:1px solid var(--win-border);font-size:.92rem;font-weight:700;letter-spacing:.06em">${escHtml(justCreated.password)}</code>
+             <button type="button" class="btn-win sec wd-copy-new-pass">📋 ${escHtml(secT('Copy', 'Copier', 'Copiar'))}</button>
+           </div>
+         </div>`
+      : '';
+
+    const rows = list.map(p => `
+      <tr>
+        <td><strong>🔑 ${escHtml(p.label || 'WebDAV')}</strong></td>
+        <td><small style="color:var(--win-muted)">${escHtml(p.created_at || '—')}</small></td>
+        <td><small style="color:var(--win-muted)">${escHtml(p.last_used_at || secT('Never', 'Jamais', 'Nunca'))}</small></td>
+        <td style="text-align:right">
+          <button type="button" class="btn-win danger wd-revoke-btn" data-id="${Number(p.id)}" style="padding:4px 9px;font-size:.74rem">🗑️ ${escHtml(secT('Revoke', 'Révoquer', 'Revocar'))}</button>
+        </td>
+      </tr>`).join('')
+      || `<tr><td colspan="4" style="text-align:center;color:var(--win-muted);font-size:.8rem">${escHtml(secT('No App Passwords created yet.', 'Aucun mot de passe d\'application créé.', 'Sin contraseñas de aplicación creadas.'))}</td></tr>`;
+
+    container.innerHTML = `
+      <div class="act-stack" style="gap:10px">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">${statusBadge}${roBadge}</div>
+          <div class="act-row" style="gap:6px;flex-wrap:wrap">
+            <code style="padding:4px 8px;border-radius:6px;background:var(--input-bg);border:1px solid var(--win-border);font-size:.82rem">${escHtml(baseUrl)}</code>
+            <button type="button" class="btn-win sec wd-copy-url" style="padding:4px 9px;font-size:.76rem">📋 ${escHtml(secT('Copy URL', 'Copier URL', 'Copiar URL'))}</button>
+          </div>
+        </div>
+        ${tfaNotice}
+        ${createdBanner}
+        <details style="border:1px solid var(--win-border);border-radius:8px;padding:8px 10px;background:var(--win-layer)">
+          <summary style="cursor:pointer;font-weight:600;font-size:.82rem">📖 ${escHtml(secT('How to mount as a network drive (Windows / macOS / Linux / Mobile)', 'Comment monter en lecteur réseau (Windows / macOS / Linux / Mobile)', 'Cómo montar como unidad de red (Windows / macOS / Linux / Móvil)'))}</summary>
+          <div style="margin-top:8px;display:flex;flex-direction:column;gap:6px;font-size:.8rem;color:var(--win-text)">
+            <div><strong>📂 ${escHtml(secT('Available folders:', 'Dossiers disponibles :', 'Carpetas disponibles:'))}</strong> <code>/Home/</code>, <code>/Public/</code>, <code>/Groups/&lt;groupe&gt;/</code></div>
+            <div><strong>🪟 Windows :</strong> ${escHtml(secT('File Explorer → Map network drive → paste', 'Explorateur → Connecter un lecteur réseau → coller', 'Explorador → Conectar unidad de red → pegar'))} <code>${escHtml(baseUrl)}</code> (${escHtml(secT('check "Connect using different credentials"', 'cocher « Se connecter à l\'aide d\'informations d\'identification différentes »', 'marcar "Conectar con otras credenciales"'))})</div>
+            <div><strong>🍎 macOS :</strong> ${escHtml(secT('Finder → Go → Connect to Server (⌘K) →', 'Finder → Aller → Se connecter au serveur (⌘K) →', 'Finder → Ir → Conectarse al servidor (⌘K) →'))} <code>${escHtml(baseUrl)}</code></div>
+            <div><strong>🐧 Linux :</strong> ${escHtml(secT('Files (Nautilus / Dolphin) →', 'Fichiers (Nautilus / Dolphin) →', 'Archivos (Nautilus / Dolphin) →'))} <code>${escHtml(davsUrl)}</code></div>
+            <div><strong>📱 Android / iOS :</strong> ${escHtml(secT('Solid Explorer, CX File Explorer, Owlfiles or macOS/iOS Files with URL', 'Solid Explorer, CX File Explorer, Owlfiles ou Fichiers avec l\'URL', 'Solid Explorer, CX File Explorer, Owlfiles o Archivos con la URL'))} <code>${escHtml(baseUrl)}</code></div>
+          </div>
+        </details>
+        <div style="border:1px solid var(--win-border);border-radius:8px;padding:10px;background:var(--win-layer)">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px">
+            <strong style="font-size:.84rem">🔑 ${escHtml(secT('WebDAV App Passwords', 'Mots de passe d\'application WebDAV', 'Contraseñas de aplicación WebDAV'))}</strong>
+            <form class="act-row wd-create-form" style="gap:6px;flex-wrap:wrap">
+              <input type="text" class="wd-label-inp" maxlength="60" placeholder="${escHtml(secT('Device name (e.g. MacBook, iPhone)', 'Nom d\'appareil (ex: PC Portable, iPhone)', 'Nombre del dispositivo (ej: Portátil, iPhone)'))}" style="width:220px">
+              <button type="submit" class="btn-win" style="padding:5px 10px;font-size:.78rem">+ ${escHtml(secT('Generate', 'Générer', 'Generar'))}</button>
+            </form>
+          </div>
+          <table class="win-table">
+            <thead>
+              <tr>
+                <th>${escHtml(secT('Device / Label', 'Appareil / Libellé', 'Dispositivo / Etiqueta'))}</th>
+                <th>${escHtml(secT('Created', 'Créé le', 'Creado'))}</th>
+                <th>${escHtml(secT('Last used', 'Dernier accès', 'Último uso'))}</th>
+                <th style="text-align:right">Action</th>
+              </tr>
+            </thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+      </div>`;
+
+    const cpUrl = container.querySelector('.wd-copy-url');
+    if (cpUrl) cpUrl.onclick = () => navigator.clipboard?.writeText(baseUrl).then(() => showToast(secT('WebDAV URL copied!', 'URL WebDAV copiée !', '¡URL WebDAV copiada!'), 'ok'));
+    const cpPass = container.querySelector('.wd-copy-new-pass');
+    if (cpPass && justCreated && justCreated.password) {
+      cpPass.onclick = () => navigator.clipboard?.writeText(justCreated.password).then(() => showToast(secT('App Password copied!', 'Mot de passe d\'application copié !', '¡Contraseña copiada!'), 'ok'));
+    }
+    const cf = container.querySelector('.wd-create-form');
+    if (cf) {
+      cf.onsubmit = async (e) => {
+        e.preventDefault();
+        const lbl = (container.querySelector('.wd-label-inp')?.value || '').trim() || 'WebDAV Device';
+        const r = await secApiCall('webdav_app_pass_create', { label: lbl });
+        if (!r.ok) { showToast(r.error || 'Error', 'err'); return; }
+        showToast(secT('App Password generated!', 'Mot de passe d\'application généré !', '¡Contraseña generada!'), 'ok');
+        renderUserWebdavBox(container, { label: r.label, password: r.password });
+      };
+    }
+    container.querySelectorAll('.wd-revoke-btn').forEach(btn => {
+      btn.onclick = async () => {
+        const pid = btn.getAttribute('data-id');
+        if (!pid) return;
+        const r = await secApiCall('webdav_app_pass_revoke', { id: pid });
+        if (!r.ok) { showToast(r.error || 'Error', 'err'); return; }
+        showToast(secT('App Password revoked.', 'Mot de passe d\'application révoqué.', 'Contraseña revocada.'), 'ok');
+        renderUserWebdavBox(container);
+      };
+    });
+  } catch (e) {
+    container.innerHTML = `<small style="color:var(--danger)">${escHtml(String(e))}</small>`;
+  }
+}
+window.renderUserWebdavBox = renderUserWebdavBox;
 
 // Client-side web session inactivity auto-logout monitor + mandatory 2FA prompt
 (function initSecuritySessionGuards() {

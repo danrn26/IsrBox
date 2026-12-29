@@ -574,6 +574,13 @@ if ($sub === 'add_user') {
         [$rc, $msg] = call_mgr(['--api-sec-2fa-admin-reset', $u], 20);
         $okMsg = "2FA reset for {$u} / 2FA réinitialisée pour {$u}.";
     }
+} elseif ($sub === 'webdav_set') {
+    $en = !empty($_POST['webdav_enabled']) ? '1' : '0';
+    $ro = !empty($_POST['webdav_read_only']) ? '1' : '0';
+    [$rc, $msg] = call_mgr(['--api-webdav-set', $en, $ro], 45);
+    $okMsg = $en === '1'
+        ? 'WebDAV enabled & Apache proxy configured / WebDAV activé et proxy Apache configuré.'
+        : 'WebDAV disabled / WebDAV désactivé.';
 }
 
 $statusObj = null;

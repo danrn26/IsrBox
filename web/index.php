@@ -952,6 +952,11 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
     </div>
 
     <div class="settings-section" style="margin-top:14px">
+      <h4>🌐 <span data-i18n="set_webdav_title">Accès WebDAV (Lecteur réseau HTTPS &amp; Mots de passe d'application)</span></h4>
+      <div class="settings-webdav-box"><small style="color:var(--win-muted)">...</small></div>
+    </div>
+
+    <div class="settings-section" style="margin-top:14px">
       <h4>📊 <span data-i18n="set_quota_title">Détail de mes quotas &amp; espaces réseau</span></h4>
       <div class="settings-quota-details"></div>
     </div>

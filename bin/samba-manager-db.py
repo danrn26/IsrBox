@@ -139,6 +139,7 @@ def api_do_update(conn):
     for pyf in (
         "samba-manager-db.py", "samba-manager-socketd.py", "firefox_manager.py",
         "pdf_manager.py", "security_manager.py", "mail_helper.py", "epub_helper.py",
+        "webdav_manager.py", "webdav_server.py",
     ):
         fp = os.path.join(BIN_DIR, pyf)
         if os.path.isfile(fp):
@@ -147,6 +148,11 @@ def api_do_update(conn):
         fp = os.path.join(BIN_DIR, shf)
         if os.path.isfile(fp):
             os.chmod(fp, 0o755)
+    try:
+        if run(["systemctl", "is-active", "isrbox-webdav.service"]).stdout.strip() == "active":
+            run(["systemctl", "restart", "isrbox-webdav.service"])
+    except Exception:
+        pass
 
     new_v = get_local_version()
     log_audit(conn, "UPDATE", f"v{new_v}", f"Updated from {repo}")
@@ -714,6 +720,17 @@ def ensure_schema(conn, force=False):
                 recovery_hashes TEXT,
                 last_step BIGINT NOT NULL DEFAULT 0,
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS webdav_app_passwords (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                username VARCHAR(64) NOT NULL,
+                label VARCHAR(80) NOT NULL,
+                token_hash VARCHAR(255) NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                last_used_at TIMESTAMP NULL DEFAULT NULL,
+                INDEX idx_wdap_user (username)
             ) ENGINE=InnoDB
         """)
         defaults = {
@@ -2894,8 +2911,42 @@ def api_status(conn):
         "monitoring": get_system_monitoring(conn=conn),
         "firewall": _fw_list_rules(conn),
         "firefox": _get_firefox_admin_overview(conn, [u["name"] for u in users]),
-        "security": _get_security_admin_overview(conn, [u["name"] for u in users])
+        "security": _get_security_admin_overview(conn, [u["name"] for u in users]),
+        "webdav": _get_webdav_admin_overview(conn)
     }
+
+def _get_webdav_mod():
+    if BIN_DIR not in sys.path:
+        sys.path.insert(0, BIN_DIR)
+    import webdav_manager as wm
+    return wm
+
+def _hash_webdav_app_password(raw_pw):
+    import hashlib
+    salt = os.urandom(16)
+    dk = hashlib.pbkdf2_hmac("sha256", raw_pw.encode("utf-8"), salt, 120000, dklen=32)
+    return f"pbkdf2${salt.hex()}${dk.hex()}"
+
+def _generate_webdav_app_password():
+    import secrets
+    alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
+    parts = ["".join(secrets.choice(alphabet) for _ in range(5)) for _ in range(4)]
+    return "-".join(parts)
+
+def _get_webdav_admin_overview(conn):
+    try:
+        wm = _get_webdav_mod()
+        st = wm.get_webdav_status()
+    except Exception:
+        st = {"enabled": False, "read_only": False, "active": False, "proxy_configured": False, "port": 8089, "url_path": "/webdav/"}
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) AS c FROM webdav_app_passwords")
+            row = cur.fetchone()
+            st["app_passwords_total"] = int((row or {}).get("c", 0))
+    except Exception:
+        st["app_passwords_total"] = 0
+    return st
 
 def dispatch_command(argv, conn):
     cmd = argv[1] if len(argv) > 1 else ""
@@ -3080,6 +3131,10 @@ def dispatch_command(argv, conn):
                     (json.dumps(hashes), step, u)
                 )
             log_audit(conn, "2FA_ENABLED", u, "TOTP 2FA enabled")
+            try:
+                _get_webdav_mod().touch_auth_epoch()
+            except Exception:
+                pass
             return json.dumps({"ok": True, "enabled": True, "recovery_codes": plain_codes})
         elif cmd == "--api-sec-2fa-verify":
             u, code = argv[2], argv[3]
@@ -3199,8 +3254,62 @@ def dispatch_command(argv, conn):
             log_audit(conn, "FAIL2BAN_UNBAN", argv[3], f"Unbanned from {argv[2]}")
             return json.dumps(res)
         raise RuntimeError(f"Unknown security command: {cmd}")
+    elif cmd.startswith("--api-webdav-"):
+        wm = _get_webdav_mod()
+        if cmd == "--api-webdav-status":
+            u = argv[2] if len(argv) > 2 else ""
+            st = wm.get_webdav_status()
+            row_2fa = _get_user_2fa_row(conn, u) if u else None
+            st["user_has_2fa"] = bool(row_2fa and row_2fa.get("enabled"))
+            if u:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT id, label, DATE_FORMAT(created_at, '%%Y-%%m-%%d %%H:%%i') AS created_at, "
+                        "DATE_FORMAT(last_used_at, '%%Y-%%m-%%d %%H:%%i') AS last_used_at "
+                        "FROM webdav_app_passwords WHERE username=%s ORDER BY id DESC",
+                        (u,),
+                    )
+                    st["app_passwords"] = cur.fetchall()
+            else:
+                st["app_passwords"] = []
+            return json.dumps({"ok": True, **st})
+        elif cmd == "--api-webdav-set":
+            en = (argv[2] == "1") if len(argv) > 2 else False
+            ro = (argv[3] == "1") if len(argv) > 3 else False
+            st = wm.apply_webdav_settings(enabled=en, read_only=ro)
+            log_audit(conn, "WEBDAV_CONFIG", "system", f"enabled={en} read_only={ro}")
+            return json.dumps({"ok": True, **st})
+        elif cmd == "--api-webdav-app-pass-create":
+            u = argv[2]
+            lbl = re.sub(r"[\r\n\x00]", "", (argv[3] if len(argv) > 3 else "")).strip()[:80] or "WebDAV Device"
+            with conn.cursor() as cur:
+                cur.execute("SELECT COUNT(*) AS c FROM webdav_app_passwords WHERE username=%s", (u,))
+                if int((cur.fetchone() or {}).get("c", 0)) >= 20:
+                    return json.dumps({"ok": False, "error": "Maximum 20 App Passwords per user reached."})
+                plain = _generate_webdav_app_password()
+                thash = _hash_webdav_app_password(plain)
+                cur.execute(
+                    "INSERT INTO webdav_app_passwords (username, label, token_hash) VALUES (%s, %s, %s)",
+                    (u, lbl, thash),
+                )
+                new_id = cur.lastrowid
+            log_audit(conn, "WEBDAV_APPPASS_ADD", u, f"Created App Password '{lbl}'")
+            return json.dumps({"ok": True, "id": new_id, "label": lbl, "password": plain})
+        elif cmd == "--api-webdav-app-pass-revoke":
+            u = argv[2]
+            pid = int(argv[3])
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM webdav_app_passwords WHERE id=%s AND username=%s", (pid, u))
+            wm.touch_auth_epoch()
+            log_audit(conn, "WEBDAV_APPPASS_DEL", u, f"Revoked App Password #{pid}")
+            return json.dumps({"ok": True})
+        raise RuntimeError(f"Unknown WebDAV command: {cmd}")
     elif cmd == "--api-user-passwd":
         api_user_change_own_password(conn, argv[2], argv[3], argv[4])
+        try:
+            _get_webdav_mod().touch_auth_epoch()
+        except Exception:
+            pass
         return "OK"
     elif cmd == "--api-files-list":
         return json.dumps(api_files_list(conn, argv[2], argv[3], argv[4]))
@@ -3676,6 +3785,10 @@ def dispatch_command(argv, conn):
         u = re.sub(r"[^a-zA-Z0-9._-]", "", argv[2])
         p = argv[3]
         run(["smbpasswd", "-s", u], input_text=f"{p}\n{p}\n")
+        try:
+            _get_webdav_mod().touch_auth_epoch()
+        except Exception:
+            pass
         log_audit(conn, "PASSWD", u, "Password updated by admin")
         return "OK"
     elif cmd == "--api-user-quota":
@@ -3704,6 +3817,17 @@ def dispatch_command(argv, conn):
         set_user_quota(u, 0, data_dir)
         if del_d and os.path.isdir(f"{data_dir}/users/{u}"):
             shutil.rmtree(f"{data_dir}/users/{u}", ignore_errors=True)
+        try:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM webdav_app_passwords WHERE username=%s", (u,))
+                cur.execute("DELETE FROM user_2fa WHERE username=%s", (u,))
+            conn.commit()
+        except Exception:
+            pass
+        try:
+            _get_webdav_mod().touch_auth_epoch()
+        except Exception:
+            pass
         run(["systemctl", "restart", "smbd", "nmbd"])
         sync_system_to_db(conn)
         log_audit(conn, "DEL_USER", u, f"Delete folder={del_d}")
