@@ -128,7 +128,8 @@ def _normalize_dav_subpath(raw_path):
     """Strip /webdav prefix, decode percent-encoding, and reject path traversal."""
     parsed = urllib.parse.urlsplit(raw_path or "/")
     decoded = urllib.parse.unquote(parsed.path or "/")
-    if decoded == WEBDAV_PREFIX or decoded == WEBDAV_PREFIX + "/":
+    decoded = re.sub(r"/{2,}", "/", decoded)
+    if decoded in (WEBDAV_PREFIX, WEBDAV_PREFIX + "/", WEBDAV_PREFIX + WEBDAV_PREFIX, WEBDAV_PREFIX + WEBDAV_PREFIX + "/"):
         sub = ""
     elif decoded.startswith(WEBDAV_PREFIX + "/"):
         sub = decoded[len(WEBDAV_PREFIX) + 1:]

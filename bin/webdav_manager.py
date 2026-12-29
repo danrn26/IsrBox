@@ -18,7 +18,7 @@ WEBDAV_PORT = 8089
 WEBDAV_UNIT = "/etc/systemd/system/isrbox-webdav.service"
 WEBDAV_SERVICE = "isrbox-webdav.service"
 
-APACHE_PROXY_MARKER = "# IsrBox WebDAV Proxy v2"
+APACHE_PROXY_MARKER = "# IsrBox WebDAV Proxy v3"
 APACHE_PROXY_BLOCK = f"""    {APACHE_PROXY_MARKER}
     <Location /webdav>
         LimitRequestBody 0
@@ -26,7 +26,7 @@ APACHE_PROXY_BLOCK = f"""    {APACHE_PROXY_MARKER}
     </Location>
     ProxyPass /webdav/ http://127.0.0.1:{WEBDAV_PORT}/webdav/ flushpackets=on timeout=3600 disablereuse=On
     ProxyPassReverse /webdav/ http://127.0.0.1:{WEBDAV_PORT}/webdav/
-    ProxyPassMatch ^/webdav$ http://127.0.0.1:{WEBDAV_PORT}/webdav/ flushpackets=on timeout=3600 disablereuse=On
+    ProxyPassMatch ^(/webdav)$ http://127.0.0.1:{WEBDAV_PORT}$1/ flushpackets=on timeout=3600 disablereuse=On
     # End IsrBox WebDAV Proxy"""
 
 DEFAULT_CONFIG = {
@@ -301,6 +301,7 @@ def diagnose_webdav():
     direct_pf = _probe_http("127.0.0.1", WEBDAV_PORT, "PROPFIND", "/webdav/", use_tls=False)
     apache_opt = _probe_http("127.0.0.1", web_port, "OPTIONS", "/webdav/", use_tls=True)
     apache_pf = _probe_http("127.0.0.1", web_port, "PROPFIND", "/webdav/", use_tls=True)
+    apache_pf_ns = _probe_http("127.0.0.1", web_port, "PROPFIND", "/webdav", use_tls=True)
     apache_root_opt = _probe_http("127.0.0.1", web_port, "OPTIONS", "/", use_tls=True)
 
     cfg_test = ""
@@ -340,6 +341,7 @@ def diagnose_webdav():
         "direct_propfind": direct_pf,
         "apache_options": apache_opt,
         "apache_propfind": apache_pf,
+        "apache_propfind_noslash": apache_pf_ns,
         "apache_root_options": apache_root_opt,
         "apache_configtest": cfg_test,
         "journal_tail": journal,
