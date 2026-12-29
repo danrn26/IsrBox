@@ -3351,9 +3351,11 @@ def dispatch_command(argv, conn):
                 return json.dumps({"ok": False, "error": "Collabora Office is not enabled or installed. Enable it in Admin -> Office."})
             if not st.get("coolwsd_active") or not st.get("wopi_active"):
                 return json.dumps({"ok": False, "error": "Collabora Office service is not running. Check Admin -> Office -> Diagnose."})
-            info, full_path, norm_rel = resolve_safe_path(conn, u, share_key, rel_path)
-            if not os.path.isfile(full_path) or os.path.islink(full_path):
+            info, base_real, full_path = resolve_safe_path(conn, u, share_key, rel_path)
+            raw_target = os.path.normpath(os.path.join(base_real, (rel_path or "").strip().lstrip("/")))
+            if os.path.islink(raw_target) or os.path.islink(full_path) or not os.path.isfile(full_path):
                 return json.dumps({"ok": False, "error": "File not found."})
+            norm_rel = "" if full_path == base_real else os.path.relpath(full_path, base_real).replace(os.sep, "/")
             def _chk_read():
                 with open(full_path, "rb"):
                     pass
@@ -3398,9 +3400,10 @@ def dispatch_command(argv, conn):
                 clean_base = f"{defaults[doc_type]}_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}"
             if not clean_base.lower().endswith("." + doc_type):
                 clean_base = f"{clean_base}.{doc_type}"
-            info, parent_dir, norm_parent = resolve_safe_path(conn, u, share_key, parent_rel)
+            info, base_real, parent_dir = resolve_safe_path(conn, u, share_key, parent_rel)
             if not os.path.isdir(parent_dir):
                 raise RuntimeError("Target folder does not exist.")
+            norm_parent = "" if parent_dir == base_real else os.path.relpath(parent_dir, base_real).replace(os.sep, "/")
             target_path = os.path.join(parent_dir, clean_base)
             if os.path.exists(target_path):
                 stem = clean_base[: -(len(doc_type) + 1)]

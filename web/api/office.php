@@ -9,14 +9,34 @@ $curUser = $auth['user'];
 
 $action = trim((string)($_POST['action'] ?? ''));
 
+function office_clean_share(string $s): string {
+    $s = trim(str_replace("\0", '', $s));
+    if ($s === '' || !preg_match('/^[a-zA-Z0-9:._-]+$/', $s)) {
+        return 'home';
+    }
+    return $s;
+}
+
+function office_clean_rel(string $p): string {
+    $p = str_replace(["\0", '\\'], ['', '/'], trim($p));
+    $p = ltrim($p, '/');
+    $parts = array_filter(explode('/', $p), static fn($seg) => $seg !== '' && $seg !== '.');
+    foreach ($parts as $seg) {
+        if ($seg === '..') {
+            api_json(['ok' => false, 'error' => 'Invalid relative path.'], 400);
+        }
+    }
+    return implode('/', $parts);
+}
+
 switch ($action) {
     case 'status':
         [$rc, $out] = call_mgr(['--api-office-status'], 15);
         break;
 
     case 'open':
-        $share = sanitize_share((string)($_POST['share'] ?? 'home'));
-        $rel = sanitize_rel_path((string)($_POST['rel'] ?? ''));
+        $share = office_clean_share((string)($_POST['share'] ?? 'home'));
+        $rel = office_clean_rel((string)($_POST['rel'] ?? ''));
         $lang = strtolower(trim((string)($_POST['lang'] ?? 'fr')));
         if (!in_array($lang, ['fr', 'en', 'es'], true)) {
             $lang = 'fr';
@@ -28,10 +48,10 @@ switch ($action) {
         break;
 
     case 'create':
-        $share = sanitize_share((string)($_POST['share'] ?? 'home'));
-        $parent = sanitize_rel_path((string)($_POST['parent'] ?? ''));
+        $share = office_clean_share((string)($_POST['share'] ?? 'home'));
+        $parent = office_clean_rel((string)($_POST['parent'] ?? ''));
         $docType = strtolower(trim((string)($_POST['doc_type'] ?? 'docx')));
-        $name = trim((string)($_POST['name'] ?? ''));
+        $name = trim(str_replace("\0", '', (string)($_POST['name'] ?? '')));
         if (!in_array($docType, ['docx', 'xlsx', 'pptx'], true)) {
             api_json(['ok' => false, 'error' => 'Unsupported document type.'], 400);
         }

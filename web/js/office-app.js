@@ -33,7 +33,12 @@
     fd.append('action', action);
     for (const [k, v] of Object.entries(fields)) fd.append(k, String(v ?? ''));
     const r = await fetch('/api/office.php', { method: 'POST', body: fd });
-    return await r.json();
+    const txt = await r.text();
+    try {
+      return JSON.parse(txt);
+    } catch (_) {
+      return { ok: false, error: `HTTP ${r.status}: ${txt.slice(0, 180) || 'Empty response from /api/office.php'}` };
+    }
   }
 
   function getAvailableShares() {
@@ -226,11 +231,11 @@
           </div>
         </div>
         <div class="off-stage" style="position:relative;flex:1;min-height:0;background:var(--win-card)">
-          <div class="off-loading" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center">
+          <div class="off-loading" style="position:absolute;inset:0;z-index:2;background:var(--win-card);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center">
             <div style="font-size:2rem">⏳</div>
             <div class="off-loading-msg" style="font-size:.9rem;color:var(--win-muted)">${escHtml(offTri('Opening in Collabora Online...', 'Ouverture dans Collabora Online...', 'Abriendo en Collabora Online...'))}</div>
           </div>
-          <iframe name="${frameName}" class="off-iframe" style="display:none;width:100%;height:100%;border:0;background:#fff" allow="clipboard-read; clipboard-write; fullscreen"></iframe>
+          <iframe name="${frameName}" class="off-iframe" style="display:block;opacity:0;width:100%;height:100%;border:0;background:#fff;transition:opacity .15s ease" allow="clipboard-read; clipboard-write; fullscreen"></iframe>
         </div>
       </div>`;
 
@@ -251,7 +256,7 @@
 
     const loadDoc = async () => {
       loading.style.display = 'flex';
-      iframe.style.display = 'none';
+      iframe.style.opacity = '0';
       loadMsg.style.color = 'var(--win-muted)';
       loadMsg.textContent = offTri('Opening in Collabora Online...', 'Ouverture dans Collabora Online...', 'Abriendo en Collabora Online...');
       try {
@@ -290,7 +295,7 @@
         document.body.appendChild(form);
         iframe.onload = () => {
           loading.style.display = 'none';
-          iframe.style.display = 'block';
+          iframe.style.opacity = '1';
         };
         form.submit();
         setTimeout(() => form.remove(), 2000);

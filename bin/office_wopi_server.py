@@ -70,7 +70,11 @@ class DefaultWopiBackend:
         conn = db.get_db()
         try:
             db.ensure_schema(conn)
-            info, full_path, norm_rel = db.resolve_safe_path(conn, username, share_key, rel_path)
+            info, base_real, full_path = db.resolve_safe_path(conn, username, share_key, rel_path)
+            raw_target = os.path.normpath(os.path.join(base_real, (rel_path or "").strip().lstrip("/")))
+            if os.path.islink(raw_target) or os.path.islink(full_path):
+                raise PermissionError("Refusing symlink.")
+            norm_rel = "" if full_path == base_real else os.path.relpath(full_path, base_real).replace(os.sep, "/")
             return info, full_path, norm_rel
         finally:
             conn.close()
