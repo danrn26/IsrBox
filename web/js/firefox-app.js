@@ -105,6 +105,7 @@
           </div>
           <div class="win-cmd-group">
             <button type="button" class="cmd-btn ff-btn-dl" title="${escHtml(ffT('Open Downloads folder in Explorer', 'Ouvrir le dossier Téléchargements dans Explorateur', 'Abrir carpeta Descargas en Explorador'))}">📂 ${escHtml(ffT('Downloads', 'Téléchargements', 'Descargas'))}</button>
+            <button type="button" class="cmd-btn ff-btn-diag" title="${escHtml(ffT('Run connection diagnostic', 'Diagnostic de connexion', 'Diagnóstico de conexión'))}">🩺 ${escHtml(ffT('Diagnostic', 'Diagnostic', 'Diagnóstico'))}</button>
             <button type="button" class="cmd-btn ff-btn-reconn" style="display:none" title="${escHtml(ffT('Reconnect display', 'Reconnecter l\'affichage', 'Reconectar pantalla'))}">🔄 ${escHtml(ffT('Reconnect', 'Reconnecter', 'Reconectar'))}</button>
             <button type="button" class="cmd-btn ff-btn-fs" style="display:none" title="${escHtml(ffT('Fullscreen', 'Plein écran', 'Pantalla completa'))}">⛶</button>
             <button type="button" class="cmd-btn danger-txt ff-btn-stop" style="display:none" title="${escHtml(ffT('Stop Firefox & free server RAM', 'Arrêter Firefox et libérer la RAM serveur', 'Detener Firefox y liberar RAM del servidor'))}">⏹️ ${escHtml(ffT('Stop', 'Arrêter', 'Detener'))}</button>
@@ -114,7 +115,7 @@
           <div class="ff-overlay">
             <div style="font-size:3rem;margin-bottom:8px">🦊</div>
             <div class="ff-msg" style="font-size:.95rem;font-weight:600"></div>
-            <div class="ff-sub" style="font-size:.82rem;color:var(--win-muted);margin-top:6px;max-width:480px"></div>
+            <div class="ff-sub" style="font-size:.82rem;color:var(--win-muted);margin-top:6px;max-width:680px;width:100%"></div>
             <div class="ff-actions" style="margin-top:16px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap"></div>
           </div>
           <iframe class="ff-frame" style="display:none" allow="clipboard-read; clipboard-write; fullscreen"></iframe>
@@ -131,6 +132,7 @@
     const subEl = b.querySelector('.ff-sub');
     const actEl = b.querySelector('.ff-actions');
     const frameEl = b.querySelector('.ff-frame');
+    const btnDiag = b.querySelector('.ff-btn-diag');
     const btnReconn = b.querySelector('.ff-btn-reconn');
     const btnFs = b.querySelector('.ff-btn-fs');
     const btnStop = b.querySelector('.ff-btn-stop');
@@ -139,6 +141,7 @@
     let isRunning = false;
     let isClosing = false;
     let currentUrl = '';
+    let currentWsPath = '';
     let resizeTimer = null;
     let hbTimer = null;
     let lastUserInputAt = Date.now();
@@ -247,34 +250,145 @@
       statusTxt.textContent = label;
     }
 
-    function showOverlay(msg, sub, buttonsHtml = '') {
+    function showOverlay(msg, sub, buttonsHtml = '', subIsHtml = false) {
       frameEl.style.display = 'none';
       overlayEl.style.display = 'flex';
       msgEl.textContent = msg;
-      subEl.textContent = sub || '';
+      if (subIsHtml) subEl.innerHTML = sub || '';
+      else subEl.textContent = sub || '';
       actEl.innerHTML = buttonsHtml;
-      btnReconn.style.display = 'none';
+      btnReconn.style.display = isRunning ? 'inline-flex' : 'none';
       btnFs.style.display = 'none';
-      btnStop.style.display = 'none';
+      btnStop.style.display = isRunning ? 'inline-flex' : 'none';
     }
 
-    function showFrame(url) {
-      if (isClosing) return;
-      // Clear any stale noVNC localStorage entries (e.g. after switching IP/domain or HTTPS port)
+    function buildFullNovncUrl(url) {
       try {
         ['host', 'port', 'encrypt', 'path'].forEach(k => localStorage.removeItem(k));
       } catch (_) {}
       const isHttps = window.location.protocol === 'https:';
       const effPort = window.location.port || (isHttps ? '443' : '80');
       const sep = url.includes('?') ? '&' : '?';
-      const fullUrl = `${url}${sep}host=${encodeURIComponent(window.location.hostname)}&port=${encodeURIComponent(effPort)}&encrypt=${isHttps ? '1' : '0'}`;
-      currentUrl = fullUrl;
+      return `${url}${sep}host=${encodeURIComponent(window.location.hostname)}&port=${encodeURIComponent(effPort)}&encrypt=${isHttps ? '1' : '0'}`;
+    }
+
+    function buildBrowserWsUrl(wsPath) {
+      const isHttps = window.location.protocol === 'https:';
+      const proto = isHttps ? 'wss:' : 'ws:';
+      const cleanPath = String(wsPath || '').replace(/^\/+/, '');
+      return `${proto}//${window.location.host}/${cleanPath}`;
+    }
+
+    function probeBrowserWebSocket(wsUrl) {
+      return new Promise((resolve) => {
+        let done = false;
+        let ws = null;
+        const finish = (res) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          try { if (ws && ws.readyState < 2) ws.close(); } catch (_) {}
+          resolve(res);
+        };
+        const timer = setTimeout(() => finish({ ok: false, code: 0, reason: 'Timeout (3.5s)', url: wsUrl }), 3500);
+        try {
+          ws = new WebSocket(wsUrl, ['binary']);
+          ws.onopen = () => finish({ ok: true, protocol: ws.protocol || 'none', url: wsUrl });
+          ws.onclose = (ev) => finish({ ok: false, code: ev.code, reason: ev.reason || 'Closed before open', url: wsUrl });
+          ws.onerror = () => {};
+        } catch (e) {
+          finish({ ok: false, code: -1, reason: String(e && e.message ? e.message : e), url: wsUrl });
+        }
+      });
+    }
+
+    async function showDiagnosticPanel(browserProbe = null) {
+      if (isClosing) return;
+      setLed('busy', ffT('Diagnosing...', 'Diagnostic...', 'Diagnosticando...'));
+      showOverlay(
+        ffT('Running Firefox WebSocket diagnostic...', 'Diagnostic de la connexion Firefox / noVNC...', 'Ejecutando diagnóstico Firefox / noVNC...'),
+        ffT('Testing x11vnc, websockify, Apache proxy and browser WebSocket...', 'Vérification de x11vnc, websockify, proxy Apache et WebSocket navigateur...', 'Comprobando x11vnc, websockify, proxy Apache y WebSocket...')
+      );
+      try {
+        let bProbe = browserProbe;
+        if (!bProbe && currentWsPath) {
+          bProbe = await probeBrowserWebSocket(buildBrowserWsUrl(currentWsPath));
+        }
+        const diag = await ffApi('diagnose');
+        if (isClosing) return;
+        const okTag = (v) => v ? '✅' : '❌';
+        const lines = [
+          `${okTag(diag.session_alive)} Session Xvfb/Firefox/x11vnc : ${diag.session_alive ? `Active (:${diag.display}, VNC 127.0.0.1:${diag.vnc_port})` : 'Arrêtée'}`,
+          `${okTag(diag.vnc_rfb_ok)} x11vnc RFB : ${diag.vnc_rfb_banner || '—'}`,
+          `${okTag(diag.token_in_file)} Token dans tokens.cfg : ${diag.token_in_file ? 'OK' : 'ABSENT'}`,
+          `${okTag(diag.websockify_ws?.ok)} websockify (127.0.0.1:6080) : ${diag.websockify_ws?.status || '—'} (RFB: ${diag.websockify_ws?.rfb_ok ? 'OK' : 'NON'})`,
+          `${okTag(diag.apache_wstunnel_loaded)} Apache mod_proxy_wstunnel : ${diag.apache_wstunnel_loaded ? 'Chargé' : 'NON CHARGÉ'} (vhosts: ${(diag.apache_confs || []).join(', ') || 'aucun'})`,
+          `${okTag(diag.apache_ws?.ok)} Apache Loopback (127.0.0.1:${diag.apache_web_port}) : ${diag.apache_ws?.status || '—'} (RFB: ${diag.apache_ws?.rfb_ok ? 'OK' : 'NON'})`,
+        ];
+        if (bProbe) {
+          lines.push(`${okTag(bProbe.ok)} Navigateur WebSocket (${bProbe.url}) : ${bProbe.ok ? '101 OK' : `ÉCHEC (code=${bProbe.code} ${bProbe.reason})`}`);
+        }
+        const rawReport = [
+          '=== ISRBOX FIREFOX DIAGNOSTIC ===',
+          ...lines,
+          `websockify cmd: ${diag.websockify_cmdline || '—'}`,
+          diag.websockify_log ? `\n--- websockify.log ---\n${diag.websockify_log}` : '',
+          diag.apache_error_log ? `\n--- apache error.log ---\n${diag.apache_error_log}` : '',
+          diag.x11vnc_log ? `\n--- x11vnc.log ---\n${diag.x11vnc_log}` : '',
+        ].filter(Boolean).join('\n');
+
+        const allOk = Boolean(diag.session_alive && diag.vnc_rfb_ok && diag.websockify_ws?.ok && diag.apache_ws?.ok && (!bProbe || bProbe.ok));
+        setLed(allOk ? 'ok' : 'is-err', allOk ? ffT('Diagnostic OK', 'Diagnostic OK', 'Diagnóstico OK') : ffT('WebSocket error', 'Erreur WebSocket', 'Error WebSocket'));
+        const htmlBox = `
+          <div style="text-align:left;background:var(--win-layer);border:1px solid var(--win-border);border-radius:10px;padding:12px;font-family:'Cascadia Code',Consolas,monospace;font-size:.75rem;line-height:1.55;max-height:300px;overflow:auto;white-space:pre-wrap;user-select:text;color:var(--win-text)">${escHtml(rawReport)}</div>
+        `;
+        showOverlay(
+          allOk
+            ? ffT('All Firefox WebSocket checks passed', 'Tous les tests WebSocket Firefox sont OK', 'Todas las pruebas WebSocket pasaron')
+            : ffT('Firefox WebSocket connection failed — Diagnostic', 'Échec connexion WebSocket Firefox — Diagnostic', 'Fallo de conexión WebSocket Firefox — Diagnóstico'),
+          htmlBox,
+          `<button type="button" class="btn-win ff-retry-btn">🔄 ${escHtml(ffT('Retry', 'Réessayer', 'Reintentar'))}</button>
+           <button type="button" class="btn-win sec ff-copy-diag">📋 ${escHtml(ffT('Copy diagnostic', 'Copier le diagnostic', 'Copiar diagnóstico'))}</button>
+           ${currentUrl ? `<button type="button" class="btn-win sec ff-force-open">🦊 ${escHtml(ffT('Open noVNC anyway', 'Ouvrir noVNC quand même', 'Abrir noVNC igual'))}</button>` : ''}`,
+          true
+        );
+        const rb = actEl.querySelector('.ff-retry-btn');
+        if (rb) rb.onclick = () => checkAndBoot();
+        const cb = actEl.querySelector('.ff-copy-diag');
+        if (cb) cb.onclick = () => {
+          navigator.clipboard?.writeText(rawReport).then(() => showToast(ffT('Diagnostic copied!', 'Diagnostic copié !', '¡Diagnóstico copiado!'), 'ok')).catch(() => {});
+        };
+        const fb = actEl.querySelector('.ff-force-open');
+        if (fb) fb.onclick = () => mountFrameNow(currentUrl);
+      } catch (e) {
+        showOverlay(ffT('Diagnostic error', 'Erreur diagnostic', 'Error de diagnóstico'), String(e));
+      }
+    }
+
+    function mountFrameNow(fullUrl) {
+      if (isClosing) return;
       overlayEl.style.display = 'none';
       frameEl.style.display = 'block';
       frameEl.src = fullUrl;
       btnReconn.style.display = 'inline-flex';
       btnFs.style.display = 'inline-flex';
       btnStop.style.display = 'inline-flex';
+    }
+
+    async function showFrame(url, wsPath = '') {
+      if (isClosing) return;
+      const fullUrl = buildFullNovncUrl(url);
+      currentUrl = fullUrl;
+      currentWsPath = wsPath || '';
+      if (wsPath) {
+        const probe = await probeBrowserWebSocket(buildBrowserWsUrl(wsPath));
+        if (isClosing) return;
+        if (!probe.ok) {
+          await showDiagnosticPanel(probe);
+          return;
+        }
+      }
+      mountFrameNow(fullUrl);
     }
 
     function getStageDims() {
@@ -323,7 +437,7 @@
         isRunning = true;
         lastUserInputAt = Date.now();
         setLed('ok', ffT('Active (1 session)', 'Actif (1 session)', 'Activo (1 sesión)'));
-        showFrame(res.url);
+        await showFrame(res.url, res.ws_path || '');
         startHeartbeat();
       } catch (e) {
         if (isClosing) return;
@@ -405,7 +519,7 @@
           isRunning = true;
           lastUserInputAt = Date.now();
           setLed('ok', ffT('Active (1 session)', 'Actif (1 session)', 'Activo (1 sesión)'));
-          showFrame(st.url);
+          await showFrame(st.url, st.ws_path || '');
           startHeartbeat();
         } else {
           await launchSession();
@@ -439,6 +553,7 @@
         openExplorerWindow('home', 'Downloads', ffT('Downloads', 'Téléchargements', 'Descargas'));
       }
     };
+    if (btnDiag) btnDiag.onclick = () => showDiagnosticPanel(null);
     btnReconn.onclick = () => {
       frameEl.src = 'about:blank';
       checkAndBoot();

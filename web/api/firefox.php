@@ -47,6 +47,10 @@ switch ($action) {
         [$rc, $out] = call_mgr(['--api-firefox-heartbeat', $curUser, $active], 15);
         break;
 
+    case 'diagnose':
+        [$rc, $out] = call_mgr(['--api-firefox-diagnose', $curUser], 20);
+        break;
+
     default:
         api_json(['ok' => false, 'error' => 'Unknown Firefox action.'], 400);
 }

@@ -581,21 +581,50 @@ def _replace_apache_proxy_block(txt, block):
         "\n",
         cleaned,
     )
-    idx = cleaned.rfind("</VirtualHost>")
-    if idx == -1:
+    if "</VirtualHost>" not in cleaned:
         return None
-    before = cleaned[:idx].rstrip("\n")
-    after = cleaned[idx:]
-    return before + "\n" + block + after
+    # Patch every <VirtualHost> block serving IsrBox (/web or SSLEngine on)
+    def _inject_vhost(m):
+        vh = m.group(0)
+        if ("/web" in vh) or ("SSLEngine" in vh) or (cleaned.count("</VirtualHost>") == 1):
+            end_i = vh.rfind("</VirtualHost>")
+            return vh[:end_i].rstrip("\n") + "\n" + block + vh[end_i:]
+        return vh
+    patched = re.sub(r"<VirtualHost\b.*?</VirtualHost>", _inject_vhost, cleaned, flags=re.DOTALL)
+    if APACHE_PROXY_END_MARKER not in patched:
+        idx = cleaned.rfind("</VirtualHost>")
+        return cleaned[:idx].rstrip("\n") + "\n" + block + cleaned[idx:]
+    return patched
 
 
 def _apache_site_conf_paths():
     paths = []
-    if os.path.isfile(APACHE_SITE_CONF):
-        paths.append(APACHE_SITE_CONF)
-    le_conf = "/etc/apache2/sites-available/samba-manager-le-ssl.conf"
-    if os.path.isfile(le_conf):
-        paths.append(le_conf)
+    seen = set()
+    def _add(p):
+        if os.path.isfile(p):
+            rp = os.path.realpath(p)
+            if rp not in seen:
+                seen.add(rp)
+                paths.append(rp)
+    _add(APACHE_SITE_CONF)
+    _add("/etc/apache2/sites-available/samba-manager-le-ssl.conf")
+    en_dir = "/etc/apache2/sites-enabled"
+    if os.path.isdir(en_dir):
+        try:
+            for fn in sorted(os.listdir(en_dir)):
+                if not fn.endswith(".conf"):
+                    continue
+                fp = os.path.join(en_dir, fn)
+                if not os.path.isfile(fp):
+                    continue
+                try:
+                    txt = open(fp, "r", encoding="utf-8", errors="ignore").read()
+                except OSError:
+                    continue
+                if "samba-manager" in fn or "/opt/samba-manager/web" in txt:
+                    _add(fp)
+        except OSError:
+            pass
     return paths
 
 
@@ -608,6 +637,10 @@ def check_apache_proxy_configured():
             with open(p, "r", encoding="utf-8", errors="ignore") as f:
                 txt = f.read()
             if APACHE_PROXY_MARKER_V3 not in txt or "ws://127.0.0.1:" not in txt:
+                return False
+        if shutil.which("apache2ctl"):
+            r_mod = subprocess.run(["apache2ctl", "-M"], capture_output=True, text=True, timeout=8)
+            if r_mod.returncode == 0 and "proxy_wstunnel_module" not in (r_mod.stdout + r_mod.stderr):
                 return False
         return True
     except Exception:
@@ -655,6 +688,10 @@ def ensure_apache_proxy():
                 raise RuntimeError(f"Apache configtest failed: {chk.stderr or chk.stdout}")
 
         subprocess.run(["systemctl", "reload", "apache2"], capture_output=True, timeout=20)
+        if shutil.which("apache2ctl"):
+            r_m = subprocess.run(["apache2ctl", "-M"], capture_output=True, text=True, timeout=8)
+            if r_m.returncode == 0 and "proxy_wstunnel_module" not in (r_m.stdout + r_m.stderr):
+                subprocess.run(["apache2ctl", "graceful"], capture_output=True, timeout=15)
         return True
     except Exception as e:
         if backups:
@@ -1022,17 +1059,172 @@ def _build_user_limits_meta(limits, username, sess=None, used_today_sec=None):
     }
 
 
+def _probe_ws_handshake(host, port, path, use_tls=False, host_header=None, timeout=2.5):
+    import base64 as _b64
+    import ssl as _ssl
+    s = None
+    try:
+        raw = socket.create_connection((host, int(port)), timeout=timeout)
+        if use_tls:
+            ctx = _ssl._create_unverified_context()
+            s = ctx.wrap_socket(raw, server_hostname=host_header or host)
+        else:
+            s = raw
+        s.settimeout(timeout)
+        key = _b64.b64encode(os.urandom(16)).decode("ascii")
+        hh = host_header or f"{host}:{port}"
+        req = (
+            f"GET {path} HTTP/1.1\r\n"
+            f"Host: {hh}\r\n"
+            f"Upgrade: websocket\r\n"
+            f"Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\n"
+            f"Sec-WebSocket-Version: 13\r\n"
+            f"Sec-WebSocket-Protocol: binary\r\n\r\n"
+        )
+        s.sendall(req.encode("ascii"))
+        resp = s.recv(1024)
+        first_line = resp.split(b"\r\n", 1)[0].decode("utf-8", errors="replace").strip() if resp else "EMPTY_RESPONSE"
+        ok = "101" in first_line
+        rfb_ok = False
+        if ok:
+            try:
+                s.settimeout(1.2)
+                frame = s.recv(64)
+                rfb_ok = b"RFB " in frame
+            except Exception:
+                pass
+        return {"ok": ok, "status": first_line, "rfb_ok": rfb_ok}
+    except Exception as e:
+        return {"ok": False, "status": str(e), "rfb_ok": False}
+    finally:
+        if s:
+            try:
+                s.close()
+            except Exception:
+                pass
+
+
+def _detect_apache_vhost_target():
+    port = 8088
+    server_name = "localhost"
+    for p in _apache_site_conf_paths():
+        try:
+            txt = open(p, "r", encoding="utf-8", errors="ignore").read()
+            m_p = re.search(r"<VirtualHost\s+[^:>]*:(\d+)>", txt)
+            if m_p:
+                port = int(m_p.group(1))
+            m_sn = re.search(r"^\s*ServerName\s+(\S+)", txt, re.M)
+            if m_sn:
+                server_name = m_sn.group(1)
+            break
+        except Exception:
+            pass
+    return port, server_name
+
+
+def firefox_diagnose(username):
+    u = _validate_user(username)
+    with _LOCK:
+        stack = check_stack_installed()
+        sess = _read_session(u)
+        alive = bool(sess and _is_session_alive(sess))
+        vnc_port = int(sess.get("vnc_port") or 0) if sess else 0
+        token = str(sess.get("token") or "") if sess else ""
+
+        # 1. Direct x11vnc RFB banner check
+        vnc_rfb_ok = False
+        vnc_rfb_banner = ""
+        if vnc_port > 0:
+            try:
+                with socket.create_connection(("127.0.0.1", vnc_port), timeout=1.5) as vs:
+                    vs.settimeout(1.5)
+                    banner = vs.recv(32).decode("ascii", errors="replace").strip()
+                    vnc_rfb_banner = banner
+                    vnc_rfb_ok = banner.startswith("RFB ")
+            except Exception as e:
+                vnc_rfb_banner = str(e)
+
+        # 2. Token in tokens.cfg
+        token_in_file = False
+        try:
+            if token and os.path.isfile(TOKENS_FILE):
+                token_in_file = (f"{token}: 127.0.0.1:{vnc_port}" in open(TOKENS_FILE, "r", encoding="utf-8", errors="ignore").read())
+        except Exception:
+            pass
+
+        # 3. Direct websockify WS handshake
+        ws_port_open = _is_port_open(WEBSOCKIFY_PORT)
+        ws_probe = (
+            _probe_ws_handshake("127.0.0.1", WEBSOCKIFY_PORT, f"/websockify?token={token}", use_tls=False)
+            if (ws_port_open and token) else {"ok": False, "status": "websockify not listening or no token", "rfb_ok": False}
+        )
+
+        # 4. Apache HTTPS WS handshake on loopback
+        web_port, srv_name = _detect_apache_vhost_target()
+        ap_probe = (
+            _probe_ws_handshake("127.0.0.1", web_port, f"/firefox-vnc/websockify?token={token}", use_tls=True, host_header=srv_name)
+            if token else {"ok": False, "status": "no active session token", "rfb_ok": False}
+        )
+
+        # 5. Apache modules & configs
+        wstunnel_loaded = False
+        if shutil.which("apache2ctl"):
+            try:
+                rm = subprocess.run(["apache2ctl", "-M"], capture_output=True, text=True, timeout=6)
+                wstunnel_loaded = "proxy_wstunnel_module" in (rm.stdout + rm.stderr)
+            except Exception:
+                pass
+
+        ap_confs = _apache_site_conf_paths()
+        ws_log = _tail_file(os.path.join(RUN_DIR, "websockify.log"), 600)
+        vnc_log = _tail_file(os.path.join(PROFILE_BASE_DIR, u, "x11vnc.log"), 500)
+        ap_err = _tail_file("/var/log/apache2/samba-manager-error.log", 600)
+        ws_pid = 0
+        ws_cmdline = ""
+        if os.path.isfile(WEBSOCKIFY_PID_FILE):
+            try:
+                ws_pid = int(open(WEBSOCKIFY_PID_FILE).read().strip())
+                ws_cmdline = open(f"/proc/{ws_pid}/cmdline", "rb").read().replace(b"\x00", b" ").decode("utf-8", errors="ignore").strip()
+            except Exception:
+                pass
+
+        return {
+            "ok": True,
+            "session_alive": alive,
+            "display": sess.get("display") if sess else None,
+            "vnc_port": vnc_port,
+            "vnc_rfb_ok": vnc_rfb_ok,
+            "vnc_rfb_banner": vnc_rfb_banner,
+            "token_in_file": token_in_file,
+            "websockify_port_open": ws_port_open,
+            "websockify_pid": ws_pid,
+            "websockify_cmdline": ws_cmdline,
+            "websockify_ws": ws_probe,
+            "apache_proxy_ok": stack.get("apache_proxy_ok", False),
+            "apache_wstunnel_loaded": wstunnel_loaded,
+            "apache_confs": ap_confs,
+            "apache_web_port": web_port,
+            "apache_server_name": srv_name,
+            "apache_ws": ap_probe,
+            "websockify_log": ws_log,
+            "x11vnc_log": vnc_log,
+            "apache_error_log": ap_err,
+        }
+
+
 def firefox_status(username):
     u = _validate_user(username)
     with _LOCK:
         limits = get_firefox_limits()
         stack = check_stack_installed()
+        proxy_err = ""
         if stack["installed"] and not stack["apache_proxy_ok"]:
             try:
                 ensure_apache_proxy()
                 stack = check_stack_installed()
-            except Exception:
-                pass
+            except Exception as e:
+                proxy_err = str(e)
         sess = _read_session(u)
         if sess and not _is_session_alive(sess):
             _cleanup_user_session_unlocked(u)
@@ -1047,6 +1239,7 @@ def firefox_status(username):
             return {
                 "ok": True,
                 **stack,
+                "apache_proxy_error": proxy_err,
                 "running": True,
                 "display": sess["display"],
                 "width": sess.get("width", 1280),
@@ -1054,6 +1247,7 @@ def firefox_status(username):
                 "started_at": sess.get("started_at", 0),
                 "downloads_rel": "Downloads",
                 "url": _build_novnc_url(sess["token"], sess["vnc_password"]),
+                "ws_path": f"firefox-vnc/websockify?token={sess['token']}",
                 "limits": _build_user_limits_meta(limits, u, sess, used_sec),
             }
         stop_info = _LAST_STOP_REASONS.get(u)
@@ -1177,6 +1371,7 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
                 "started_at": existing.get("started_at", 0),
                 "downloads_rel": "Downloads",
                 "url": _build_novnc_url(existing["token"], existing["vnc_password"]),
+                "ws_path": f"firefox-vnc/websockify?token={existing['token']}",
                 "limits": _build_user_limits_meta(limits, u, existing, used_sec),
             }
 
@@ -1375,6 +1570,7 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
                 "started_at": now_ts,
                 "downloads_rel": "Downloads",
                 "url": _build_novnc_url(token, vnc_pass),
+                "ws_path": f"firefox-vnc/websockify?token={token}",
                 "limits": _build_user_limits_meta(limits, u, sess, used_sec),
             }
         except Exception:

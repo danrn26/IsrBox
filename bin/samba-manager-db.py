@@ -3252,6 +3252,8 @@ def dispatch_command(argv, conn):
 
         if cmd == "--api-firefox-status":
             return json.dumps(fm.firefox_status(argv[2]))
+        elif cmd == "--api-firefox-diagnose":
+            return json.dumps(fm.firefox_diagnose(argv[2]))
         elif cmd == "--api-firefox-allowed":
             return json.dumps({"ok": True, "allowed": fm.is_user_allowed(argv[2])})
         elif cmd == "--api-firefox-start":
