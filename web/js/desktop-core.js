@@ -35,7 +35,7 @@ function extractWindowSessionState(m) {
     };
   }
   if (m.type === 'admin') {
-    return { tab: m.adminActiveTab || 'users' };
+    return { tab: m.adminActiveTab || 'overview' };
   }
   if (m.type === 'viewer' && m.viewerFile) {
     return {
@@ -116,7 +116,7 @@ function restoreOpenWindowsSession(initShare = 'home', initPath = '') {
           }
           case 'admin':
             if (IS_ADMIN && typeof openAdminWindow === 'function') {
-              meta = openAdminWindow(st.tab || 'users');
+              meta = openAdminWindow(st.tab || 'overview');
             }
             break;
           case 'settings':

@@ -39,20 +39,247 @@ function syncAdminTrayPills(st) {
   }
 }
 
-function openAdminWindow(initialTab = 'users') {
+function admGetTabMeta(tab) {
+  const map = {
+    overview: {
+      ico: '🏠', catKey: null,
+      sub: fwTri('Server health, active services and quick administrative actions.', 'Santé du serveur, services actifs et actions rapides.', 'Estado del servidor, servicios activos y acciones rápidas.')
+    },
+    users: {
+      ico: '👤', catKey: 'adm_cat_accounts',
+      sub: fwTri('Manage Samba/Web accounts, disk quotas, passwords and Firefox access.', 'Gérez les comptes Samba/Web, quotas disque, mots de passe et accès Firefox.', 'Gestiona cuentas Samba/Web, cuotas de disco, contraseñas y acceso a Firefox.')
+    },
+    groups: {
+      ico: '👥', catKey: 'adm_cat_accounts',
+      sub: fwTri('Organize shared folders, team memberships and group quotas.', 'Organisez les dossiers partagés, membres d\'équipe et quotas de groupe.', 'Organiza carpetas compartidas, miembros y cuotas de grupo.')
+    },
+    disk: {
+      ico: '💿', catKey: 'adm_cat_storage',
+      sub: fwTri('Configure /data and backup storage paths across mounted partitions.', 'Configurez les chemins de données (/data) et de sauvegardes sur vos disques.', 'Configura las rutas de datos (/data) y copias en las particiones montadas.')
+    },
+    backups: {
+      ico: '💾', catKey: 'adm_cat_storage',
+      sub: fwTri('Run snapshots, restore files/users and configure automatic schedules.', 'Créez des instantanés, restaurez des comptes/partages et planifiez les sauvegardes.', 'Crea instantáneas, restaura archivos/usuarios y programa copias automáticas.')
+    },
+    security: {
+      ico: '🔐', catKey: 'adm_cat_network',
+      sub: fwTri('Two-factor authentication, TLS/HSTS, Fail2ban protection and HTTPS WebDAV.', 'Double authentification (2FA), TLS/HSTS, Fail2ban et serveur WebDAV HTTPS.', 'Autenticación 2FA, TLS/HSTS, protección Fail2ban y servidor WebDAV HTTPS.')
+    },
+    firewall: {
+      ico: '🔥', catKey: 'adm_cat_network',
+      sub: fwTri('Manage inbound/outbound iptables rules, presets and network interfaces.', 'Gérez les règles pare-feu entrantes/sortantes, profils et cartes réseau.', 'Gestiona reglas de cortafuegos, perfiles e interfaces de red.')
+    },
+    vpn: {
+      ico: '🔒', catKey: 'adm_cat_network',
+      sub: fwTri('Configure the WireGuard VPN server, client keys and QR profiles.', 'Configurez le serveur VPN WireGuard, les clés clients et profils QR.', 'Configura el servidor VPN WireGuard, claves de clientes y códigos QR.')
+    },
+    office: {
+      ico: '📊', catKey: 'adm_cat_apps',
+      sub: fwTri('Native Collabora Online (CODE) suite for Word, Excel and PowerPoint.', 'Suite Collabora Online (LibreOffice) intégrée pour Word, Excel et PowerPoint.', 'Suite Collabora Online (LibreOffice) integrada para Word, Excel y PowerPoint.')
+    },
+    firefox: {
+      ico: '🦊', catKey: 'adm_cat_apps',
+      sub: fwTri('Isolated remote Firefox sessions, RAM/CPU limits and daily quotas.', 'Sessions Firefox isolées, limites RAM/CPU et quotas journaliers.', 'Sesiones remotas de Firefox aisladas, límites RAM/CPU y cuotas diarias.')
+    },
+    monitoring: {
+      ico: '📈', catKey: 'adm_cat_apps',
+      sub: fwTri('Live CPU, RAM, SMB sessions, network traffic and audit trail.', 'CPU, RAM, sessions SMB actives, trafic réseau et journal d\'audit en direct.', 'CPU, RAM, sesiones SMB activas, tráfico de red y registro de auditoría en vivo.')
+    },
+  };
+  return map[tab] || map.overview;
+}
+
+function admNavTo(tab) {
+  for (const m of windowsRegistry.values()) {
+    if (m.type === 'admin') {
+      m.adminActiveTab = tab || 'overview';
+      renderAdminHub(m);
+      return;
+    }
+  }
+  if (typeof openAdminWindow === 'function') openAdminWindow(tab || 'overview');
+}
+window.admNavTo = admNavTo;
+
+function syncAdminSidebarBadges(b, d) {
+  const setTxt = (sel, val) => { const el = b.querySelector(sel); if (el) el.textContent = val; };
+  const setDot = (sel, cls) => {
+    const el = b.querySelector(sel);
+    if (!el) return;
+    el.className = 'adm-nav-dot' + (cls ? ' ' + cls : '');
+  };
+  const users = d.users || [];
+  const groups = d.groups || [];
+  const backups = d.backups || [];
+  const diskPct = parseInt(d.disk?.used_pct ?? -1, 10);
+  setTxt('.adm-badge-users', String(users.length));
+  setTxt('.adm-badge-groups', String(groups.length));
+  setTxt('.adm-badge-backups', String(backups.length));
+  setTxt('.adm-badge-disk', diskPct >= 0 ? `${diskPct}%` : '—');
+
+  const fwIn = d.firewall?.chains?.INPUT;
+  const fwPolicy = String(fwIn?.policy || d.firewall?.policy || '').toUpperCase();
+  setDot('.adm-dot-firewall', fwPolicy === 'DROP' ? 'on' : (fwPolicy ? 'off' : ''));
+
+  const wgAct = !!(d.wireguard?.active || d.services?.wg);
+  setDot('.adm-dot-vpn', d.wireguard ? (wgAct ? 'on' : 'off') : '');
+
+  const off = d.office || {};
+  setDot('.adm-dot-office', off.ready ? 'on' : (off.enabled ? 'warn' : (off.installed ? 'off' : '')));
+
+  const ff = d.firefox || {};
+  const ffEn = ff.limits ? (ff.limits.enabled !== false) : null;
+  setDot('.adm-dot-firefox', ffEn === null ? '' : (ffEn ? 'on' : 'off'));
+
+  const sec = d.security || {};
+  const f2bOn = !!(sec.settings?.fail2ban_enabled || sec.fail2ban?.active);
+  const wdOn = !!(d.webdav?.active || d.webdav?.enabled);
+  setDot('.adm-dot-security', (f2bOn || wdOn) ? 'on' : (sec.settings ? 'warn' : ''));
+}
+
+function renderOverviewAdminTab(d) {
+  const mon = d.monitoring || {};
+  const cpuPct = parseFloat(mon.cpu_pct || 0);
+  const ramPct = parseFloat(mon.ram_pct || 0);
+  const diskPct = parseInt(d.disk?.used_pct || 0, 10);
+  const users = d.users || [];
+  const groups = d.groups || [];
+  const backups = d.backups || [];
+  const logs = (d.logs || []).slice(0, 6);
+  const smbOn = !!d.services?.smbd;
+  const smbSessions = (mon.sessions || []).length;
+  const wd = d.webdav || {};
+  const wdOn = !!(wd.active || wd.enabled);
+  const off = d.office || {};
+  const ff = d.firefox || {};
+  const ffEn = ff.limits ? (ff.limits.enabled !== false) : true;
+  const ffLive = (ff.sessions || []).length;
+  const fwIn = d.firewall?.chains?.INPUT;
+  const fwPolicy = String(fwIn?.policy || d.firewall?.policy || 'ACCEPT').toUpperCase();
+  const fwOn = fwPolicy === 'DROP';
+  const fwCount = Array.isArray(fwIn?.rules) ? fwIn.rules.length : (d.firewall?.rules || []).length;
+  const wg = d.wireguard || {};
+  const wgOn = !!(wg.active || d.services?.wg);
+  const wgPeers = (wg.peers || []).length;
+  const sec = d.security || {};
+  const f2bOn = !!(sec.fail2ban?.active || sec.settings?.fail2ban_enabled);
+  const tfaCount = (sec.users_2fa || []).filter(u => u.enabled).length;
+  const lastBkp = backups[0]?.name || fwTri('None yet', 'Aucune', 'Ninguna');
+
+  const svcCard = (tab, ico, name, pillCls, pillTxt, desc) => `
+    <button type="button" class="adm-svc-card" onclick="admNavTo('${tab}')">
+      <div class="adm-svc-top">
+        <span class="adm-svc-name"><span>${ico}</span>${escHtml(name)}</span>
+        <span class="sec-pill ${pillCls}">${escHtml(pillTxt)}</span>
+      </div>
+      <div class="adm-svc-desc">${escHtml(desc)}</div>
+      <div class="adm-svc-foot"><span>${escHtml(fwTri('Configure', 'Configurer', 'Configurar'))}</span><span>→</span></div>
+    </button>`;
+
+  const logRows = logs.length
+    ? logs.map(l => `<tr>
+        <td style="white-space:nowrap"><small style="color:var(--win-muted)">${escHtml(l.dt || '')}</small></td>
+        <td><span class="tag">${escHtml(l.action || '')}</span></td>
+        <td><strong>${escHtml(l.target || '')}</strong><br><small style="color:var(--win-muted)">${escHtml(l.details || '')}</small></td>
+      </tr>`).join('')
+    : `<tr><td colspan="3" style="text-align:center;color:var(--win-muted);padding:14px">${escHtml(fwTri('No recent activity.', 'Aucune activité récente.', 'Sin actividad reciente.'))}</td></tr>`;
+
+  return `
+    <div class="kpi-grid">
+      <div class="kpi">
+        <span>CPU (${escHtml(mon.cores || 1)} vCPU)</span>
+        <strong>${cpuPct}%</strong>
+        <small style="color:var(--win-muted)">${escHtml(mon.uptime ? 'Uptime: ' + mon.uptime : 'Load: ' + (mon.load || '—'))}</small>
+        <div class="bar ${cpuPct >= 90 ? 'crit' : (cpuPct >= 75 ? 'warn' : '')}"><div style="width:${Math.min(100, cpuPct)}%"></div></div>
+      </div>
+      <div class="kpi">
+        <span>RAM</span>
+        <strong>${escHtml(mon.ram_used_gb ?? 0)} / ${escHtml(mon.ram_total_gb ?? 0)} GB (${ramPct}%)</strong>
+        <small style="color:var(--win-muted)">Swap: ${escHtml(mon.swap_used_gb ?? 0)} / ${escHtml(mon.swap_total_gb ?? 0)} GB</small>
+        <div class="bar ${ramPct >= 90 ? 'crit' : (ramPct >= 80 ? 'warn' : '')}"><div style="width:${Math.min(100, ramPct)}%"></div></div>
+      </div>
+      <div class="kpi">
+        <span>${escHtml(t('kpi_disk'))} (${escHtml(d.disk?.path || '/data')})</span>
+        <strong>${escHtml((d.disk?.used_gb ?? 0) + ' / ' + (d.disk?.total_gb ?? 0) + ' GB (' + diskPct + '%)')}</strong>
+        <small style="color:var(--win-muted)">${escHtml(fwTri('Free', 'Libre', 'Libre'))}: ${escHtml(d.disk?.free_gb ?? 0)} GB</small>
+        <div class="bar ${diskPct >= 95 ? 'crit' : (diskPct >= 80 ? 'warn' : '')}"><div style="width:${diskPct}%"></div></div>
+      </div>
+      <div class="kpi">
+        <span>${escHtml(t('adm_cat_accounts'))}</span>
+        <strong>${users.length} ${escHtml(fwTri('users', 'utilisateurs', 'usuarios'))} · ${groups.length} ${escHtml(fwTri('groups', 'groupes', 'grupos'))}</strong>
+        <small style="color:var(--win-muted)">${backups.length} ${escHtml(fwTri('backups', 'sauvegardes', 'copias'))} · ${tfaCount} 2FA</small>
+      </div>
+    </div>
+
+    <div class="sec-card" style="margin-bottom:14px">
+      <div class="sec-card-head">
+        <h3>🧩 ${escHtml(fwTri('Services & Protection Status', 'État des services & protections', 'Estado de servicios y protecciones'))}</h3>
+        <span class="sec-pill ${smbOn ? 'ok' : 'err'}">SMB: ${smbOn ? 'OK' : 'OFF'}</span>
+      </div>
+      <div class="adm-ov-services" style="margin-bottom:0">
+        ${svcCard('monitoring', '📁', 'Samba (SMB)', smbOn ? 'ok' : 'err', smbOn ? fwTri('Active', 'Actif', 'Activo') : 'OFF',
+          `${smbSessions} ${fwTri('active SMB session(s)', 'session(s) SMB active(s)', 'sesión(es) SMB activa(s)')}`)}
+        ${svcCard('security', '🌐', 'WebDAV HTTPS', wdOn ? 'ok' : 'warn', wdOn ? fwTri('Active', 'Actif', 'Activo') : fwTri('Disabled', 'Désactivé', 'Desactivado'),
+          fwTri('Network drive over HTTPS & App Passwords', 'Lecteur réseau HTTPS & mots de passe d\'application', 'Unidad de red HTTPS y contraseñas de aplicación'))}
+        ${svcCard('office', '📊', 'IsrBox Office', off.ready ? 'ok' : (off.installed ? 'warn' : ''), off.ready ? fwTri('Ready', 'Actif', 'Activo') : (off.installed ? fwTri('Stopped', 'Arrêté', 'Detenido') : fwTri('Not installed', 'Non installé', 'No instalado')),
+          fwTri('Collabora Online (DOCX, XLSX, PPTX)', 'Collabora Online (DOCX, XLSX, PPTX)', 'Collabora Online (DOCX, XLSX, PPTX)'))}
+        ${svcCard('firefox', '🦊', 'Firefox', ffEn ? 'ok' : 'err', ffEn ? `${ffLive} ${fwTri('active', 'actif(s)', 'activo(s)')}` : fwTri('Disabled', 'Désactivé', 'Desactivado'),
+          fwTri('Isolated remote browser & usage limits', 'Navigateur distant isolé & quotas', 'Navegador remoto aislado y cuotas'))}
+        ${svcCard('firewall', '🔥', 'Firewall', fwOn ? 'ok' : 'err', fwOn ? fwTri('Protected', 'Protégé', 'Protegido') : fwTri('Open', 'Ouvert', 'Abierto'),
+          `${fwCount} ${fwTri('active rule(s) · INPUT =', 'règle(s) active(s) · INPUT =', 'regla(s) activa(s) · INPUT =')} ${fwPolicy}`)}
+        ${svcCard('vpn', '🔒', 'VPN WireGuard', wgOn ? 'ok' : 'warn', wgOn ? fwTri('Active', 'Actif', 'Activo') : 'OFF',
+          `${wgPeers} ${fwTri('configured client(s)', 'client(s) configuré(s)', 'cliente(s) configurado(s)')}`)}
+        ${svcCard('security', '🛡️', 'Fail2ban & 2FA', f2bOn ? 'ok' : 'warn', f2bOn ? 'Fail2ban ON' : 'Fail2ban OFF',
+          `${tfaCount} ${fwTri('user(s) protected by 2FA', 'compte(s) protégé(s) par 2FA', 'usuario(s) protegidos con 2FA')}`)}
+        ${svcCard('backups', '💾', t('tab_backups'), backups.length ? 'ok' : 'warn', `${backups.length} snap.`,
+          `${fwTri('Latest:', 'Dernière :', 'Última:')} ${lastBkp}`)}
+      </div>
+    </div>
+
+    <div class="sec-grid-2">
+      <div class="sec-card">
+        <div class="sec-card-head">
+          <h3>⚡ ${escHtml(fwTri('Quick Actions', 'Actions rapides', 'Acciones rápidas'))}</h3>
+        </div>
+        <div class="adm-quick-grid">
+          <button type="button" class="adm-quick-btn" onclick="admNavTo('users')">👤 ${escHtml(fwTri('Manage Users', 'Gérer utilisateurs', 'Gestionar usuarios'))}</button>
+          <button type="button" class="adm-quick-btn" onclick="admNavTo('groups')">👥 ${escHtml(fwTri('Manage Groups', 'Gérer groupes', 'Gestionar grupos'))}</button>
+          <form onsubmit="handleAdminForm(event, this)" style="display:contents">
+            <input type="hidden" name="sub_action" value="backup_manual">
+            <button type="submit" class="adm-quick-btn">💾 ${escHtml(t('btn_bkp_now'))}</button>
+          </form>
+          <button type="button" class="adm-quick-btn" onclick="admNavTo('disk')">💿 ${escHtml(t('tab_disk'))}</button>
+          <button type="button" class="adm-quick-btn" onclick="admNavTo('firewall')">🔥 ${escHtml(t('tab_firewall'))}</button>
+          <button type="button" class="adm-quick-btn" onclick="admNavTo('office')">📊 ${escHtml(t('tab_office'))}</button>
+        </div>
+      </div>
+
+      <div class="sec-card">
+        <div class="sec-card-head">
+          <h3>📜 ${escHtml(fwTri('Recent Activity', 'Activité récente', 'Actividad reciente'))}</h3>
+          <button type="button" class="btn-win sec" style="padding:4px 9px;font-size:.75rem" onclick="admNavTo('monitoring')">${escHtml(fwTri('Full log →', 'Tout voir →', 'Ver todo →'))}</button>
+        </div>
+        <table class="win-table" style="margin:0">
+          <tbody>${logRows}</tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
+function openAdminWindow(initialTab = 'overview') {
   if (!IS_ADMIN) return;
   const meta = createOSWindow({
     title: t('desk_admin'),
     icon: '🛡️',
-    width: 1100,
-    height: 690,
+    width: 1180,
+    height: 730,
     type: 'admin',
     singletonKey: 'admin_hub'
   });
   if (!meta.bodyEl.hasChildNodes()) {
     const tpl = document.getElementById('tpl-admin-hub');
     if (tpl) meta.bodyEl.appendChild(tpl.content.cloneNode(true));
-    meta.adminActiveTab = initialTab;
+    meta.adminActiveTab = initialTab || 'overview';
     meta._stopMonPoll = () => {
       if (meta._monPollTimer) {
         clearInterval(meta._monPollTimer);
@@ -66,6 +293,31 @@ function openAdminWindow(initialTab = 'users') {
         renderAdminHub(meta);
       };
     });
+    const navSearch = meta.bodyEl.querySelector('.adm-nav-search');
+    if (navSearch) {
+      navSearch.addEventListener('input', () => {
+        const q = navSearch.value.trim().toLowerCase();
+        meta.bodyEl.querySelectorAll('.adm-nav-group').forEach(grp => {
+          let visCount = 0;
+          grp.querySelectorAll('.admin-tab-btn').forEach(btn => {
+            const hay = ((btn.textContent || '') + ' ' + (btn.dataset.kw || '')).toLowerCase();
+            const show = !q || hay.includes(q);
+            btn.style.display = show ? '' : 'none';
+            if (show) visCount++;
+          });
+          grp.style.display = visCount > 0 ? '' : 'none';
+        });
+      });
+      navSearch.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          const firstVis = Array.from(meta.bodyEl.querySelectorAll('.adm-nav-list .admin-tab-btn')).find(b => b.style.display !== 'none');
+          if (firstVis) firstVis.click();
+        } else if (e.key === 'Escape') {
+          navSearch.value = '';
+          navSearch.dispatchEvent(new Event('input'));
+        }
+      });
+    }
     meta.bodyEl.querySelector('.admin-refresh-btn').onclick = () => refreshAdminStatus(meta);
     meta.bodyEl.querySelector('.admin-chk-upd-btn').onclick = () => checkAppUpdate(meta, false);
     meta.bodyEl.querySelector('.admin-do-upd-btn').onclick = () => runAppUpdate(meta);
@@ -83,7 +335,7 @@ function openAdminWindow(initialTab = 'users') {
 
 function renderAdminHub(meta, opts = {}) {
   const b = meta.bodyEl;
-  const tab = meta.adminActiveTab || 'users';
+  const tab = meta.adminActiveTab || 'overview';
   const preservePoll = !!(opts && opts.preservePoll);
   if (!preservePoll) {
     if (typeof saveOpenWindowsSession === 'function') saveOpenWindowsSession();
@@ -114,14 +366,38 @@ function renderAdminHub(meta, opts = {}) {
       }, 4000);
     }
   }
-  meta.titleEl.textContent = `${t('desk_admin')} — ${t('tab_' + tab)}`;
+
+  const tabMeta = admGetTabMeta(tab);
+  const tabTitle = t('tab_' + tab);
+  meta.titleEl.textContent = `${t('desk_admin')} — ${tabTitle}`;
   meta.taskLabelEl.textContent = t('desk_admin');
+
+  const bcCat = b.querySelector('.adm-bc-cat');
+  const bcSep2 = b.querySelector('.adm-bc-sep2');
+  const bcTab = b.querySelector('.adm-bc-tab');
+  const pgTitle = b.querySelector('.adm-page-title');
+  const pgSub = b.querySelector('.adm-page-sub');
+  if (bcCat && bcSep2 && bcTab) {
+    if (tabMeta.catKey) {
+      bcCat.style.display = '';
+      bcSep2.style.display = '';
+      bcCat.textContent = t(tabMeta.catKey);
+      bcTab.textContent = tabTitle;
+    } else {
+      bcCat.style.display = 'none';
+      bcSep2.style.display = 'none';
+      bcTab.textContent = tabTitle;
+    }
+  }
+  if (pgTitle) pgTitle.innerHTML = `<span>${tabMeta.ico}</span><span>${escHtml(tabTitle)}</span>`;
+  if (pgSub) pgSub.textContent = tabMeta.sub || '';
 
   b.querySelectorAll('.admin-tab-btn').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.atab === tab);
   });
 
   const d = adminStatusData || {};
+  syncAdminSidebarBadges(b, d);
   const box = b.querySelector('.admin-tab-content');
   const prevScrollTop = preservePoll && box ? box.scrollTop : 0;
   const dataPath = d.disk?.path || '/data';
@@ -135,19 +411,9 @@ function renderAdminHub(meta, opts = {}) {
   const wg = d.wireguard || {};
   const ffDisabledSet = new Set((d.firefox?.limits?.disabled_users) || []);
 
-  const kpiHtml = `
-    <div class="kpi-grid">
-      <div class="kpi"><span>${escHtml(t('kpi_users'))}</span><strong>${users.length}</strong></div>
-      <div class="kpi"><span>${escHtml(t('kpi_groups'))}</span><strong>${groups.length}</strong></div>
-      <div class="kpi"><span>${escHtml(t('kpi_backups'))}</span><strong>${backups.length}</strong></div>
-      <div class="kpi">
-        <span>${escHtml(t('kpi_disk'))} (${escHtml(dataPath)})</span>
-        <strong>${escHtml((d.disk?.used_gb ?? 0) + ' / ' + (d.disk?.total_gb ?? 0) + ' GB (' + diskPct + '%)')}</strong>
-        <div class="bar ${diskPct >= 95 ? 'crit' : (diskPct >= 80 ? 'warn' : '')}"><div style="width:${diskPct}%"></div></div>
-      </div>
-    </div>`;
-
-  if (tab === 'users') {
+  if (tab === 'overview') {
+    box.innerHTML = renderOverviewAdminTab(d);
+  } else if (tab === 'users') {
     const rows = users.map(u => {
       const slug = u.name.replace(/[^a-zA-Z0-9_-]/g, '_');
       const curQ = Math.round((u.hard_kb || 0) / 1048576);
@@ -156,7 +422,7 @@ function renderAdminHub(meta, opts = {}) {
       const gTags = (u.groups || []).length ? u.groups.map(g => `<span class="tag">${escHtml(g)}</span>`).join('') : '-';
       const presetsHtml = QUOTA_PRESETS.map(([v, l]) => `<button type="button" class="preset-btn" onclick="setSiblingInputVal(this, ${v})">${l}</button>`).join('');
       const ffOk = !ffDisabledSet.has(u.name);
-      return `<tr>
+      return `<tr class="adm-user-row" data-uname="${escHtml(u.name.toLowerCase())}">
         <td><strong>${escHtml(u.name)}</strong></td>
         <td>
           <small>${u.hard_kb > 0 ? `${usedGb} / ${curQ} GB (${pct}%)` : `${usedGb} GB / ∞`}</small>
@@ -202,16 +468,22 @@ function renderAdminHub(meta, opts = {}) {
       </tr>`;
     }).join('');
 
-    box.innerHTML = `${kpiHtml}
+    box.innerHTML = `
       <div class="card">
-        <div class="card-header"><h2>${escHtml(t('adm_users_h'))}</h2></div>
-        <form onsubmit="handleAdminForm(event, this)" class="add-bar">
-          <input type="hidden" name="sub_action" value="add_user">
-          <input type="text" name="user" placeholder="${escHtml(t('ph_username'))}" required pattern="[a-zA-Z0-9._-]+">
-          <input type="password" name="pass" placeholder="${escHtml(t('ph_password'))}" required>
-          <input type="number" name="quota" placeholder="GB" min="0" value="0">
-          <button type="submit" class="btn-win">${escHtml(t('btn_add'))}</button>
-        </form>
+        <div class="card-header">
+          <h2>👤 ${escHtml(t('adm_users_h'))} <span class="sec-pill">${users.length}</span></h2>
+          <input type="search" class="adm-inline-search" placeholder="${escHtml(fwTri('Filter users...', 'Filtrer les utilisateurs...', 'Filtrar usuarios...'))}" oninput="const q=this.value.trim().toLowerCase();this.closest('.card').querySelectorAll('.adm-user-row').forEach(tr=>{tr.style.display=!q||tr.dataset.uname.includes(q)?'':'none';})">
+        </div>
+        <details class="sec-details" style="margin:0 0 12px 0">
+          <summary><span>➕ ${escHtml(fwTri('Add a new user', 'Ajouter un nouvel utilisateur', 'Añadir un nuevo usuario'))}</span><span style="font-size:.73rem;color:var(--win-muted)">▾</span></summary>
+          <form onsubmit="handleAdminForm(event, this)" class="add-bar" style="margin-top:10px;margin-bottom:0">
+            <input type="hidden" name="sub_action" value="add_user">
+            <input type="text" name="user" placeholder="${escHtml(t('ph_username'))}" required pattern="[a-zA-Z0-9._-]+">
+            <input type="password" name="pass" placeholder="${escHtml(t('ph_password'))}" required>
+            <input type="number" name="quota" placeholder="GB" min="0" value="0">
+            <button type="submit" class="btn-win">${escHtml(t('btn_add'))}</button>
+          </form>
+        </details>
         <table class="win-table">
           <colgroup><col style="width:20%"><col style="width:30%"><col style="width:50%"></colgroup>
           <thead><tr><th>${escHtml(t('th_account'))}</th><th>${escHtml(t('th_qg'))}</th><th>${escHtml(t('th_mgmt'))}</th></tr></thead>
@@ -219,7 +491,7 @@ function renderAdminHub(meta, opts = {}) {
         </table>
       </div>
       <div class="card">
-        <div class="card-header"><h2>${escHtml(t('adm_adm_h'))}</h2></div>
+        <div class="card-header"><h2>🛡️ ${escHtml(t('adm_adm_h'))}</h2></div>
         <form onsubmit="handleAdminForm(event, this)" class="act-row">
           <input type="hidden" name="sub_action" value="set_admins">
           <input type="text" name="admin_users" value="${escHtml((d.admin_users || [CUR_USER]).join(', '))}" required style="flex:1">
@@ -284,15 +556,20 @@ function renderAdminHub(meta, opts = {}) {
       </tr>`;
     }).join('');
 
-    box.innerHTML = `${kpiHtml}
+    box.innerHTML = `
       <div class="card">
-        <div class="card-header"><h2>${escHtml(t('adm_groups_h'))}</h2></div>
-        <form onsubmit="handleAdminForm(event, this)" class="add-bar group-bar">
-          <input type="hidden" name="sub_action" value="add_group">
-          <input type="text" name="group" placeholder="${escHtml(t('ph_group_name'))}" required pattern="[a-zA-Z0-9_-]+">
-          <input type="number" name="quota" placeholder="GB" min="0" value="0">
-          <button type="submit" class="btn-win">${escHtml(t('btn_create'))}</button>
-        </form>
+        <div class="card-header">
+          <h2>👥 ${escHtml(t('adm_groups_h'))} <span class="sec-pill">${groups.length}</span></h2>
+        </div>
+        <details class="sec-details" style="margin:0 0 12px 0">
+          <summary><span>➕ ${escHtml(fwTri('Create a new group share', 'Créer un nouveau groupe partagé', 'Crear un nuevo grupo compartido'))}</span><span style="font-size:.73rem;color:var(--win-muted)">▾</span></summary>
+          <form onsubmit="handleAdminForm(event, this)" class="add-bar group-bar" style="margin-top:10px;margin-bottom:0">
+            <input type="hidden" name="sub_action" value="add_group">
+            <input type="text" name="group" placeholder="${escHtml(t('ph_group_name'))}" required pattern="[a-zA-Z0-9_-]+">
+            <input type="number" name="quota" placeholder="GB" min="0" value="0">
+            <button type="submit" class="btn-win">${escHtml(t('btn_create'))}</button>
+          </form>
+        </details>
         <table class="win-table">
           <colgroup><col style="width:32%"><col style="width:20%"><col style="width:48%"></colgroup>
           <thead><tr><th>${escHtml(t('th_group'))}</th><th>${escHtml(t('th_members'))}</th><th>${escHtml(t('th_mgmt'))}</th></tr></thead>
@@ -500,45 +777,65 @@ function renderAdminHub(meta, opts = {}) {
       </tr>`;
     }).join('');
 
+    const wgOnlineCount = peers.filter(p => p.handshake && (Math.floor(Date.now() / 1000) - p.handshake) < 180).length;
     box.innerHTML = `
-      <div class="card">
-        <div class="card-header">
+      <div class="sec-fw-banner ${wg.active ? 'is-on' : 'is-off'}">
+        <div class="sec-fw-left">
+          <div class="sec-fw-icon">🔒</div>
           <div>
-            <h2>🔒 ${escHtml(t('wg_srv_h'))}</h2>
-            <small style="color:var(--win-muted)">Interface: <strong>wg0</strong> (${escHtml(wg.server_ip || '10.66.66.1')}/24) — Status: <strong style="color:${wg.active ? 'var(--ok)' : 'var(--danger)'}">${wg.active ? 'ACTIVE' : 'OFF'}</strong></small>
+            <div class="sec-fw-title-row">
+              <h3>WireGuard VPN (<code>wg0</code>)</h3>
+              <span class="sec-pill ${wg.active ? 'ok' : 'err'}">${wg.active ? '● ACTIVE' : '● OFF'}</span>
+              <span class="sec-pill">${peers.length} peer(s) · ${wgOnlineCount} online</span>
+            </div>
+            <div class="sec-fw-meta">
+              <span>IP: <strong>${escHtml(wg.server_ip || '10.66.66.1')}/24</strong></span>
+              <span>·</span>
+              <span>Endpoint: <code>${escHtml(wg.endpoint || '—')}:${escHtml(wg.port || '51820')}</code></span>
+            </div>
           </div>
         </div>
-        <form onsubmit="handleAdminForm(event, this)" class="act-stack">
-          <input type="hidden" name="sub_action" value="wg_settings">
-          <div class="two-col">
-            <div>
-              <small style="color:var(--win-muted)">Endpoint (Public IP / Domain)</small>
-              <input type="text" name="wg_endpoint" value="${escHtml(wg.endpoint || '')}" required>
-            </div>
-            <div>
-              <small style="color:var(--win-muted)">UDP Port</small>
-              <input type="number" name="wg_port" min="1" max="65535" value="${escHtml(wg.port || '51820')}" required>
-            </div>
-            <div>
-              <small style="color:var(--win-muted)">AllowedIPs</small>
-              <input type="text" id="inp-wg-allowed" name="wg_allowed_ips" value="${escHtml(wg.allowed_ips || splitVal)}" required>
-              <div class="preset-grid" style="margin-top:4px">
-                <button type="button" class="preset-btn" onclick="document.getElementById('inp-wg-allowed').value=${escHtml(JSON.stringify(splitVal))}">${escHtml(t('wg_split'))}</button>
-                <button type="button" class="preset-btn" onclick="document.getElementById('inp-wg-allowed').value='0.0.0.0/0'">${escHtml(t('wg_full'))}</button>
+      </div>
+
+      <div class="card">
+        <details class="sec-details" style="margin:0;border:none;background:transparent;padding:0">
+          <summary style="padding:2px 0">
+            <span style="font-size:.92rem;font-weight:700">⚙️ ${escHtml(t('wg_srv_h'))}</span>
+            <span class="sec-pill">${escHtml(fwTri('Edit settings ▾', 'Modifier les réglages ▾', 'Editar ajustes ▾'))}</span>
+          </summary>
+          <form onsubmit="handleAdminForm(event, this)" class="act-stack" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--win-border)">
+            <input type="hidden" name="sub_action" value="wg_settings">
+            <div class="two-col">
+              <div>
+                <small style="color:var(--win-muted)">Endpoint (Public IP / Domain)</small>
+                <input type="text" name="wg_endpoint" value="${escHtml(wg.endpoint || '')}" required>
+              </div>
+              <div>
+                <small style="color:var(--win-muted)">UDP Port</small>
+                <input type="number" name="wg_port" min="1" max="65535" value="${escHtml(wg.port || '51820')}" required>
+              </div>
+              <div>
+                <small style="color:var(--win-muted)">AllowedIPs</small>
+                <input type="text" id="inp-wg-allowed" name="wg_allowed_ips" value="${escHtml(wg.allowed_ips || splitVal)}" required>
+                <div class="preset-grid" style="margin-top:4px">
+                  <button type="button" class="preset-btn" onclick="document.getElementById('inp-wg-allowed').value=${escHtml(JSON.stringify(splitVal))}">${escHtml(t('wg_split'))}</button>
+                  <button type="button" class="preset-btn" onclick="document.getElementById('inp-wg-allowed').value='0.0.0.0/0'">${escHtml(t('wg_full'))}</button>
+                </div>
+              </div>
+              <div>
+                <small style="color:var(--win-muted)">DNS (Full tunnel)</small>
+                <input type="text" name="wg_dns" value="${escHtml(wg.dns || '1.1.1.1')}">
               </div>
             </div>
-            <div>
-              <small style="color:var(--win-muted)">DNS (Full tunnel)</small>
-              <input type="text" name="wg_dns" value="${escHtml(wg.dns || '1.1.1.1')}">
+            <div class="act-row" style="margin-top:8px">
+              <button type="submit" class="btn-win">💾 ${escHtml(t('btn_save'))}</button>
             </div>
-          </div>
-          <div class="act-row" style="margin-top:6px">
-            <button type="submit" class="btn-win">${escHtml(t('btn_save'))}</button>
-          </div>
-        </form>
+          </form>
+        </details>
       </div>
+
       <div class="card">
-        <div class="card-header"><h2>${escHtml(t('wg_peers_h'))}</h2></div>
+        <div class="card-header"><h2>📱 ${escHtml(t('wg_peers_h'))} <span class="sec-pill">${peers.length}</span></h2></div>
         <table class="win-table">
           <colgroup><col style="width:18%"><col style="width:16%"><col style="width:30%"><col style="width:36%"></colgroup>
           <thead><tr><th>${escHtml(t('th_account'))}</th><th>IP VPN</th><th>Status / Traffic</th><th>${escHtml(t('th_mgmt'))}</th></tr></thead>

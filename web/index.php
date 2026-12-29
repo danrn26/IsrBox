@@ -606,7 +606,7 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
   </div>
 
   <?php if ($is_admin): ?>
-  <div class="desktop-icon" onclick="openAdminWindow('users')">
+  <div class="desktop-icon" onclick="openAdminWindow('overview')">
     <span class="d-ico">🛡️</span>
     <span class="d-lbl" data-i18n="desk_admin">Administration</span>
   </div>
@@ -643,7 +643,7 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
   <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openSettingsWindow()">⚙️ <span data-i18n="sm_settings">Paramètres, Langue &amp; Quotas</span></button>
   <?php if ($is_admin): ?>
     <div class="ctx-sep"></div>
-    <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openAdminWindow('users')">🛡️ <span data-i18n="desk_admin">Administration</span></button>
+    <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openAdminWindow('overview')">🛡️ <span data-i18n="desk_admin">Administration</span></button>
   <?php endif; ?>
 </div>
 
@@ -985,29 +985,124 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
 
 <?php if ($is_admin): ?>
 <template id="tpl-admin-hub">
-  <div class="admin-tabs-bar">
-    <button type="button" class="admin-tab-btn" data-atab="users">👤 <span data-i18n="tab_users">Users</span></button>
-    <button type="button" class="admin-tab-btn" data-atab="groups">👥 <span data-i18n="tab_groups">Groups</span></button>
-    <button type="button" class="admin-tab-btn" data-atab="backups">💾 <span data-i18n="tab_backups">Backups</span></button>
-    <button type="button" class="admin-tab-btn" data-atab="disk">💿 <span data-i18n="tab_disk">Disk</span></button>
-    <button type="button" class="admin-tab-btn" data-atab="vpn">🔒 <span data-i18n="tab_vpn">VPN</span></button>
-    <button type="button" class="admin-tab-btn" data-atab="monitoring">📊 <span data-i18n="tab_monitoring">Monitoring</span></button>
-    <button type="button" class="admin-tab-btn" data-atab="firewall">🔥 <span data-i18n="tab_firewall">Firewall</span></button>
-    <button type="button" class="admin-tab-btn" data-atab="firefox">🦊 <span data-i18n="tab_firefox">Firefox</span></button>
-    <button type="button" class="admin-tab-btn" data-atab="office">📊 <span data-i18n="tab_office">Office</span></button>
-    <button type="button" class="admin-tab-btn" data-atab="security">🔐 <span data-i18n="tab_security">Sécurité</span></button>
-    <div style="margin-left:auto;display:flex;align-items:center;gap:6px">
-      <span class="tag admin-ver-badge" style="margin:0">v<?= htmlspecialchars($app_version) ?></span>
-      <button type="button" class="cmd-btn admin-chk-upd-btn" title="Check for updates">☁️ <span data-i18n="adm_upd_btn">MAJ</span></button>
-      <button type="button" class="cmd-btn admin-refresh-btn" title="Refresh">🔄</button>
-    </div>
+  <div class="adm-shell">
+    <aside class="adm-sidebar">
+      <div class="adm-side-head">
+        <div class="adm-side-brand">
+          <div class="adm-side-brand-ico">🛡️</div>
+          <div class="adm-side-brand-txt">
+            <strong data-i18n="desk_admin">Administration</strong>
+            <small><?= htmlspecialchars($hostname) ?> · <?= htmlspecialchars($ip_addr) ?></small>
+          </div>
+        </div>
+        <input type="search" class="adm-nav-search" data-i18n-ph="adm_search_ph" placeholder="Rechercher un réglage...">
+      </div>
+
+      <nav class="adm-nav-list">
+        <div class="adm-nav-group">
+          <button type="button" class="admin-tab-btn" data-atab="overview" data-kw="accueil overview dashboard sante resume services status">
+            <span class="adm-nav-ico">🏠</span>
+            <span class="adm-nav-lbl" data-i18n="tab_overview">Vue d'ensemble</span>
+          </button>
+        </div>
+
+        <div class="adm-nav-group">
+          <div class="adm-nav-cat" data-i18n="adm_cat_accounts">Comptes &amp; Accès</div>
+          <button type="button" class="admin-tab-btn" data-atab="users" data-kw="users utilisateurs comptes quota password mot de passe admins">
+            <span class="adm-nav-ico">👤</span>
+            <span class="adm-nav-lbl" data-i18n="tab_users">Utilisateurs</span>
+            <span class="adm-nav-meta adm-badge-users">—</span>
+          </button>
+          <button type="button" class="admin-tab-btn" data-atab="groups" data-kw="groups groupes partages shares samba membres">
+            <span class="adm-nav-ico">👥</span>
+            <span class="adm-nav-lbl" data-i18n="tab_groups">Groupes</span>
+            <span class="adm-nav-meta adm-badge-groups">—</span>
+          </button>
+        </div>
+
+        <div class="adm-nav-group">
+          <div class="adm-nav-cat" data-i18n="adm_cat_storage">Stockage &amp; Sauvegardes</div>
+          <button type="button" class="admin-tab-btn" data-atab="disk" data-kw="disk disques stockage data partitions mount espace">
+            <span class="adm-nav-ico">💿</span>
+            <span class="adm-nav-lbl" data-i18n="tab_disk">Disques</span>
+            <span class="adm-nav-meta adm-badge-disk">—</span>
+          </button>
+          <button type="button" class="admin-tab-btn" data-atab="backups" data-kw="backups sauvegardes snapshots restauration schedule planification retention">
+            <span class="adm-nav-ico">💾</span>
+            <span class="adm-nav-lbl" data-i18n="tab_backups">Sauvegardes</span>
+            <span class="adm-nav-meta adm-badge-backups">—</span>
+          </button>
+        </div>
+
+        <div class="adm-nav-group">
+          <div class="adm-nav-cat" data-i18n="adm_cat_network">Réseau &amp; Sécurité</div>
+          <button type="button" class="admin-tab-btn" data-atab="security" data-kw="security securite 2fa totp fail2ban tls https hsts ssl webdav letsencrypt">
+            <span class="adm-nav-ico">🔐</span>
+            <span class="adm-nav-lbl" data-i18n="tab_security">Sécurité &amp; WebDAV</span>
+            <span class="adm-nav-dot adm-dot-security"></span>
+          </button>
+          <button type="button" class="admin-tab-btn" data-atab="firewall" data-kw="firewall pare-feu iptables ports regles rules reseau interfaces">
+            <span class="adm-nav-ico">🔥</span>
+            <span class="adm-nav-lbl" data-i18n="tab_firewall">Firewall</span>
+            <span class="adm-nav-dot adm-dot-firewall"></span>
+          </button>
+          <button type="button" class="admin-tab-btn" data-atab="vpn" data-kw="vpn wireguard wg0 tunnel peers qr distant remote">
+            <span class="adm-nav-ico">🔒</span>
+            <span class="adm-nav-lbl" data-i18n="tab_vpn">VPN WireGuard</span>
+            <span class="adm-nav-dot adm-dot-vpn"></span>
+          </button>
+        </div>
+
+        <div class="adm-nav-group">
+          <div class="adm-nav-cat" data-i18n="adm_cat_apps">Applications &amp; Système</div>
+          <button type="button" class="admin-tab-btn" data-atab="office" data-kw="office collabora libreoffice word excel powerpoint wopi documents">
+            <span class="adm-nav-ico">📊</span>
+            <span class="adm-nav-lbl" data-i18n="tab_office">IsrBox Office</span>
+            <span class="adm-nav-dot adm-dot-office"></span>
+          </button>
+          <button type="button" class="admin-tab-btn" data-atab="firefox" data-kw="firefox navigateur browser novnc limites quota sessions">
+            <span class="adm-nav-ico">🦊</span>
+            <span class="adm-nav-lbl" data-i18n="tab_firefox">Firefox</span>
+            <span class="adm-nav-dot adm-dot-firefox"></span>
+          </button>
+          <button type="button" class="admin-tab-btn" data-atab="monitoring" data-kw="monitoring cpu ram swap uptime smb sessions reseau logs journaux audit">
+            <span class="adm-nav-ico">📈</span>
+            <span class="adm-nav-lbl" data-i18n="tab_monitoring">Monitoring</span>
+          </button>
+        </div>
+      </nav>
+
+      <div class="adm-sidebar-foot">
+        <span class="tag admin-ver-badge" style="margin:0;font-size:.74rem">v<?= htmlspecialchars($app_version) ?></span>
+        <button type="button" class="cmd-btn admin-chk-upd-btn" title="Check for updates" style="padding:4px 9px;font-size:.76rem">☁️ <span data-i18n="adm_upd_btn">MAJ</span></button>
+      </div>
+    </aside>
+
+    <section class="adm-main">
+      <header class="adm-topbar">
+        <div class="adm-topbar-left">
+          <div class="adm-breadcrumb">
+            <span data-i18n="desk_admin">Administration</span>
+            <span>›</span>
+            <span class="adm-bc-cat"></span>
+            <span class="adm-bc-sep2">›</span>
+            <span class="adm-bc-tab"></span>
+          </div>
+          <h2 class="adm-page-title"></h2>
+          <div class="adm-page-sub"></div>
+        </div>
+        <div class="adm-topbar-actions">
+          <button type="button" class="cmd-btn admin-refresh-btn" title="Refresh">🔄 <span data-i18n="cmd_refresh">Actualiser</span></button>
+        </div>
+      </header>
+      <div class="admin-update-bar" style="display:none;padding:8px 18px;background:rgba(22,163,74,0.16);border-bottom:1px solid var(--ok);align-items:center;justify-content:space-between;gap:10px;flex-shrink:0;font-size:.83rem">
+        <span class="admin-update-msg"></span>
+        <button type="button" class="btn-win admin-do-upd-btn" data-i18n="adm_upd_install">⬆️ Installer la mise à jour</button>
+      </div>
+      <div class="admin-busy-bar">⏳ <span data-i18n="adm_busy">Traitement en cours...</span></div>
+      <div class="admin-pad admin-tab-content"></div>
+    </section>
   </div>
-  <div class="admin-update-bar" style="display:none;padding:8px 14px;background:rgba(22,163,74,0.18);border-bottom:1px solid var(--ok);align-items:center;justify-content:space-between;gap:10px;flex-shrink:0;font-size:.84rem">
-    <span class="admin-update-msg"></span>
-    <button type="button" class="btn-win admin-do-upd-btn" data-i18n="adm_upd_install">⬆️ Installer la mise à jour</button>
-  </div>
-  <div class="admin-busy-bar">⏳ <span data-i18n="adm_busy">Traitement en cours...</span></div>
-  <div class="admin-pad admin-tab-content"></div>
 </template>
 <?php endif; ?>
 
