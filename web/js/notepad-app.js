@@ -1127,6 +1127,8 @@
       return window.openEpubEditor(share, rel, name);
     }
     const ctrl = ensureNotepadWindow();
+    ctrl.meta.sessionFile = { share: share || 'home', rel: rel || '', name: name || '' };
+    if (typeof saveOpenWindowsSession === 'function') saveOpenWindowsSession();
     ctrl.openFileInTab(share || 'home', rel, name);
     return ctrl.meta;
   };

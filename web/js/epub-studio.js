@@ -229,6 +229,10 @@ p { text-indent: 1.1em; margin: 0.45em 0; }` + BASE_EDITORIAL_CSS
       type: 'epub',
       singletonKey: winKey
     });
+    if (!isNew) {
+      meta.sessionFile = { share: share || 'home', rel: rel || '', name: name || '' };
+      if (typeof saveOpenWindowsSession === 'function') saveOpenWindowsSession();
+    }
     if (meta.bodyEl.hasChildNodes()) return meta;
 
     const templates = getBookTemplates(userKey, langVal);

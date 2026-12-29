@@ -78,6 +78,10 @@
       type: 'pdf',
       singletonKey: 'app_pdf_studio'
     });
+    if (initialShare && initialRel) {
+      meta.sessionFile = { share: initialShare, rel: initialRel, name: initialName || '' };
+      if (typeof saveOpenWindowsSession === 'function') saveOpenWindowsSession();
+    }
 
     if (meta.pdfApi && meta.bodyEl.hasChildNodes()) {
       if (initialShare && initialRel) {

@@ -409,15 +409,17 @@ OPENBOX_RC_XML = """<?xml version="1.0" encoding="UTF-8"?>
 </openbox_config>
 """
 
-APACHE_PROXY_MARKER_V2 = "# IsrBox Firefox noVNC Proxy v2"
+APACHE_PROXY_MARKER_V3 = "# IsrBox Firefox noVNC Proxy v3"
 APACHE_PROXY_END_MARKER = "# End IsrBox Firefox noVNC Proxy"
-APACHE_PROXY_BLOCK = f"""    {APACHE_PROXY_MARKER_V2}
+APACHE_PROXY_BLOCK = f"""    {APACHE_PROXY_MARKER_V3}
     ProxyTimeout 3600
-    ProxyPass /firefox-vnc/ http://127.0.0.1:{WEBSOCKIFY_PORT}/ upgrade=websocket nocanon
+    ProxyPass /firefox-vnc/websockify ws://127.0.0.1:{WEBSOCKIFY_PORT}/websockify nocanon
+    ProxyPassReverse /firefox-vnc/websockify ws://127.0.0.1:{WEBSOCKIFY_PORT}/websockify
+    ProxyPass /firefox-vnc/ http://127.0.0.1:{WEBSOCKIFY_PORT}/ nocanon
     ProxyPassReverse /firefox-vnc/ http://127.0.0.1:{WEBSOCKIFY_PORT}/
     {APACHE_PROXY_END_MARKER}
 """
-APACHE_PROXY_BLOCK_LEGACY = f"""    {APACHE_PROXY_MARKER_V2}
+APACHE_PROXY_BLOCK_LEGACY = f"""    {APACHE_PROXY_MARKER_V3}
     ProxyTimeout 3600
     RewriteEngine On
     RewriteCond %{{HTTP:Upgrade}} =websocket [NC]
@@ -565,9 +567,9 @@ def _find_websockify_cmd():
 
 
 def _replace_apache_proxy_block(txt, block):
-    # Remove any existing v2 delimited block
+    # Remove any existing versioned delimited block (v2, v3, etc.)
     cleaned = re.sub(
-        r"\n?[ \t]*# IsrBox Firefox noVNC Proxy v2.*?# End IsrBox Firefox noVNC Proxy[ \t]*\n?",
+        r"\n?[ \t]*# IsrBox Firefox noVNC Proxy v\d+.*?# End IsrBox Firefox noVNC Proxy[ \t]*\n?",
         "\n",
         txt,
         flags=re.DOTALL,
@@ -587,48 +589,65 @@ def _replace_apache_proxy_block(txt, block):
     return before + "\n" + block + after
 
 
+def _apache_site_conf_paths():
+    paths = []
+    if os.path.isfile(APACHE_SITE_CONF):
+        paths.append(APACHE_SITE_CONF)
+    le_conf = "/etc/apache2/sites-available/samba-manager-le-ssl.conf"
+    if os.path.isfile(le_conf):
+        paths.append(le_conf)
+    return paths
+
+
 def check_apache_proxy_configured():
-    if not os.path.isfile(APACHE_SITE_CONF):
+    paths = _apache_site_conf_paths()
+    if not paths:
         return False
     try:
-        with open(APACHE_SITE_CONF, "r", encoding="utf-8", errors="ignore") as f:
-            txt = f.read()
-        return APACHE_PROXY_MARKER_V2 in txt and (
-            "upgrade=websocket" in txt or "RewriteRule ^/firefox-vnc/" in txt
-        )
+        for p in paths:
+            with open(p, "r", encoding="utf-8", errors="ignore") as f:
+                txt = f.read()
+            if APACHE_PROXY_MARKER_V3 not in txt or "ws://127.0.0.1:" not in txt:
+                return False
+        return True
     except Exception:
         return False
 
 
 def ensure_apache_proxy():
-    if not os.path.isfile(APACHE_SITE_CONF):
+    paths = _apache_site_conf_paths()
+    if not paths:
         return False
-    orig_txt = None
+    backups = {}
     try:
         subprocess.run(
             ["a2enmod", "proxy", "proxy_http", "proxy_wstunnel", "rewrite"],
             capture_output=True,
             timeout=20,
         )
-        with open(APACHE_SITE_CONF, "r", encoding="utf-8") as f:
-            orig_txt = f.read()
+        for p in paths:
+            with open(p, "r", encoding="utf-8") as f:
+                backups[p] = f.read()
 
         if not check_apache_proxy_configured():
-            new_txt = _replace_apache_proxy_block(orig_txt, APACHE_PROXY_BLOCK)
-            if new_txt is None:
-                return False
-            with open(APACHE_SITE_CONF, "w", encoding="utf-8") as f:
-                f.write(new_txt)
+            for p, orig_txt in backups.items():
+                new_txt = _replace_apache_proxy_block(orig_txt, APACHE_PROXY_BLOCK)
+                if new_txt is None:
+                    continue
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write(new_txt)
             chk = subprocess.run(["apache2ctl", "configtest"], capture_output=True, text=True, timeout=15)
             if chk.returncode != 0:
-                # Fallback for Apache < 2.4.47 without upgrade=websocket
-                legacy_txt = _replace_apache_proxy_block(orig_txt, APACHE_PROXY_BLOCK_LEGACY)
-                with open(APACHE_SITE_CONF, "w", encoding="utf-8") as f:
-                    f.write(legacy_txt)
+                for p, orig_txt in backups.items():
+                    legacy_txt = _replace_apache_proxy_block(orig_txt, APACHE_PROXY_BLOCK_LEGACY)
+                    if legacy_txt is not None:
+                        with open(p, "w", encoding="utf-8") as f:
+                            f.write(legacy_txt)
                 chk2 = subprocess.run(["apache2ctl", "configtest"], capture_output=True, text=True, timeout=15)
                 if chk2.returncode != 0:
-                    with open(APACHE_SITE_CONF, "w", encoding="utf-8") as f:
-                        f.write(orig_txt)
+                    for p, orig_txt in backups.items():
+                        with open(p, "w", encoding="utf-8") as f:
+                            f.write(orig_txt)
                     raise RuntimeError(f"Apache configtest failed: {chk2.stderr or chk2.stdout}")
         else:
             chk = subprocess.run(["apache2ctl", "configtest"], capture_output=True, text=True, timeout=15)
@@ -638,12 +657,13 @@ def ensure_apache_proxy():
         subprocess.run(["systemctl", "reload", "apache2"], capture_output=True, timeout=20)
         return True
     except Exception as e:
-        if orig_txt is not None:
+        if backups:
             try:
                 chk_cur = subprocess.run(["apache2ctl", "configtest"], capture_output=True, timeout=10)
                 if chk_cur.returncode != 0:
-                    with open(APACHE_SITE_CONF, "w", encoding="utf-8") as f:
-                        f.write(orig_txt)
+                    for p, orig_txt in backups.items():
+                        with open(p, "w", encoding="utf-8") as f:
+                            f.write(orig_txt)
             except Exception:
                 pass
         raise RuntimeError(f"Failed to configure Apache WebSocket proxy: {e}")
@@ -729,6 +749,15 @@ def _sync_tokens_file():
     os.replace(tmp, TOKENS_FILE)
 
 
+def _pid_matches_websockify_tokens(pid):
+    try:
+        with open(f"/proc/{int(pid)}/cmdline", "rb") as f:
+            raw = f.read().decode("utf-8", errors="ignore")
+        return ("websockify" in raw) and ("TokenFile" in raw) and (TOKENS_FILE in raw)
+    except Exception:
+        return False
+
+
 def _ensure_websockify_running():
     _ensure_run_dir()
     if os.path.isfile(WEBSOCKIFY_PID_FILE):
@@ -736,17 +765,26 @@ def _ensure_websockify_running():
             with open(WEBSOCKIFY_PID_FILE, "r", encoding="utf-8") as f:
                 old_pid = int(f.read().strip())
             if _is_pid_alive(old_pid) and _is_port_open(WEBSOCKIFY_PORT):
-                return old_pid
+                if _pid_matches_websockify_tokens(old_pid):
+                    return old_pid
+                _kill_pid(old_pid, wait_sec=1.5)
         except Exception:
             pass
     if _is_port_open(WEBSOCKIFY_PORT):
-        return 0
+        # Check if a stale unmanaged websockify holds port 6080
+        if shutil.which("pkill"):
+            try:
+                subprocess.run(["pkill", "-TERM", "-f", f"127.0.0.1:{WEBSOCKIFY_PORT}"], capture_output=True, timeout=3)
+                time.sleep(0.4)
+            except Exception:
+                pass
+        if _is_port_open(WEBSOCKIFY_PORT):
+            return 0
     cmd_base = _find_websockify_cmd()
     if not cmd_base:
         raise RuntimeError("websockify is not installed.")
     cmd = cmd_base + [
         "--web", NOVNC_WEB_DIR,
-        "--file-only",
         "--heartbeat", "30",
         "--token-plugin", "TokenFile",
         "--token-source", TOKENS_FILE,
@@ -960,7 +998,7 @@ def _build_novnc_url(token, vnc_password):
     from urllib.parse import quote
     ws_path = quote(f"firefox-vnc/websockify?token={token}", safe="")
     pw = quote(vnc_password, safe="")
-    return f"/firefox-vnc/vnc.html?autoconnect=1&resize=remote&reconnect=1&reconnect_delay=2000&show_dot=true&path={ws_path}&password={pw}"
+    return f"/firefox-vnc/vnc.html?autoconnect=1&resize=scale&reconnect=1&reconnect_delay=2000&show_dot=true&path={ws_path}&password={pw}"
 
 
 def _build_user_limits_meta(limits, username, sess=None, used_today_sec=None):

@@ -3,6 +3,9 @@ let internalDragItems = null;
 let pickerTargetWinId = null;
 
 const WIN_GEOM_KEY = 'win11_geom_' + CUR_USER;
+const WIN_SESSION_KEY = 'isrbox_open_windows_' + CUR_USER;
+let __restoringWinSession = false;
+
 function loadWinGeom(key) {
   try { return (JSON.parse(localStorage.getItem(WIN_GEOM_KEY) || '{}'))[key] || null; }
   catch (e) { return null; }
@@ -21,11 +24,202 @@ function saveWinGeom(key, winEl) {
   } catch (e) {}
 }
 
+function extractWindowSessionState(m) {
+  if (!m) return {};
+  if (m.type === 'explorer' && m.explorerState) {
+    const st = m.explorerState;
+    const actTab = (st.tabs || []).find(tb => tb.id === st.activeTabId) || (st.tabs || [])[0];
+    return {
+      share: st.data?.current_share || actTab?.share || 'home',
+      path: st.data?.rel_path ?? actTab?.path ?? ''
+    };
+  }
+  if (m.type === 'admin') {
+    return { tab: m.adminActiveTab || 'users' };
+  }
+  if (m.type === 'viewer' && m.viewerFile) {
+    return {
+      share: m.viewerFile.share || 'home',
+      rel: m.viewerFile.rel || '',
+      name: m.viewerFile.name || ''
+    };
+  }
+  if (m.sessionFile && (m.type === 'notepad' || m.type === 'epub' || m.type === 'photo' || m.type === 'pdf')) {
+    return {
+      share: m.sessionFile.share || 'home',
+      rel: m.sessionFile.rel || '',
+      name: m.sessionFile.name || ''
+    };
+  }
+  return {};
+}
+
+function saveOpenWindowsSession() {
+  if (__restoringWinSession) return;
+  try {
+    const persistableTypes = new Set([
+      'explorer', 'admin', 'settings', 'calculator', 'mail',
+      'notepad', 'epub', 'photo', 'pdf', 'firefox', 'viewer'
+    ]);
+    const list = Array.from(windowsRegistry.values())
+      .filter(m => m && m.el && m.el.isConnected && persistableTypes.has(m.type))
+      .sort((a, b) => (parseInt(a.el.style.zIndex || '0', 10) || 0) - (parseInt(b.el.style.zIndex || '0', 10) || 0))
+      .map(m => ({
+        type: m.type,
+        singletonKey: m.singletonKey || null,
+        minimized: m.el.classList.contains('minimized'),
+        maximized: m.el.classList.contains('maximized'),
+        focused: (m.id === focusedWindowId) && !m.el.classList.contains('minimized'),
+        state: extractWindowSessionState(m)
+      }));
+    localStorage.setItem(WIN_SESSION_KEY, JSON.stringify({ v: 1, windows: list }));
+  } catch (e) {}
+}
+
+function restoreOpenWindowsSession(initShare = 'home', initPath = '') {
+  const urlParams = new URLSearchParams(window.location.search);
+  const hasUrlNav = urlParams.has('share') || urlParams.has('path');
+  let saved = null;
+  try {
+    const raw = localStorage.getItem(WIN_SESSION_KEY);
+    if (raw !== null) {
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.windows)) saved = parsed.windows;
+    }
+  } catch (e) {
+    saved = null;
+  }
+
+  // First visit ever: open default Explorer
+  if (saved === null) {
+    openExplorerWindow(initShare, initPath, null, true);
+    return;
+  }
+
+  __restoringWinSession = true;
+  let focusTargetId = null;
+  let restoredExplorer = false;
+  try {
+    for (const w of saved) {
+      if (!w || !w.type) continue;
+      const st = w.state || {};
+      let meta = null;
+      try {
+        switch (w.type) {
+          case 'explorer': {
+            const sh = st.share || initShare || 'home';
+            const pt = st.path ?? '';
+            const matchInit = (sh === initShare && pt === (initPath || ''));
+            meta = openExplorerWindow(sh, pt, null, matchInit);
+            restoredExplorer = true;
+            break;
+          }
+          case 'admin':
+            if (IS_ADMIN && typeof openAdminWindow === 'function') {
+              meta = openAdminWindow(st.tab || 'users');
+            }
+            break;
+          case 'settings':
+            if (typeof openSettingsWindow === 'function') meta = openSettingsWindow();
+            break;
+          case 'calculator':
+            if (typeof openCalculatorWindow === 'function') meta = openCalculatorWindow();
+            break;
+          case 'mail':
+            if (typeof openMailWindow === 'function') meta = openMailWindow();
+            break;
+          case 'notepad':
+            if (st.rel && typeof openNotepadWithFile === 'function') {
+              meta = openNotepadWithFile(st.share || 'home', st.rel, st.name || st.rel);
+            } else if (typeof openNotepadWindow === 'function') {
+              meta = openNotepadWindow();
+            }
+            break;
+          case 'epub':
+            if (typeof openEpubEditor === 'function') {
+              meta = openEpubEditor(st.share || 'home', st.rel || '', st.name || '');
+            }
+            break;
+          case 'photo':
+            if (typeof openPhotoEditorWindow === 'function') {
+              meta = openPhotoEditorWindow(st.share || '', st.rel || '', st.name || '');
+            }
+            break;
+          case 'pdf':
+            if (typeof openPdfEditorWindow === 'function') {
+              meta = openPdfEditorWindow(st.share || '', st.rel || '', st.name || '');
+            }
+            break;
+          case 'firefox':
+            if (typeof openFirefoxWindow === 'function') meta = openFirefoxWindow();
+            break;
+          case 'viewer':
+            if (st.rel && typeof openViewerWindow === 'function') {
+              meta = openViewerWindow(st.share || 'home', st.rel, st.name || st.rel);
+            }
+            break;
+          default:
+            break;
+        }
+      } catch (e) {
+        meta = null;
+      }
+
+      if (meta && meta.el) {
+        if (w.maximized && !meta.el.classList.contains('no-resize')) {
+          meta.el.classList.add('maximized');
+        } else if (w.maximized === false) {
+          meta.el.classList.remove('maximized');
+        }
+        if (w.minimized) {
+          meta.el.classList.add('minimized');
+          meta.el.classList.remove('focused');
+          meta.taskBtn.classList.add('is-minimized');
+          meta.taskBtn.classList.remove('is-focused');
+        } else if (w.focused) {
+          focusTargetId = meta.id;
+        }
+      }
+    }
+
+    if (hasUrlNav && !restoredExplorer) {
+      const m = openExplorerWindow(initShare, initPath, null, true);
+      if (m) focusTargetId = m.id;
+    }
+
+    if (focusTargetId && windowsRegistry.has(focusTargetId)) {
+      const fm = windowsRegistry.get(focusTargetId);
+      if (fm && !fm.el.classList.contains('minimized')) {
+        focusOSWindow(focusTargetId);
+      }
+    } else {
+      const visible = Array.from(windowsRegistry.values()).filter(m => !m.el.classList.contains('minimized'));
+      if (visible.length) {
+        focusOSWindow(visible[visible.length - 1].id);
+      } else {
+        focusedWindowId = null;
+        windowsRegistry.forEach(m => {
+          m.el.classList.remove('focused');
+          m.taskBtn.classList.remove('is-focused');
+        });
+      }
+    }
+  } finally {
+    __restoringWinSession = false;
+    saveOpenWindowsSession();
+  }
+}
+
+window.addEventListener('beforeunload', () => saveOpenWindowsSession());
+
 function createOSWindow({ title, icon, width = 940, height = 600, type = 'generic', singletonKey = null, resizable = true }) {
   if (singletonKey) {
     for (const [id, meta] of windowsRegistry.entries()) {
       if (meta.singletonKey === singletonKey) {
-        if (meta.el.classList.contains('minimized')) meta.el.classList.remove('minimized');
+        if (meta.el.classList.contains('minimized')) {
+          meta.el.classList.remove('minimized');
+          meta.taskBtn.classList.remove('is-minimized');
+        }
         focusOSWindow(id);
         return meta;
       }
@@ -122,6 +316,7 @@ function createOSWindow({ title, icon, width = 940, height = 600, type = 'generi
       if (!e.target.closest('.os-win-controls')) {
         winEl.classList.toggle('maximized');
         saveWinGeom(geomKey, winEl);
+        saveOpenWindowsSession();
       }
     });
     winEl.querySelector('.act-max').addEventListener('click', (e) => {
@@ -129,6 +324,7 @@ function createOSWindow({ title, icon, width = 940, height = 600, type = 'generi
       winEl.classList.toggle('maximized');
       saveWinGeom(geomKey, winEl);
       focusOSWindow(winId);
+      saveOpenWindowsSession();
     });
   }
 
@@ -138,6 +334,7 @@ function createOSWindow({ title, icon, width = 940, height = 600, type = 'generi
     taskBtn.classList.add('is-minimized');
     taskBtn.classList.remove('is-focused');
     if (focusedWindowId === winId) focusedWindowId = null;
+    saveOpenWindowsSession();
   });
 
   winEl.querySelector('.act-close').addEventListener('click', (e) => {
@@ -151,6 +348,7 @@ function createOSWindow({ title, icon, width = 940, height = 600, type = 'generi
       focusedWindowId = rem.length ? rem[rem.length - 1] : null;
       if (focusedWindowId) focusOSWindow(focusedWindowId);
     }
+    saveOpenWindowsSession();
   });
 
   taskBtn.addEventListener('click', () => {
@@ -163,6 +361,7 @@ function createOSWindow({ title, icon, width = 940, height = 600, type = 'generi
       taskBtn.classList.add('is-minimized');
       taskBtn.classList.remove('is-focused');
       focusedWindowId = null;
+      saveOpenWindowsSession();
     } else {
       focusOSWindow(winId);
     }
@@ -182,6 +381,7 @@ function focusOSWindow(winId) {
     m.el.classList.toggle('focused', isFoc);
     m.taskBtn.classList.toggle('is-focused', isFoc);
   });
+  saveOpenWindowsSession();
 }
 
 function getActiveExplorerMeta() {
@@ -472,6 +672,7 @@ function openCalculatorWindow() {
     btn.addEventListener('click', () => handleKey(btn.dataset.k));
   });
   meta.calcHandler = handleKey;
+  return meta;
 }
 
 async function renderDetailedQuotas(container) {
@@ -568,6 +769,7 @@ function openSettingsWindow() {
   renderDetailedQuotas(meta.bodyEl.querySelector('.settings-quota-details'));
   renderUserWireGuardBox(meta.bodyEl.querySelector('.settings-wg-box'));
   renderUser2faBox(meta.bodyEl.querySelector('.settings-2fa-box'));
+  return meta;
 }
 
 function isTxtFile(name) {
@@ -596,6 +798,8 @@ function openViewerWindow(share, rel, name) {
     type: 'viewer',
     singletonKey: 'view_' + share + '::' + rel
   });
+  meta.viewerFile = { share: share || 'home', rel: rel || '', name: name || '' };
+  saveOpenWindowsSession();
   if (meta.bodyEl.hasChildNodes()) return meta;
 
   let zoom = 100;
@@ -1084,6 +1288,7 @@ async function navigateExplorerWindowTab(meta, tabId, share, path) {
       meta.taskLabelEl.textContent = `${t('desk_explorer')} — ${shortTitle}`;
       renderExplorerTabsInWindow(meta);
       renderExplorerWindow(meta, res);
+      saveOpenWindowsSession();
     }
   } catch (e) {
     showAjaxError('Network error');

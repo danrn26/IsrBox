@@ -433,6 +433,10 @@
       type: 'photo',
       singletonKey: 'app_photo_studio'
     });
+    if (initialShare && initialRel) {
+      meta.sessionFile = { share: initialShare, rel: initialRel, name: initialName || '' };
+      if (typeof saveOpenWindowsSession === 'function') saveOpenWindowsSession();
+    }
 
     if (meta.photoApi && meta.bodyEl.hasChildNodes()) {
       if (initialShare && initialRel) {

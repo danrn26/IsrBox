@@ -158,9 +158,11 @@ cat <<VHOST > /etc/apache2/sites-available/samba-manager.conf
         AllowOverride All
         Require all granted
     </Directory>
-    # IsrBox Firefox noVNC Proxy v2
+    # IsrBox Firefox noVNC Proxy v3
     ProxyTimeout 3600
-    ProxyPass /firefox-vnc/ http://127.0.0.1:6080/ upgrade=websocket nocanon
+    ProxyPass /firefox-vnc/websockify ws://127.0.0.1:6080/websockify nocanon
+    ProxyPassReverse /firefox-vnc/websockify ws://127.0.0.1:6080/websockify
+    ProxyPass /firefox-vnc/ http://127.0.0.1:6080/ nocanon
     ProxyPassReverse /firefox-vnc/ http://127.0.0.1:6080/
     # End IsrBox Firefox noVNC Proxy
     ErrorLog \${APACHE_LOG_DIR}/samba-manager-error.log

@@ -260,10 +260,18 @@
 
     function showFrame(url) {
       if (isClosing) return;
-      currentUrl = url;
+      // Clear any stale noVNC localStorage entries (e.g. after switching IP/domain or HTTPS port)
+      try {
+        ['host', 'port', 'encrypt', 'path'].forEach(k => localStorage.removeItem(k));
+      } catch (_) {}
+      const isHttps = window.location.protocol === 'https:';
+      const effPort = window.location.port || (isHttps ? '443' : '80');
+      const sep = url.includes('?') ? '&' : '?';
+      const fullUrl = `${url}${sep}host=${encodeURIComponent(window.location.hostname)}&port=${encodeURIComponent(effPort)}&encrypt=${isHttps ? '1' : '0'}`;
+      currentUrl = fullUrl;
       overlayEl.style.display = 'none';
       frameEl.style.display = 'block';
-      frameEl.src = url;
+      frameEl.src = fullUrl;
       btnReconn.style.display = 'inline-flex';
       btnFs.style.display = 'inline-flex';
       btnStop.style.display = 'inline-flex';
@@ -456,21 +464,13 @@
       ro.observe(stageEl);
     }
 
-    const onPageHide = () => {
-      if (!isClosing) {
-        isClosing = true;
-        sendStopNow(true);
-      }
-    };
-    window.addEventListener('pagehide', onPageHide);
-
     // Stop server-side Firefox automatically whenever user closes the Firefox window -> 0 RAM
+    // (Page refreshes keep the live session intact; idle watchdog reaps abandoned browser tabs)
     meta.cleanups.push(() => {
       isClosing = true;
       stopHeartbeat();
       clearTimeout(resizeTimer);
       if (ro) ro.disconnect();
-      window.removeEventListener('pagehide', onPageHide);
       window.removeEventListener('keydown', markActivity, true);
       sendStopNow(false);
     });

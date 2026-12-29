@@ -1086,7 +1086,7 @@ initAppearance();
 updateClock();
 setInterval(updateClock, 15000);
 renderDesktopShortcuts();
-openExplorerWindow(<?= json_encode($init_share, $jsonFlags) ?>, <?= json_encode($init_path, $jsonFlags) ?>, null, true);
+restoreOpenWindowsSession(<?= json_encode($init_share, $jsonFlags) ?>, <?= json_encode($init_path, $jsonFlags) ?>);
 
 const initFlash = document.getElementById('desktop-flash');
 if (initFlash) setTimeout(() => { initFlash.style.display = 'none'; }, 5000);
