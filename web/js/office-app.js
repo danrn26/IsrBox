@@ -128,28 +128,40 @@
       if (typeof openExplorerWindow === 'function') openExplorerWindow('home', '');
     };
 
-    (async () => {
+    async function refreshOfficeStatus() {
+      statusPill.innerHTML = `<span class="tag">⏳ ...</span>`;
       try {
         const st = await officeApi('status');
         if (st.ok && st.ready) {
           statusPill.innerHTML = `<span class="tag" style="background:rgba(22,163,74,0.2);color:#16a34a;font-weight:700">● ${escHtml(offTri('Collabora Active', 'Collabora Actif', 'Collabora Activo'))}</span>`;
           warnBanner.style.display = 'none';
         } else {
-          statusPill.innerHTML = `<span class="tag" style="background:rgba(245,158,11,0.2);color:#f59e0b;font-weight:700">⚠️ ${escHtml(offTri('Not Ready', 'Non configuré', 'No configurado'))}</span>`;
+          const isStarting = !!(st.ok && st.installed && st.enabled);
+          statusPill.innerHTML = `<span class="tag" style="background:rgba(245,158,11,0.2);color:#f59e0b;font-weight:700">${isStarting ? '⏳ ' + escHtml(offTri('Starting / Unreachable', 'Démarrage / Indisponible', 'Iniciando / No disponible')) : '⚠️ ' + escHtml(offTri('Not Ready', 'Non configuré', 'No configurado'))}</span>`;
           warnBanner.style.display = 'block';
           const adminBtn = (typeof IS_ADMIN !== 'undefined' && IS_ADMIN)
             ? ` <button type="button" class="btn-win" style="margin-left:8px;padding:4px 10px;font-size:.78rem" onclick="if(typeof openAdminWindow==='function')openAdminWindow('office')">⚙️ ${escHtml(offTri('Open Admin → Office', 'Ouvrir Admin → Office', 'Abrir Admin → Office'))}</button>`
             : '';
-          warnBanner.innerHTML = `⚠️ ${escHtml(offTri(
-            'Collabora Online is not yet installed or enabled on this server.',
-            'Collabora Online n\'est pas encore installé ou activé sur ce serveur.',
-            'Collabora Online aún no está instalado o activado en este servidor.'
-          ))}${adminBtn}`;
+          const msg = isStarting
+            ? offTri(
+                'Collabora Online is enabled but not responding yet (wait a few seconds or run Diagnostic in Admin → Office).',
+                'Collabora Online est activé mais ne répond pas encore (patientez quelques secondes ou lancez le Diagnostic dans Admin → Office).',
+                'Collabora Online está activado pero aún no responde (espera unos segundos o ejecuta el Diagnóstico en Admin → Office).'
+              )
+            : offTri(
+                'Collabora Online is not yet installed or enabled on this server.',
+                'Collabora Online n\'est pas encore installé ou activé sur ce serveur.',
+                'Collabora Online aún no está instalado o activado en este servidor.'
+              );
+          warnBanner.innerHTML = `⚠️ ${escHtml(msg)} <button type="button" class="btn-win sec off-retry-st" style="margin-left:8px;padding:4px 10px;font-size:.78rem">🔄 ${escHtml(offTri('Refresh', 'Actualiser', 'Actualizar'))}</button>${adminBtn}`;
+          const retryBtn = warnBanner.querySelector('.off-retry-st');
+          if (retryBtn) retryBtn.onclick = refreshOfficeStatus;
         }
       } catch (e) {
         statusPill.innerHTML = `<span class="tag" style="color:var(--danger)">Error</span>`;
       }
-    })();
+    }
+    refreshOfficeStatus();
 
     meta.bodyEl.querySelectorAll('.off-tpl-card').forEach(btn => {
       btn.onclick = async () => {

@@ -40,9 +40,10 @@ SUPPORTED_OFFICE_EXTS = {
     "pptx", "ppt", "odp", "ppsx", "potx",
 }
 
-APACHE_OFFICE_MARKER = "# IsrBox Collabora Office Proxy v1"
+APACHE_OFFICE_MARKER = "# IsrBox Collabora Office Proxy v2"
 APACHE_OFFICE_BLOCK = f"""    {APACHE_OFFICE_MARKER}
     AllowEncodedSlashes NoDecode
+    ProxyPreserveHost On
     <LocationMatch "^/(browser|hosting|cool|lool)">
         RequestHeader set X-Forwarded-Proto "https"
         LimitRequestBody 0
@@ -444,8 +445,37 @@ def _is_unit_active(unit):
         return False
 
 
+def check_coolwsd_configured():
+    """Return True if coolwsd.xml already has IPv4 loopback + SSL termination + local WOPI host."""
+    if not os.path.isfile(COOL_XML):
+        return False
+    try:
+        root = ET.parse(COOL_XML).getroot()
+        if (root.findtext("./ssl/enable") or "").strip().lower() != "false":
+            return False
+        if (root.findtext("./ssl/termination") or "").strip().lower() != "true":
+            return False
+        if (root.findtext("./net/proto") or "").strip() != "IPv4":
+            return False
+        if (root.findtext("./net/listen") or "").strip().lower() != "loopback":
+            return False
+        ag = root.find("./storage/wopi/alias_groups")
+        if ag is None or (ag.get("mode") or "").strip() != "groups":
+            return False
+        hosts = {h.text.strip() for h in ag.findall(".//host") if h.text}
+        return r"http://127\.0\.0\.1:8090" in hosts
+    except Exception:
+        return False
+
+
+def restart_coolwsd_if_active():
+    if shutil.which("systemctl") and os.path.isdir("/run/systemd/system") and _is_unit_active(COOL_SERVICE):
+        subprocess.run(["systemctl", "restart", COOL_SERVICE], capture_output=True, text=True, timeout=45)
+        _DISCOVERY_CACHE["ts"] = 0.0
+
+
 def configure_coolwsd_xml():
-    """Configure /etc/coolwsd/coolwsd.xml for loopback + Apache SSL termination + local WOPI."""
+    """Configure /etc/coolwsd/coolwsd.xml for IPv4 loopback + Apache SSL termination + local WOPI."""
     if not os.path.isfile(COOL_XML):
         raise RuntimeError(f"{COOL_XML} not found. Is coolwsd installed?")
 
@@ -453,6 +483,7 @@ def configure_coolwsd_xml():
         cmds = [
             ["coolconfig", "set", "ssl.enable", "false"],
             ["coolconfig", "set", "ssl.termination", "true"],
+            ["coolconfig", "set", "net.proto", "IPv4"],
             ["coolconfig", "set", "net.listen", "loopback"],
             ["coolconfig", "set", "storage.wopi.alias_groups[@mode]", "groups"],
             ["coolconfig", "set", "user_interface.mode", "tabbed"],
@@ -472,6 +503,13 @@ def configure_coolwsd_xml():
 
     _set_text("./ssl/enable", "false")
     _set_text("./ssl/termination", "true")
+    net_el = root.find("./net")
+    if net_el is not None:
+        proto_el = net_el.find("proto")
+        if proto_el is None:
+            proto_el = ET.SubElement(net_el, "proto")
+            proto_el.set("type", "string")
+        proto_el.text = "IPv4"
     _set_text("./net/listen", "loopback")
     _set_text("./user_interface/mode", "tabbed")
 

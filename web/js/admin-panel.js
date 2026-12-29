@@ -2247,7 +2247,7 @@ async function offAdmDiagnose(btnEl) {
       `${d.enabled ? '✅' : '❌'} Config enabled: ${d.enabled} (read_only=${d.read_only}, max=${d.max_file_mb}MB)`,
       `${d.coolwsd_active ? '✅' : '❌'} Service coolwsd: ${d.coolwsd_active ? 'Active' : 'Stopped'}`,
       `${d.wopi_active ? '✅' : '❌'} Service isrbox-wopi (127.0.0.1:8090): ${d.wopi_active ? 'Active' : 'Stopped'}`,
-      `${d.proxy_configured ? '✅' : '❌'} Apache Collabora Proxy v1: ${d.proxy_configured ? 'OK' : 'Missing'} (vhosts: ${(d.vhosts || []).join(', ')})`,
+      `${d.proxy_configured ? '✅' : '❌'} Apache Collabora Proxy v2: ${d.proxy_configured ? 'OK' : 'Missing'} (vhosts: ${(d.vhosts || []).join(', ')})`,
       `${d.wopi_health?.status === 200 ? '✅' : '❌'} Direct WOPI health (127.0.0.1:8090): ${fmt(d.wopi_health)}`,
       `${d.direct_discovery?.status === 200 ? '✅' : '❌'} Direct coolwsd discovery (127.0.0.1:9980): ${fmt(d.direct_discovery)}`,
       `${d.apache_discovery?.status === 200 ? '✅' : '❌'} Apache HTTPS :${d.web_port} /hosting/discovery: ${fmt(d.apache_discovery)}`,

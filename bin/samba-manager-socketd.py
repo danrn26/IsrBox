@@ -99,8 +99,12 @@ def main():
         try:
             import office_manager as om
             om.ensure_wopi_systemd_unit()
-            if om.load_config().get("enabled") and not om.check_apache_proxy_configured():
-                om.ensure_apache_proxy()
+            if om.load_config().get("enabled") and om.is_coolwsd_installed():
+                if not om.check_coolwsd_configured():
+                    om.configure_coolwsd_xml()
+                    om.restart_coolwsd_if_active()
+                if not om.check_apache_proxy_configured():
+                    om.ensure_apache_proxy()
         except Exception:
             pass
 
