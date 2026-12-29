@@ -110,6 +110,10 @@ def api_do_update(conn):
                     os.unlink(old_np)
                 except OSError:
                     pass
+        src_clients = os.path.join(repo, "clients")
+        if os.path.isdir(src_clients):
+            shutil.copytree(src_clients, f"{APP_DIR}/clients", dirs_exist_ok=True)
+            run(["chmod", "-R", "u=rwX,go=rX", f"{APP_DIR}/clients"])
 
     if saved_cfg is not None:
         os.makedirs(os.path.dirname(CFG_FILE), exist_ok=True)

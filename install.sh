@@ -71,6 +71,7 @@ git clone --depth 1 "${REPO_URL}" "${TMP_CLONE}"
 
 cp -r "${TMP_CLONE}/bin" "${APP_BASE}/"
 cp -r "${TMP_CLONE}/web" "${APP_BASE}/"
+[[ -d "${TMP_CLONE}/clients" ]] && cp -r "${TMP_CLONE}/clients" "${APP_BASE}/"
 cp "${TMP_CLONE}/VERSION" "${APP_BASE}/VERSION"
 
 # Appliquer la langue par défaut choisie
@@ -79,6 +80,7 @@ sed -i "s/const DEFAULT_UI_LANG = '[^']*';/const DEFAULT_UI_LANG = '${UI_LANG}';
 groupadd -f smbusers
 chown -R root:root "${APP_BASE}/bin"
 chown -R www-data:www-data "${APP_BASE}/web"
+[[ -d "${APP_BASE}/clients" ]] && chown -R root:www-data "${APP_BASE}/clients" && chmod -R u=rwX,go=rX "${APP_BASE}/clients"
 chown root:www-data "${APP_BASE}/tmp"
 for pyf in samba-manager-db.py samba-manager-socketd.py firefox_manager.py pdf_manager.py security_manager.py mail_helper.py epub_helper.py webdav_manager.py webdav_server.py; do
   [[ -f "${APP_BASE}/bin/${pyf}" ]] && chmod 750 "${APP_BASE}/bin/${pyf}"

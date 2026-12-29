@@ -2832,6 +2832,8 @@ async function renderUserWebdavBox(container, justCreated = null) {
       </tr>`).join('')
       || `<tr><td colspan="4" style="text-align:center;color:var(--win-muted);font-size:.8rem">${escHtml(secT('No App Passwords created yet.', 'Aucun mot de passe d\'application créé.', 'Sin contraseñas de aplicación creadas.'))}</td></tr>`;
 
+    const dlWinUrl = `/api/security.php?download_win_drive=1&lang=${encodeURIComponent(typeof currentLang !== 'undefined' ? currentLang : 'fr')}`;
+
     container.innerHTML = `
       <div class="act-stack" style="gap:10px">
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
@@ -2841,13 +2843,26 @@ async function renderUserWebdavBox(container, justCreated = null) {
             <button type="button" class="btn-win sec wd-copy-url" style="padding:4px 9px;font-size:.76rem">📋 ${escHtml(secT('Copy URL', 'Copier URL', 'Copiar URL'))}</button>
           </div>
         </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:8px;border:1px solid rgba(59,130,246,0.45);background:rgba(59,130,246,0.10)">
+          <div style="flex:1;min-width:220px">
+            <strong style="font-size:.85rem">🪟 ${escHtml(secT('IsrBox Drive for Windows (Recommended)', 'IsrBox Drive pour Windows (Recommandé)', 'IsrBox Drive para Windows (Recomendado)'))}</strong>
+            <div style="font-size:.77rem;color:var(--win-muted);margin-top:2px">
+              ${escHtml(secT(
+                'Native Windows tray app (free, ad-free, no 50MB limit) pre-configured with your server & account. Extract the ZIP and double-click Install-IsrBox-Drive.cmd.',
+                'Application Windows native avec icône barre des tâches (gratuite, sans pub, sans limite de 50 Mo), pré-configurée avec votre serveur et votre compte. Décompressez le ZIP puis double-cliquez sur Install-IsrBox-Drive.cmd.',
+                'App nativa de Windows con icono en la bandeja (gratis, sin anuncios, sin límite de 50 MB), preconfigurada con tu servidor y cuenta. Extrae el ZIP y abre Install-IsrBox-Drive.cmd.'
+              ))}
+            </div>
+          </div>
+          <a href="${dlWinUrl}" class="btn-win" style="text-decoration:none;white-space:nowrap">⬇️ ${escHtml(secT('Download for Windows', 'Télécharger (Windows)', 'Descargar (Windows)'))}</a>
+        </div>
         ${tfaNotice}
         ${createdBanner}
         <details style="border:1px solid var(--win-border);border-radius:8px;padding:8px 10px;background:var(--win-layer)">
           <summary style="cursor:pointer;font-weight:600;font-size:.82rem">📖 ${escHtml(secT('How to mount as a network drive (Windows / macOS / Linux / Mobile)', 'Comment monter en lecteur réseau (Windows / macOS / Linux / Mobile)', 'Cómo montar como unidad de red (Windows / macOS / Linux / Móvil)'))}</summary>
           <div style="margin-top:8px;display:flex;flex-direction:column;gap:6px;font-size:.8rem;color:var(--win-text)">
             <div><strong>📂 ${escHtml(secT('Available folders:', 'Dossiers disponibles :', 'Carpetas disponibles:'))}</strong> <code>/Home/</code>, <code>/Public/</code>, <code>/Groups/&lt;groupe&gt;/</code></div>
-            <div><strong>🪟 Windows :</strong> ${escHtml(secT('File Explorer → Map network drive → paste', 'Explorateur → Connecter un lecteur réseau → coller', 'Explorador → Conectar unidad de red → pegar'))} <code>${escHtml(baseUrl)}</code> ${escHtml(secT('or', 'ou', 'o'))} <code>${escHtml(winUnc)}</code> (${escHtml(secT('check "Connect using different credentials" & ensure Windows "WebClient" service is running', 'cocher « Informations d\'identification différentes » et vérifier que le service Windows « WebClient » est démarré', 'marcar "Otras credenciales" y verificar el servicio "WebClient" de Windows'))})</div>
+            <div><strong>🪟 Windows :</strong> ${escHtml(secT('Use IsrBox Drive above (recommended), or File Explorer → Map network drive →', 'Utilisez IsrBox Drive ci-dessus (recommandé), ou Explorateur → Connecter un lecteur réseau →', 'Usa IsrBox Drive arriba (recomendado), o Explorador → Conectar unidad de red →'))} <code>${escHtml(baseUrl)}</code> ${escHtml(secT('or', 'ou', 'o'))} <code>${escHtml(winUnc)}</code></div>
             <div><strong>🍎 macOS :</strong> ${escHtml(secT('Finder → Go → Connect to Server (⌘K) →', 'Finder → Aller → Se connecter au serveur (⌘K) →', 'Finder → Ir → Conectarse al servidor (⌘K) →'))} <code>${escHtml(baseUrl)}</code></div>
             <div><strong>🐧 Linux :</strong> ${escHtml(secT('Files (Nautilus / Dolphin) →', 'Fichiers (Nautilus / Dolphin) →', 'Archivos (Nautilus / Dolphin) →'))} <code>${escHtml(davsUrl)}</code></div>
             <div><strong>📱 Android / iOS :</strong> ${escHtml(secT('Solid Explorer, CX File Explorer, Owlfiles or macOS/iOS Files with URL', 'Solid Explorer, CX File Explorer, Owlfiles ou Fichiers avec l\'URL', 'Solid Explorer, CX File Explorer, Owlfiles o Archivos con la URL'))} <code>${escHtml(baseUrl)}</code></div>

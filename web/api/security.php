@@ -3,6 +3,104 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/_common.php';
 
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && !empty($_GET['download_win_drive'])) {
+    $auth = api_require_auth(false);
+    $curUser = $auth['user'];
+    $lang = strtolower(trim((string)($_GET['lang'] ?? 'fr')));
+    if (!in_array($lang, ['fr', 'en', 'es'], true)) {
+        $lang = 'fr';
+    }
+
+    $clientDir = dirname(__DIR__, 2) . '/clients/windows-drive';
+    $csPath = $clientDir . '/IsrBoxDrive.cs';
+    $cmdPath = $clientDir . '/Install-IsrBox-Drive.cmd';
+    $readmePath = $clientDir . '/README.txt';
+    if (!is_file($csPath) || !is_file($cmdPath)) {
+        http_response_code(404);
+        header('Content-Type: text/plain; charset=utf-8');
+        exit('IsrBox Drive Windows client files not found on server.');
+    }
+
+    $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || (($_SERVER['SERVER_PORT'] ?? '') == '443')
+        || (strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https');
+    $scheme = $isHttps ? 'https' : 'http';
+    $host = preg_replace('/[^a-zA-Z0-9.\-:\[\]]/', '', (string)($_SERVER['HTTP_HOST'] ?? 'localhost:8088'));
+    $serverUrl = $scheme . '://' . $host . '/webdav/';
+
+    $readOnly = false;
+    [$wRc, $wOut] = call_mgr(['--api-webdav-status', $curUser], 15);
+    if ($wRc === 0) {
+        $wDec = json_decode($wOut, true);
+        if (is_array($wDec) && !empty($wDec['read_only'])) {
+            $readOnly = true;
+        }
+    }
+
+    $cfgJson = json_encode([
+        'server_url' => $serverUrl,
+        'share_path' => '/',
+        'username' => $curUser,
+        'password_dpapi' => '',
+        'drive_letter' => 'Z',
+        'read_only' => $readOnly,
+        'auto_mount' => true,
+        'start_with_windows' => false,
+        'lang' => $lang,
+    ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+
+    $toCrlf = static function (string $s): string {
+        return str_replace("\n", "\r\n", str_replace("\r\n", "\n", $s));
+    };
+
+    $entries = [
+        'IsrBox-Drive/IsrBoxDrive.cs' => (string)file_get_contents($csPath),
+        'IsrBox-Drive/Install-IsrBox-Drive.cmd' => $toCrlf((string)file_get_contents($cmdPath)),
+        'IsrBox-Drive/config.json' => $toCrlf((string)$cfgJson . "\n"),
+    ];
+    if (is_file($readmePath)) {
+        $entries['IsrBox-Drive/README.txt'] = $toCrlf((string)file_get_contents($readmePath));
+    }
+
+    // Pure-PHP ZIP builder (works even without php-zip extension)
+    $useDeflate = function_exists('gzdeflate');
+    $localData = '';
+    $centralDir = '';
+    $offset = 0;
+    $count = 0;
+    $dosTime = 0;
+    $dosDate = ((2026 - 1980) << 9) | (12 << 5) | 29;
+    foreach ($entries as $name => $raw) {
+        $crc = crc32($raw);
+        $uLen = strlen($raw);
+        if ($useDeflate) {
+            $comp = gzdeflate($raw, 6);
+            $method = 8;
+        } else {
+            $comp = $raw;
+            $method = 0;
+        }
+        $cLen = strlen($comp);
+        $nLen = strlen($name);
+
+        $localHdr = pack('VvvvvvVVVvv', 0x04034b50, 20, 0x0800, $method, $dosTime, $dosDate, $crc, $cLen, $uLen, $nLen, 0) . $name;
+        $localData .= $localHdr . $comp;
+
+        $centralDir .= pack('VvvvvvvVVVvvvvvVV', 0x02014b50, 20, 20, 0x0800, $method, $dosTime, $dosDate, $crc, $cLen, $uLen, $nLen, 0, 0, 0, 0, 32, $offset) . $name;
+        $offset += strlen($localHdr) + $cLen;
+        $count++;
+    }
+    $eocd = pack('VvvvvVVv', 0x06054b50, 0, 0, $count, $count, strlen($centralDir), $offset, 0);
+    $zipBytes = $localData . $centralDir . $eocd;
+
+    header('Content-Type: application/zip');
+    header('Content-Disposition: attachment; filename="IsrBox-Drive-Windows.zip"');
+    header('Content-Length: ' . strlen($zipBytes));
+    header('Cache-Control: no-store, private');
+    echo $zipBytes;
+    exit;
+}
+
 api_require_post();
 $action = trim((string)($_POST['action'] ?? ''));
 $allowSetup = in_array($action, ['2fa_status', '2fa_begin', '2fa_confirm'], true);

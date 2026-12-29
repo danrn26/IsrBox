@@ -1979,7 +1979,10 @@ function renderSecurityAdminTab(d) {
               ))}
             </small>
           </div>
-          <button type="button" class="btn-win sec" style="padding:5px 10px;font-size:.78rem" onclick="secAdmCopyWebdavUrl(${escHtml(JSON.stringify(wdUrl))})">📋 ${escHtml(fwTri('Copy URL', 'Copier URL', 'Copiar URL'))}</button>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button type="button" class="btn-win sec" style="padding:5px 10px;font-size:.78rem" onclick="secAdmCopyWebdavUrl(${escHtml(JSON.stringify(wdUrl))})">📋 ${escHtml(fwTri('Copy URL', 'Copier URL', 'Copiar URL'))}</button>
+            <a href="/api/security.php?download_win_drive=1&amp;lang=${encodeURIComponent(typeof currentLang !== 'undefined' ? currentLang : 'fr')}" class="btn-win sec" style="padding:5px 10px;font-size:.78rem;text-decoration:none">🪟 ${escHtml(fwTri('IsrBox Drive (Windows)', 'IsrBox Drive (Windows)', 'IsrBox Drive (Windows)'))}</a>
+          </div>
         </div>
         <form onsubmit="handleAdminForm(event, this)" class="act-stack" style="gap:10px">
           <input type="hidden" name="sub_action" value="webdav_set">
