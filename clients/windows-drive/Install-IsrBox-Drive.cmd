@@ -70,7 +70,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "$s2.TargetPath = '%EXE_PATH%'; $s2.WorkingDirectory = '%APP_DIR%'; $s2.Description = 'IsrBox Drive - Lecteur reseau HTTPS'; $s2.Save();"
 
 echo.
-echo [OK] IsrBox Drive installe avec succes ! Lancement en cours...
-start "" "%EXE_PATH%"
+echo [OK] IsrBox Drive installe avec succes ! Lancement dans la session Windows...
+explorer.exe "%EXE_PATH%"
 timeout /t 2 >nul
 exit /b 0

@@ -12,6 +12,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -29,6 +30,26 @@ namespace IsrBoxDrive
         private static void Main(string[] args)
         {
             ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls12;
+
+            // If launched elevated (Run as Administrator), Windows hides mounted WinFsp drives from Explorer.
+            // Relaunch once via explorer.exe so it runs in the normal Desktop session (safe if UAC is off via stamp).
+            try
+            {
+                WindowsPrincipal wp = new WindowsPrincipal(WindowsIdentity.GetCurrent());
+                if (wp.IsInRole(WindowsBuiltInRole.Administrator))
+                {
+                    string stamp = Path.Combine(Path.GetTempPath(), "isrbox_drive_deelevate.stamp");
+                    bool recent = File.Exists(stamp) && (DateTime.UtcNow - File.GetLastWriteTimeUtc(stamp)).TotalSeconds < 6;
+                    if (!recent)
+                    {
+                        File.WriteAllText(stamp, "1");
+                        Process.Start("explorer.exe", "\"" + Application.ExecutablePath + "\"");
+                        return;
+                    }
+                }
+            }
+            catch { }
+
             bool createdNew;
             _singleInstanceMutex = new Mutex(true, "Local\\IsrBoxDriveSingleInstanceMutex", out createdNew);
             if (!createdNew)
@@ -60,6 +81,9 @@ namespace IsrBoxDrive
     internal static class NativeMethods
     {
         public const int HWND_BROADCAST = 0xffff;
+        public const uint SHCNE_DRIVEADD = 0x00000100;
+        public const uint SHCNE_DRIVEREMOVED = 0x00000080;
+        public const uint SHCNF_PATHW = 0x0005;
         public static readonly int WM_SHOWME = RegisterWindowMessage("WM_ISRBOX_DRIVE_SHOWME");
 
         [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
@@ -71,9 +95,21 @@ namespace IsrBoxDrive
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool DestroyIcon(IntPtr hIcon);
 
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        private static extern void SHChangeNotify(uint wEventId, uint uFlags, string dwItem1, IntPtr dwItem2);
+
         public static void BroadcastShowMessage()
         {
             PostMessage((IntPtr)HWND_BROADCAST, WM_SHOWME, IntPtr.Zero, IntPtr.Zero);
+        }
+
+        public static void NotifyDriveChanged(string driveRoot, bool added)
+        {
+            try
+            {
+                SHChangeNotify(added ? SHCNE_DRIVEADD : SHCNE_DRIVEREMOVED, SHCNF_PATHW, driveRoot, IntPtr.Zero);
+            }
+            catch { }
         }
     }
 
@@ -1044,7 +1080,8 @@ namespace IsrBoxDrive
                 try
                 {
                     string obscuredPass = ObscureRclonePassword(rclonePath, pass);
-                    string volName = "IsrBox (" + Regex.Replace(user, @"[^a-zA-Z0-9._-]", "") + ")";
+                    string cleanUser = Regex.Replace(user, @"[^a-zA-Z0-9._-]", "");
+                    string volName = string.IsNullOrEmpty(cleanUser) ? "IsrBox" : ("IsrBox_" + cleanUser);
                     StringBuilder args = new StringBuilder();
                     args.Append("mount isrbox: ").Append(dl).Append(": ");
                     args.Append("--vfs-cache-mode full ");
@@ -1053,8 +1090,9 @@ namespace IsrBoxDrive
                     args.Append("--vfs-read-chunk-size 16M ");
                     args.Append("--dir-cache-time 30s ");
                     args.Append("--cache-dir \"").Append(_cacheDir).Append("\" ");
-                    args.Append("--network-mode ");
                     args.Append("--volname \"").Append(volName).Append("\" ");
+                    args.Append("--no-console ");
+                    args.Append("--links ");
                     args.Append("--log-level NOTICE ");
                     if (ro) args.Append("--read-only ");
 
@@ -1085,6 +1123,7 @@ namespace IsrBoxDrive
                     {
                         _isMounted = false;
                         _isConnecting = false;
+                        NativeMethods.NotifyDriveChanged(dl + ":\\", false);
                         AppendLog(Tr("Lecteur deconnecte.", "Drive disconnected.", "Unidad desconectada."));
                         UpdateMountVisuals();
                     };
@@ -1111,6 +1150,21 @@ namespace IsrBoxDrive
                     {
                         _isConnecting = false;
                         _isMounted = true;
+                        NativeMethods.NotifyDriveChanged(dl + ":\\", true);
+                        try
+                        {
+                            string[] entries = Directory.GetFileSystemEntries(dl + ":\\");
+                            List<string> names = new List<string>();
+                            for (int k = 0; k < entries.Length && k < 6; k++)
+                            {
+                                names.Add(Path.GetFileName(entries[k]));
+                            }
+                            AppendLog(Tr("Contenu visible sur " + dl + ": -> ", "Visible on " + dl + ": -> ", "Visible en " + dl + ": -> ") + (names.Count > 0 ? string.Join(", ", names.ToArray()) : "(vide)"));
+                        }
+                        catch (Exception exList)
+                        {
+                            AppendLog("Listing warning: " + exList.Message);
+                        }
                         AppendLog(Tr("Lecteur " + dl + ": monte avec succes !", "Drive " + dl + ": mounted successfully!", "Unidad " + dl + ": montada con exito!"));
                         UpdateMountVisuals();
                         if (_tray != null)
