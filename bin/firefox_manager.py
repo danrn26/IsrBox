@@ -382,7 +382,7 @@ def _read_session_resource_usage(username, sess):
                     continue
                 m_name = re.search(r"^Name:\s+(\S+)", txt, re.M)
                 pname = (m_name.group(1) if m_name else "").lower()
-                if not any(k in pname for k in ("firefox", "web content", "isolated web", "rdd", "utility", "socket process", "xvfb", "openbox", "x11vnc", "gecko")):
+                if not any(k in pname for k in ("firefox", "web content", "isolated web", "rdd", "utility", "socket process", "xvfb", "xtigervnc", "openbox", "x11vnc", "gecko")):
                     continue
                 procs += 1
                 m_rss = re.search(r"^VmRSS:\s+(\d+)", txt, re.M)
@@ -708,17 +708,69 @@ def ensure_apache_proxy():
         raise RuntimeError(f"Failed to configure Apache WebSocket proxy: {e}")
 
 
+def _find_tigervnc_bin():
+    return shutil.which("Xtigervnc") or ""
+
+
+def _find_tigervnc_passwd_bin():
+    return shutil.which("tigervncpasswd") or shutil.which("vncpasswd") or ""
+
+
+def _write_vnc_passwd(pw_file, vnc_pass, uid, gid, use_tigervnc):
+    if use_tigervnc:
+        pw_bin = _find_tigervnc_passwd_bin()
+        if not pw_bin:
+            raise RuntimeError("tigervncpasswd is not installed.")
+        r = subprocess.run(
+            [pw_bin, "-f"],
+            input=(vnc_pass + "\n").encode("utf-8"),
+            capture_output=True,
+            timeout=5,
+        )
+        if r.returncode != 0 or len(r.stdout) < 8:
+            raise RuntimeError(f"tigervncpasswd failed: {(r.stderr or b'').decode('utf-8', errors='replace')[:200]}")
+        with open(pw_file, "wb") as f:
+            f.write(r.stdout)
+    else:
+        with open(pw_file, "w", encoding="utf-8") as f:
+            f.write(vnc_pass + "\n")
+    os.chown(pw_file, uid, gid)
+    os.chmod(pw_file, 0o600)
+
+
+def ensure_tigervnc_installed():
+    """Best-effort auto-install of tigervnc-standalone-server (~2.8 MB) for native dynamic noVNC resize."""
+    if _find_tigervnc_bin() and _find_tigervnc_passwd_bin():
+        return True
+    if not _find_firefox_binary() or not shutil.which("apt-get"):
+        return False
+    try:
+        env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+        subprocess.run(["apt-get", "update", "-qq"], env=env, capture_output=True, timeout=120)
+        r = subprocess.run(
+            ["apt-get", "install", "-y", "-qq", "tigervnc-standalone-server"],
+            env=env,
+            capture_output=True,
+            timeout=240,
+        )
+        return r.returncode == 0 and bool(_find_tigervnc_bin())
+    except Exception:
+        return False
+
+
 def check_stack_installed():
     missing = []
     ff_bin = _find_firefox_binary()
+    has_tiger = bool(_find_tigervnc_bin() and _find_tigervnc_passwd_bin())
     if not ff_bin:
         missing.append("firefox (native .deb)")
-    if not shutil.which("Xvfb"):
-        missing.append("xvfb")
+    if not has_tiger:
+        if not shutil.which("Xvfb"):
+            missing.append("xvfb")
+        if not shutil.which("x11vnc"):
+            missing.append("x11vnc")
     if not shutil.which("openbox"):
         missing.append("openbox")
-    if not shutil.which("x11vnc"):
-        missing.append("x11vnc")
     if not _find_websockify_cmd():
         missing.append("python3-websockify")
     if not os.path.isfile(os.path.join(NOVNC_WEB_DIR, "vnc.html")):
@@ -729,6 +781,7 @@ def check_stack_installed():
         "missing": missing,
         "firefox_bin": ff_bin or "",
         "apache_proxy_ok": proxy_ok,
+        "dynamic_resize": has_tiger,
     }
 
 
@@ -869,8 +922,12 @@ def _cleanup_user_session_unlocked(username):
                 subprocess.run(["systemctl", "stop", cg_unit], capture_output=True, timeout=5)
             except Exception:
                 pass
-        for key in ("vnc_pid", "wm_pid", "xvfb_pid"):
-            _kill_pid(sess.get(key), wait_sec=1.0)
+        seen_pids = set()
+        for key in ("wm_pid", "vnc_pid", "xvfb_pid"):
+            p = sess.get(key)
+            if p and p not in seen_pids:
+                seen_pids.add(p)
+                _kill_pid(p, wait_sec=1.0)
         prof_dir = os.path.join(PROFILE_BASE_DIR, username, "profile")
         if shutil.which("pkill"):
             try:
@@ -1033,11 +1090,12 @@ def _drop_privs_fn(uid, gid, extra_groups=None):
     return _preexec
 
 
-def _build_novnc_url(token, vnc_password):
+def _build_novnc_url(token, vnc_password, resize_mode="scale"):
     from urllib.parse import quote
     ws_path = quote(f"firefox-vnc/websockify?token={token}", safe="")
     pw = quote(vnc_password, safe="")
-    return f"/firefox-vnc/vnc.html?autoconnect=1&resize=scale&reconnect=1&reconnect_delay=2000&show_dot=true&path={ws_path}&password={pw}"
+    rmode = "remote" if resize_mode == "remote" else "scale"
+    return f"/firefox-vnc/vnc.html?autoconnect=1&resize={rmode}&reconnect=1&reconnect_delay=2000&show_dot=true&path={ws_path}&password={pw}"
 
 
 def _build_user_limits_meta(limits, username, sess=None, used_today_sec=None):
@@ -1253,7 +1311,7 @@ def firefox_status(username):
                 "height": sess.get("height", 800),
                 "started_at": sess.get("started_at", 0),
                 "downloads_rel": "Downloads",
-                "url": _build_novnc_url(sess["token"], sess["vnc_password"]),
+                "url": _build_novnc_url(sess["token"], sess["vnc_password"], "remote" if sess.get("backend") == "tigervnc" else "scale"),
                 "ws_path": f"firefox-vnc/websockify?token={sess['token']}",
                 "limits": _build_user_limits_meta(limits, u, sess, used_sec),
             }
@@ -1382,7 +1440,7 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
                 "height": existing.get("height", h),
                 "started_at": existing.get("started_at", 0),
                 "downloads_rel": "Downloads",
-                "url": _build_novnc_url(existing["token"], existing["vnc_password"]),
+                "url": _build_novnc_url(existing["token"], existing["vnc_password"], "remote" if existing.get("backend") == "tigervnc" else "scale"),
                 "ws_path": f"firefox-vnc/websockify?token={existing['token']}",
                 "limits": _build_user_limits_meta(limits, u, existing, used_sec),
             }
@@ -1414,11 +1472,11 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
         # RFC 6143 VNC DES auth truncates passwords to 8 chars; token is the 256-bit primary secret
         vnc_pass = secrets.token_hex(4)
 
+        tiger_bin = _find_tigervnc_bin()
+        use_tiger = bool(tiger_bin and _find_tigervnc_passwd_bin())
+
         pw_file = _passwd_file(u)
-        with open(pw_file, "w", encoding="utf-8") as f:
-            f.write(vnc_pass + "\n")
-        os.chown(pw_file, env_info["uid"], env_info["gid"])
-        os.chmod(pw_file, 0o600)
+        _write_vnc_passwd(pw_file, vnc_pass, env_info["uid"], env_info["gid"], use_tiger)
 
         xvfb_log_path = os.path.join(env_info["user_root"], "xvfb.log")
         vnc_log_path = os.path.join(env_info["user_root"], "x11vnc.log")
@@ -1450,30 +1508,70 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
         xvfb_proc = wm_proc = ff_proc = vnc_proc = None
         cgroup_unit = None
         try:
-            xvfb_log = open(xvfb_log_path, "ab")
-            xvfb_proc = subprocess.Popen(
-                ["Xvfb", f":{disp}", "-screen", "0", f"{w}x{h}x24", "-nolisten", "tcp", "+extension", "RANDR"],
-                stdin=subprocess.DEVNULL,
-                stdout=xvfb_log,
-                stderr=xvfb_log,
-                env=base_env,
-                preexec_fn=preexec,
-            )
-            xvfb_log.close()
-
             sock_x = f"/tmp/.X11-unix/X{disp}"
-            deadline = time.time() + 5.0
-            while time.time() < deadline:
-                if os.path.exists(sock_x):
-                    break
-                if xvfb_proc.poll() is not None:
+            if use_tiger:
+                vnc_log = open(vnc_log_path, "ab")
+                xvnc_cmd = [
+                    tiger_bin,
+                    f":{disp}",
+                    "-desktop", f"IsrBox-Firefox-{u}",
+                    "-geometry", f"{w}x{h}",
+                    "-depth", "24",
+                    "-interface", "127.0.0.1",
+                    "-rfbport", str(vnc_port),
+                    "-rfbauth", pw_file,
+                    "-SecurityTypes", "VncAuth",
+                    "-AlwaysShared",
+                    "-AcceptSetDesktopSize=1",
+                    "-nolisten", "tcp",
+                ]
+                xvfb_proc = subprocess.Popen(
+                    xvnc_cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=vnc_log,
+                    stderr=vnc_log,
+                    env=base_env,
+                    preexec_fn=preexec,
+                )
+                vnc_log.close()
+                vnc_proc = xvfb_proc
+
+                deadline = time.time() + 6.0
+                while time.time() < deadline:
+                    if os.path.exists(sock_x) and _is_port_open(vnc_port):
+                        break
+                    if xvfb_proc.poll() is not None:
+                        detail = _tail_file(vnc_log_path)
+                        raise RuntimeError(f"Xtigervnc failed to start. {detail}".strip())
+                    time.sleep(0.08)
+                if not (os.path.exists(sock_x) and _is_port_open(vnc_port)):
+                    detail = _tail_file(vnc_log_path)
+                    raise RuntimeError(f"Timed out waiting for Xtigervnc display/port. {detail}".strip())
+                time.sleep(0.15)
+            else:
+                xvfb_log = open(xvfb_log_path, "ab")
+                xvfb_proc = subprocess.Popen(
+                    ["Xvfb", f":{disp}", "-screen", "0", f"{w}x{h}x24", "-nolisten", "tcp", "+extension", "RANDR"],
+                    stdin=subprocess.DEVNULL,
+                    stdout=xvfb_log,
+                    stderr=xvfb_log,
+                    env=base_env,
+                    preexec_fn=preexec,
+                )
+                xvfb_log.close()
+
+                deadline = time.time() + 5.0
+                while time.time() < deadline:
+                    if os.path.exists(sock_x):
+                        break
+                    if xvfb_proc.poll() is not None:
+                        detail = _tail_file(xvfb_log_path)
+                        raise RuntimeError(f"Xvfb failed to start. {detail}".strip())
+                    time.sleep(0.08)
+                if not os.path.exists(sock_x):
                     detail = _tail_file(xvfb_log_path)
-                    raise RuntimeError(f"Xvfb failed to start. {detail}".strip())
-                time.sleep(0.08)
-            if not os.path.exists(sock_x):
-                detail = _tail_file(xvfb_log_path)
-                raise RuntimeError(f"Timed out waiting for Xvfb display. {detail}".strip())
-            time.sleep(0.2)
+                    raise RuntimeError(f"Timed out waiting for Xvfb display. {detail}".strip())
+                time.sleep(0.2)
 
             wm_proc = subprocess.Popen(
                 ["openbox", "--config-file", env_info["rc_path"]],
@@ -1514,41 +1612,42 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
                 )
             ff_log.close()
 
-            vnc_log = open(vnc_log_path, "ab")
-            vnc_cmd = [
-                "x11vnc",
-                "-display", f":{disp}",
-                "-rfbport", str(vnc_port),
-                "-listen", "127.0.0.1",
-                "-localhost",
-                "-passwdfile", pw_file,
-                "-forever",
-                "-shared",
-                "-noxdamage",
-                "-xrandr", "resize",
-                "-ncache", "0",
-            ]
-            vnc_proc = subprocess.Popen(
-                vnc_cmd,
-                stdin=subprocess.DEVNULL,
-                stdout=vnc_log,
-                stderr=vnc_log,
-                env=base_env,
-                preexec_fn=preexec,
-            )
-            vnc_log.close()
+            if not use_tiger:
+                vnc_log = open(vnc_log_path, "ab")
+                vnc_cmd = [
+                    "x11vnc",
+                    "-display", f":{disp}",
+                    "-rfbport", str(vnc_port),
+                    "-listen", "127.0.0.1",
+                    "-localhost",
+                    "-passwdfile", pw_file,
+                    "-forever",
+                    "-shared",
+                    "-noxdamage",
+                    "-xrandr", "resize",
+                    "-ncache", "0",
+                ]
+                vnc_proc = subprocess.Popen(
+                    vnc_cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=vnc_log,
+                    stderr=vnc_log,
+                    env=base_env,
+                    preexec_fn=preexec,
+                )
+                vnc_log.close()
 
-            deadline = time.time() + 6.0
-            while time.time() < deadline:
-                if _is_port_open(vnc_port):
-                    break
-                if vnc_proc.poll() is not None:
+                deadline = time.time() + 6.0
+                while time.time() < deadline:
+                    if _is_port_open(vnc_port):
+                        break
+                    if vnc_proc.poll() is not None:
+                        detail = _tail_file(vnc_log_path)
+                        raise RuntimeError(f"x11vnc failed to start. {detail}".strip())
+                    time.sleep(0.1)
+                if not _is_port_open(vnc_port):
                     detail = _tail_file(vnc_log_path)
-                    raise RuntimeError(f"x11vnc failed to start. {detail}".strip())
-                time.sleep(0.1)
-            if not _is_port_open(vnc_port):
-                detail = _tail_file(vnc_log_path)
-                raise RuntimeError(f"Timed out waiting for x11vnc port. {detail}".strip())
+                    raise RuntimeError(f"Timed out waiting for x11vnc port. {detail}".strip())
 
             # Verify Firefox process stayed alive; if systemd-run --scope failed (e.g. container/cgroup restriction), fall back cleanly
             time.sleep(0.35)
@@ -1575,8 +1674,10 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
                 raise RuntimeError(f"Firefox exited immediately (rc={ff_proc.returncode}). {detail}".strip())
 
             now_ts = int(time.time())
+            backend = "tigervnc" if use_tiger else "xvfb"
             sess = {
                 "username": u,
+                "backend": backend,
                 "display": disp,
                 "vnc_port": vnc_port,
                 "token": token,
@@ -1601,18 +1702,21 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
                 "installed": True,
                 "running": True,
                 "already_running": False,
+                "backend": backend,
                 "display": disp,
                 "width": w,
                 "height": h,
                 "started_at": now_ts,
                 "downloads_rel": "Downloads",
-                "url": _build_novnc_url(token, vnc_pass),
+                "url": _build_novnc_url(token, vnc_pass, "remote" if use_tiger else "scale"),
                 "ws_path": f"firefox-vnc/websockify?token={token}",
                 "limits": _build_user_limits_meta(limits, u, sess, used_sec),
             }
         except Exception:
-            for p in (ff_proc, vnc_proc, wm_proc, xvfb_proc):
-                if p and p.pid:
+            seen_err_pids = set()
+            for p in (ff_proc, wm_proc, vnc_proc, xvfb_proc):
+                if p and p.pid and p.pid not in seen_err_pids:
+                    seen_err_pids.add(p.pid)
                     _kill_pid(p.pid)
             if cgroup_unit and shutil.which("systemctl"):
                 try:
@@ -1880,6 +1984,8 @@ def firefox_install():
         r1 = subprocess.run(["apt-get", "install", "-y", "-qq"] + base_pkgs, env=env, capture_output=True, text=True, timeout=300)
         if r1.returncode != 0:
             raise RuntimeError(f"Base package installation failed: {r1.stderr[-400:]}")
+        # Install TigerVNC standalone server for native RFB SetDesktopSize dynamic window resizing
+        subprocess.run(["apt-get", "install", "-y", "-qq", "tigervnc-standalone-server"], env=env, capture_output=True, text=True, timeout=180)
 
         # Install native Firefox .deb (avoiding Ubuntu Snap wrapper)
         if not _find_firefox_binary():

@@ -84,6 +84,7 @@ def main():
             import firefox_manager as fm
             if not fm.check_apache_proxy_configured():
                 fm.ensure_apache_proxy()
+            fm.ensure_tigervnc_installed()
             fm.ensure_firefox_unattended_upgrades()
             fm.apply_firefox_policies()
             fm.start_watchdog()
