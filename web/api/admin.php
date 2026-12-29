@@ -473,7 +473,7 @@ if ($sub === 'add_user') {
         'max_concurrent' => max(0, min(50, (int)($_POST['ff_max_concurrent'] ?? 5))),
         'max_ram_mb' => max(0, min(32768, (int)($_POST['ff_max_ram_mb'] ?? 1536))),
         'max_cpu_pct' => max(0, min(1600, (int)($_POST['ff_max_cpu_pct'] ?? 100))),
-        'max_tasks' => max(0, min(4096, (int)($_POST['ff_max_tasks'] ?? 256))),
+        'max_tasks' => max(0, min(8192, (int)($_POST['ff_max_tasks'] ?? 1024))),
         'max_content_procs' => max(1, min(8, (int)($_POST['ff_max_content_procs'] ?? 4))),
         'idle_timeout_min' => max(0, min(1440, (int)($_POST['ff_idle_timeout_min'] ?? 20))),
         'max_session_min' => max(0, min(1440, (int)($_POST['ff_max_session_min'] ?? 120))),

@@ -1440,7 +1440,7 @@ function renderFirefoxAdminTab(d) {
   const ff = d.firefox || {};
   const lim = ff.limits || {
     enabled: true, max_concurrent: 5, max_ram_mb: 1536, max_cpu_pct: 100,
-    max_tasks: 256, max_content_procs: 4, idle_timeout_min: 20,
+    max_tasks: 1024, max_content_procs: 4, idle_timeout_min: 20,
     max_session_min: 120, daily_quota_min: 0, filter_mode: 'off',
     blocked_domains: [], allowed_domains: [],
     disable_addons: false, disable_private: false, disable_downloads: false, disable_about_config: false,
@@ -1536,7 +1536,7 @@ function renderFirefoxAdminTab(d) {
           </label>
           <label class="act-stack" style="gap:3px;font-size:.78rem;color:var(--win-muted)">
             ${escHtml(fwTri('Max OS Processes (TasksMax)', 'Processus max (TasksMax)', 'Procesos máx (TasksMax)'))}
-            <input type="number" name="ff_max_tasks" min="0" max="4096" value="${Number(lim.max_tasks ?? 256)}">
+            <input type="number" name="ff_max_tasks" min="0" max="8192" value="${Number(lim.max_tasks ?? 1024)}">
           </label>
           <label class="act-stack" style="gap:3px;font-size:.78rem;color:var(--win-muted)">
             ${escHtml(fwTri('Firefox Content Procs (1–8)', 'Processus contenu Firefox (1–8)', 'Procesos contenido Firefox (1–8)'))}

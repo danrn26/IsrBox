@@ -44,7 +44,7 @@ DEFAULT_LIMITS = {
     "max_concurrent": 5,
     "max_ram_mb": 1536,
     "max_cpu_pct": 100,
-    "max_tasks": 256,
+    "max_tasks": 1024,
     "max_content_procs": 4,
     "idle_timeout_min": 20,
     "max_session_min": 120,
@@ -105,9 +105,11 @@ def sanitize_limits(raw):
     cfg["max_cpu_pct"] = _i("max_cpu_pct", 0, 1600)
     if 0 < cfg["max_cpu_pct"] < 25:
         cfg["max_cpu_pct"] = 25
-    cfg["max_tasks"] = _i("max_tasks", 0, 4096)
-    if 0 < cfg["max_tasks"] < 64:
-        cfg["max_tasks"] = 64
+    cfg["max_tasks"] = _i("max_tasks", 0, 8192)
+    # Modern Firefox needs ~300-500 pthreads across parent + content/sandbox processes;
+    # auto-upgrade legacy values (< 512, e.g. old 256 default) to 1024 to prevent EAGAIN tab crashes.
+    if 0 < cfg["max_tasks"] < 512:
+        cfg["max_tasks"] = 1024
     cfg["max_content_procs"] = _i("max_content_procs", 1, 8)
     cfg["idle_timeout_min"] = _i("idle_timeout_min", 0, 1440)
     cfg["max_session_min"] = _i("max_session_min", 0, 1440)
@@ -1291,7 +1293,7 @@ def _build_cgroup_firefox_cmd(username, env_info, limits, ff_cmd):
         "-p", "TasksAccounting=yes",
     ]
     if max_ram > 0:
-        cmd += ["-p", f"MemoryMax={max_ram}M", "-p", "MemorySwapMax=256M"]
+        cmd += ["-p", f"MemoryMax={max_ram}M", "-p", "MemorySwapMax=512M"]
     if max_cpu > 0:
         cmd += ["-p", f"CPUQuota={max_cpu}%"]
     if max_tasks > 0:
