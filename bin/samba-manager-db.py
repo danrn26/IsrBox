@@ -113,7 +113,8 @@ def api_do_update(conn):
 
     if saved_cfg is not None:
         os.makedirs(os.path.dirname(CFG_FILE), exist_ok=True)
-        with open(CFG_FILE, "wb") as f:
+        fd = os.open(CFG_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as f:
             f.write(saved_cfg)
         try:
             os.chown(CFG_FILE, 0, 0)
@@ -133,8 +134,12 @@ def api_do_update(conn):
 
     run(["chown", "-R", "www-data:www-data", f"{APP_DIR}/web"])
     if os.path.isdir(UPLOAD_TMP_DIR):
-        run(["chown", "-R", "www-data:www-data", UPLOAD_TMP_DIR])
-    for pyf in ("samba-manager-db.py", "samba-manager-socketd.py", "firefox_manager.py", "pdf_manager.py", "security_manager.py"):
+        run(["chown", "root:www-data", UPLOAD_TMP_DIR])
+        os.chmod(UPLOAD_TMP_DIR, 0o770)
+    for pyf in (
+        "samba-manager-db.py", "samba-manager-socketd.py", "firefox_manager.py",
+        "pdf_manager.py", "security_manager.py", "mail_helper.py", "epub_helper.py",
+    ):
         fp = os.path.join(BIN_DIR, pyf)
         if os.path.isfile(fp):
             os.chmod(fp, 0o750)
@@ -422,7 +427,8 @@ def sync_wg_config(conn):
             ""
         ])
 
-    with open(WG_CONF, "w") as f:
+    wg_fd = os.open(WG_CONF, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(wg_fd, "w") as f:
         f.write("\n".join(lines))
     os.chmod(WG_CONF, 0o600)
 
@@ -1516,21 +1522,42 @@ def api_files_paste(conn, username, mode, src_share, src_rel, dst_share, dst_rel
     file_mode = 0o664 if dst_info["group"] == "smbusers" else (0o660 if dst_info["group"] else 0o600)
 
     def _fix_perms_recursive(root_p):
+        if os.path.islink(root_p):
+            return
         if os.path.isdir(root_p):
             os.chmod(root_p, dir_mode)
             for r, dirs, files in os.walk(root_p):
                 for d in dirs:
-                    os.chmod(os.path.join(r, d), dir_mode)
+                    p_d = os.path.join(r, d)
+                    if not os.path.islink(p_d):
+                        os.chmod(p_d, dir_mode)
                 for f in files:
-                    os.chmod(os.path.join(r, f), file_mode)
+                    p_f = os.path.join(r, f)
+                    if not os.path.islink(p_f):
+                        os.chmod(p_f, file_mode)
         else:
             os.chmod(root_p, file_mode)
 
+    def _safe_ignore_symlinks(cur_dir, names):
+        ignored = []
+        for nm in names:
+            p = os.path.join(cur_dir, nm)
+            if os.path.islink(p):
+                real_t = os.path.realpath(p)
+                if real_t != src_base and not real_t.startswith(src_base + os.sep):
+                    ignored.append(nm)
+        return ignored
+
+    if os.path.islink(src_path):
+        real_s = os.path.realpath(src_path)
+        if real_s != src_base and not real_s.startswith(src_base + os.sep):
+            raise RuntimeError("Symlink target outside share is blocked.")
+
     def _do_copy():
         if os.path.isdir(src_path):
-            shutil.copytree(src_path, dest_path)
+            shutil.copytree(src_path, dest_path, symlinks=True, ignore=_safe_ignore_symlinks)
         else:
-            shutil.copy2(src_path, dest_path)
+            shutil.copy2(src_path, dest_path, follow_symlinks=False)
         _fix_perms_recursive(dest_path)
 
     if src_info["group"] != dst_info["group"] and (src_info["group"] is None or dst_info["group"] is None):
@@ -1545,11 +1572,12 @@ def api_files_paste(conn, username, mode, src_share, src_rel, dst_share, dst_rel
             os.chmod(bridge_root, 0o711)
             bridge = os.path.join(bridge_root, "item")
             if os.path.isdir(src_path):
-                shutil.copytree(src_path, bridge, symlinks=True)
+                shutil.copytree(src_path, bridge, symlinks=True, ignore=_safe_ignore_symlinks)
             else:
                 shutil.copy2(src_path, bridge, follow_symlinks=False)
             pw = pwd.getpwnam(username)
-            os.chown(bridge, pw.pw_uid, pw.pw_gid)
+            if not os.path.islink(bridge):
+                os.chown(bridge, pw.pw_uid, pw.pw_gid)
             for r, dirs, files in os.walk(bridge):
                 for x in dirs + files:
                     p_x = os.path.join(r, x)
@@ -1592,6 +1620,21 @@ def _assert_user_can_read(username, group_name, target_path):
             pass
     run_as_user_task(username, group_name, _chk)
 
+def _open_nofollow_write(path, mode=0o600):
+    if os.path.islink(path):
+        raise RuntimeError("Refusing to write through a symbolic link.")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, mode)
+    return os.fdopen(fd, "wb")
+
+def _ensure_upload_tmp_dir():
+    os.makedirs(UPLOAD_TMP_DIR, exist_ok=True)
+    try:
+        os.chown(UPLOAD_TMP_DIR, 0, grp.getgrnam("www-data").gr_gid)
+    except Exception:
+        pass
+    os.chmod(UPLOAD_TMP_DIR, 0o770)
+
 def api_files_upload(conn, username, share_key, rel_path, orig_rel_path, tmp_staged_path):
     safe_staged = _assert_staged_temp_path(tmp_staged_path)
     try:
@@ -1602,9 +1645,17 @@ def api_files_upload(conn, username, share_key, rel_path, orig_rel_path, tmp_sta
         safe_name = parts[-1]
         sub_dirs = parts[:-1]
 
-        info, _, base_dest_dir = resolve_safe_path(conn, username, share_key, rel_path)
+        info, base_real, base_dest_dir = resolve_safe_path(conn, username, share_key, rel_path)
         final_dir = os.path.join(base_dest_dir, *sub_dirs) if sub_dirs else base_dest_dir
         dest_file = os.path.join(final_dir, safe_name)
+        real_dest_parent = os.path.realpath(final_dir)
+        if real_dest_parent != base_real and not real_dest_parent.startswith(base_real + os.sep):
+            raise RuntimeError("Path traversal blocked.")
+        if os.path.islink(dest_file):
+            raise RuntimeError("Refusing to overwrite symbolic link.")
+        real_dest = os.path.realpath(dest_file)
+        if real_dest != base_real and not real_dest.startswith(base_real + os.sep):
+            raise RuntimeError("Path traversal blocked.")
 
         if not os.path.isfile(safe_staged):
             raise RuntimeError(f"Temp file not found: {safe_staged}")
@@ -1616,18 +1667,18 @@ def api_files_upload(conn, username, share_key, rel_path, orig_rel_path, tmp_sta
                     cur_d = base_dest_dir
                     for sd in sub_dirs:
                         cur_d = os.path.join(cur_d, sd)
+                        if os.path.islink(cur_d):
+                            raise RuntimeError("Refusing to traverse symbolic link directory.")
                         if not os.path.exists(cur_d):
                             os.makedirs(cur_d, exist_ok=True)
                             if info["group"]:
                                 os.chmod(cur_d, 0o2775 if info["group"] == "smbusers" else 0o2770)
                             else:
                                 os.chmod(cur_d, 0o700)
-                with open(dest_file, "wb") as fdst:
+                fmode = (0o664 if info["group"] == "smbusers" else 0o660) if info["group"] else 0o600
+                with _open_nofollow_write(dest_file, fmode) as fdst:
                     shutil.copyfileobj(fsrc, fdst, length=1024 * 1024)
-                if info["group"]:
-                    os.chmod(dest_file, 0o664 if info["group"] == "smbusers" else 0o660)
-                else:
-                    os.chmod(dest_file, 0o600)
+                os.chmod(dest_file, fmode)
 
             run_as_user_task(username, info["group"], _do)
         log_audit(conn, "WEB_UPLOAD", f"{info['label']}/{'/'.join(parts)}", f"By {username}")
@@ -1656,8 +1707,7 @@ def api_files_resolve_download(conn, username, share_key, item_rel_path):
     if target_path == base_real or not os.path.isfile(target_path):
         raise RuntimeError("File not found.")
     _assert_user_can_read(username, info["group"], target_path)
-    os.makedirs(UPLOAD_TMP_DIR, exist_ok=True)
-    os.chmod(UPLOAD_TMP_DIR, 0o775)
+    _ensure_upload_tmp_dir()
     staged_dl = os.path.join(UPLOAD_TMP_DIR, "dl_" + os.urandom(12).hex())
     shutil.copy2(target_path, staged_dl)
     os.chown(staged_dl, pwd.getpwnam("www-data").pw_uid, grp.getgrnam("www-data").gr_gid)
@@ -1699,6 +1749,11 @@ def api_epub_read(conn, username, share_key, rel_path):
     return read_epub_file(target_path, base_real)
 
 def _write_staged_file_as_user(username, info, base_real, src_tmp_file, target_path):
+    if os.path.islink(target_path):
+        raise RuntimeError("Refusing to overwrite symbolic link.")
+    real_t = os.path.realpath(target_path)
+    if real_t != base_real and not real_t.startswith(base_real + os.sep):
+        raise RuntimeError("Path traversal blocked.")
     rel_parent = os.path.relpath(os.path.dirname(target_path), base_real)
     sub_dirs = [] if rel_parent in (".", "") else rel_parent.split(os.sep)
 
@@ -1708,18 +1763,18 @@ def _write_staged_file_as_user(username, info, base_real, src_tmp_file, target_p
                 cur_d = base_real
                 for sd in sub_dirs:
                     cur_d = os.path.join(cur_d, sd)
+                    if os.path.islink(cur_d):
+                        raise RuntimeError("Refusing to traverse symbolic link directory.")
                     if not os.path.exists(cur_d):
                         os.makedirs(cur_d, exist_ok=True)
                         if info["group"]:
                             os.chmod(cur_d, 0o2775 if info["group"] == "smbusers" else 0o2770)
                         else:
                             os.chmod(cur_d, 0o700)
-            with open(target_path, "wb") as fdst:
+            fmode = (0o664 if info["group"] == "smbusers" else 0o660) if info["group"] else 0o600
+            with _open_nofollow_write(target_path, fmode) as fdst:
                 shutil.copyfileobj(fsrc, fdst, length=1024 * 1024)
-            if info["group"]:
-                os.chmod(target_path, 0o664 if info["group"] == "smbusers" else 0o660)
-            else:
-                os.chmod(target_path, 0o600)
+            os.chmod(target_path, fmode)
 
         run_as_user_task(username, info["group"], _do)
 
@@ -1787,25 +1842,32 @@ def api_files_write(conn, username, share_key, item_rel_path, content_b64):
     if final_dir != base_real and not final_dir.startswith(base_real + os.sep):
         raise RuntimeError("Path traversal blocked.")
     dest_file = os.path.join(final_dir, safe_name)
+    if os.path.islink(dest_file):
+        raise RuntimeError("Refusing to overwrite symbolic link.")
+    real_dest = os.path.realpath(dest_file)
+    if real_dest != base_real and not real_dest.startswith(base_real + os.sep):
+        raise RuntimeError("Path traversal blocked.")
     data = base64.b64decode(content_b64.encode("ascii")) if content_b64 else b""
+    if len(data) > 5 * 1024 * 1024:
+        raise RuntimeError("File too large for text editor (max 5 MB).")
 
     def _do():
         if sub_dirs:
             cur_d = base_real
             for sd in sub_dirs:
                 cur_d = os.path.join(cur_d, sd)
+                if os.path.islink(cur_d):
+                    raise RuntimeError("Refusing to traverse symbolic link directory.")
                 if not os.path.exists(cur_d):
                     os.makedirs(cur_d, exist_ok=True)
                     if info["group"]:
                         os.chmod(cur_d, 0o2775 if info["group"] == "smbusers" else 0o2770)
                     else:
                         os.chmod(cur_d, 0o700)
-        with open(dest_file, "wb") as fdst:
+        fmode = (0o664 if info["group"] == "smbusers" else 0o660) if info["group"] else 0o600
+        with _open_nofollow_write(dest_file, fmode) as fdst:
             fdst.write(data)
-        if info["group"]:
-            os.chmod(dest_file, 0o664 if info["group"] == "smbusers" else 0o660)
-        else:
-            os.chmod(dest_file, 0o600)
+        os.chmod(dest_file, fmode)
 
     run_as_user_task(username, info["group"], _do)
     norm_rel = "/".join(parts)
@@ -2605,8 +2667,7 @@ def api_backup_resolve_download(conn, backup_id):
         fname = f"backup_{m.group(3)}-{m.group(2)}-{m.group(1)}_{m.group(4)}-{m.group(5)}.tar.gz"
     else:
         fname = re.sub(r"\.tar\.gz$", "", base) + ".tar.gz"
-    os.makedirs(UPLOAD_TMP_DIR, exist_ok=True)
-    os.chmod(UPLOAD_TMP_DIR, 0o775)
+    _ensure_upload_tmp_dir()
     staged = os.path.join(UPLOAD_TMP_DIR, "bkp_" + os.urandom(12).hex() + ".tar.gz")
     blob = row["archive_blob"]
     if isinstance(blob, str):
@@ -2776,7 +2837,13 @@ def api_status(conn):
     b_used_pct = min(100, round((b_used / b_total) * 100)) if b_total > 0 else 0
     wg_subnet = st.get("wg_subnet", DEFAULT_WG_SUBNET)
     bdir_mp = get_mount_pt(bdir)
-    wg_active = run(["systemctl", "is-active", "wg-quick@wg0"]).stdout.strip() == "active"
+    svc_states = [
+        s.strip() == "active"
+        for s in run(["systemctl", "is-active", "smbd", "wsdd-server", "avahi-daemon", "wg-quick@wg0"]).stdout.splitlines()
+    ]
+    while len(svc_states) < 4:
+        svc_states.append(False)
+    smbd_active, wsdd_active, avahi_active, wg_active = svc_states[:4]
 
     return {
         "version": get_local_version(),
@@ -2785,9 +2852,9 @@ def api_status(conn):
         "default_lang": st.get("default_lang", DEFAULT_UI_LANG),
         "admin_users": get_admin_users(conn),
         "services": {
-            "smbd": run(["systemctl", "is-active", "smbd"]).stdout.strip() == "active",
-            "wsdd": run(["systemctl", "is-active", "wsdd-server"]).stdout.strip() == "active",
-            "avahi": run(["systemctl", "is-active", "avahi-daemon"]).stdout.strip() == "active",
+            "smbd": smbd_active,
+            "wsdd": wsdd_active,
+            "avahi": avahi_active,
             "wg": wg_active
         },
         "disk": {
@@ -2986,6 +3053,9 @@ def dispatch_command(argv, conn):
             return json.dumps({"ok": True, "enabled": en, "recovery_remaining": rc_rem, "required": req})
         elif cmd == "--api-sec-2fa-begin":
             u = argv[2]
+            existing = _get_user_2fa_row(conn, u)
+            if existing and existing.get("enabled"):
+                return json.dumps({"ok": False, "error": "2FA is already enabled. Disable it first using your authenticator code."})
             secret = sm.totp_generate_secret()
             uri = sm.totp_provisioning_uri(u, secret, issuer="IsrBox")
             qr_svg = sm.generate_qr_svg(uri)
@@ -3034,6 +3104,10 @@ def dispatch_command(argv, conn):
             return json.dumps({"ok": False, "error": "Invalid 2FA code or recovery code."})
         elif cmd == "--api-sec-2fa-disable":
             u, code = argv[2], argv[3]
+            sec_cfg = _load_security_settings(conn)
+            is_adm_u = u in get_admin_users(conn)
+            if bool(sec_cfg.get("require_2fa_all")) or (is_adm_u and bool(sec_cfg.get("require_2fa_admins"))):
+                return json.dumps({"ok": False, "error": "2FA is required by server security policy and cannot be disabled."})
             row = _get_user_2fa_row(conn, u)
             if not row or not row.get("enabled"):
                 return json.dumps({"ok": True, "enabled": False})

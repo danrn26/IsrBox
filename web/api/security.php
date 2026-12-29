@@ -4,12 +4,11 @@ declare(strict_types=1);
 require_once __DIR__ . '/_common.php';
 
 api_require_post();
-$auth = api_require_auth();
+$action = trim((string)($_POST['action'] ?? ''));
+$allowSetup = in_array($action, ['2fa_status', '2fa_begin', '2fa_confirm'], true);
+$auth = api_require_auth($allowSetup);
 $curUser = $auth['user'];
 $isAdmin = $auth['is_admin'];
-@session_write_close();
-
-$action = trim((string)($_POST['action'] ?? ''));
 
 switch ($action) {
     case '2fa_status':
@@ -49,5 +48,8 @@ if (!is_array($decoded)) {
 }
 if (!array_key_exists('ok', $decoded)) {
     $decoded['ok'] = true;
+}
+if ($action === '2fa_confirm' && !empty($decoded['ok']) && !empty($decoded['enabled'])) {
+    api_clear_force_2fa_setup();
 }
 api_json($decoded);

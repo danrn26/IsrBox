@@ -23,6 +23,22 @@ async function openAdminPeerQr(username) {
   showWgConfigModal(j);
 }
 
+function syncAdminTrayPills(st) {
+  if (!st || !st.services) return;
+  const smb = document.getElementById('tray-pill-smb');
+  const vpn = document.getElementById('tray-pill-vpn');
+  if (smb) {
+    const ok = !!st.services.smbd;
+    smb.className = 'tray-pill ' + (ok ? 'on' : 'off');
+    smb.textContent = 'SMB : ' + (ok ? 'OK' : 'OFF');
+  }
+  if (vpn) {
+    const ok = !!st.services.wg;
+    vpn.className = 'tray-pill ' + (ok ? 'on' : 'off');
+    vpn.textContent = 'VPN : ' + (ok ? 'OK' : 'OFF');
+  }
+}
+
 function openAdminWindow(initialTab = 'users') {
   if (!IS_ADMIN) return;
   const meta = createOSWindow({
@@ -59,38 +75,44 @@ function openAdminWindow(initialTab = 'users') {
   }
   applyTranslations(meta.el);
   renderAdminHub(meta);
+  if (!adminStatusData || !adminStatusData.services) {
+    refreshAdminStatus(meta);
+  }
   return meta;
 }
 
-function renderAdminHub(meta) {
+function renderAdminHub(meta, opts = {}) {
   const b = meta.bodyEl;
   const tab = meta.adminActiveTab || 'users';
-  if (typeof saveOpenWindowsSession === 'function') saveOpenWindowsSession();
-  if (typeof meta._stopMonPoll === 'function') meta._stopMonPoll();
-  if (tab === 'monitoring') {
-    meta._monPollTimer = setInterval(() => {
-      if (!meta.el || !meta.el.isConnected || meta.adminActiveTab !== 'monitoring') {
-        if (typeof meta._stopMonPoll === 'function') meta._stopMonPoll();
-        return;
-      }
-      if (meta._monPollBusy) return;
-      meta._monPollBusy = true;
-      refreshAdminMonitoring(meta).finally(() => {
-        meta._monPollBusy = false;
-      });
-    }, 3000);
-  } else if (tab === 'firefox') {
-    meta._monPollTimer = setInterval(() => {
-      if (!meta.el || !meta.el.isConnected || meta.adminActiveTab !== 'firefox') {
-        if (typeof meta._stopMonPoll === 'function') meta._stopMonPoll();
-        return;
-      }
-      if (meta._monPollBusy) return;
-      meta._monPollBusy = true;
-      refreshAdminFirefoxLive(meta).finally(() => {
-        meta._monPollBusy = false;
-      });
-    }, 4000);
+  const preservePoll = !!(opts && opts.preservePoll);
+  if (!preservePoll) {
+    if (typeof saveOpenWindowsSession === 'function') saveOpenWindowsSession();
+    if (typeof meta._stopMonPoll === 'function') meta._stopMonPoll();
+    if (tab === 'monitoring') {
+      meta._monPollTimer = setInterval(() => {
+        if (!meta.el || !meta.el.isConnected || meta.adminActiveTab !== 'monitoring') {
+          if (typeof meta._stopMonPoll === 'function') meta._stopMonPoll();
+          return;
+        }
+        if (meta._monPollBusy) return;
+        meta._monPollBusy = true;
+        refreshAdminMonitoring(meta).finally(() => {
+          meta._monPollBusy = false;
+        });
+      }, 3000);
+    } else if (tab === 'firefox') {
+      meta._monPollTimer = setInterval(() => {
+        if (!meta.el || !meta.el.isConnected || meta.adminActiveTab !== 'firefox') {
+          if (typeof meta._stopMonPoll === 'function') meta._stopMonPoll();
+          return;
+        }
+        if (meta._monPollBusy) return;
+        meta._monPollBusy = true;
+        refreshAdminFirefoxLive(meta).finally(() => {
+          meta._monPollBusy = false;
+        });
+      }, 4000);
+    }
   }
   meta.titleEl.textContent = `${t('desk_admin')} — ${t('tab_' + tab)}`;
   meta.taskLabelEl.textContent = t('desk_admin');
@@ -101,6 +123,7 @@ function renderAdminHub(meta) {
 
   const d = adminStatusData || {};
   const box = b.querySelector('.admin-tab-content');
+  const prevScrollTop = preservePoll && box ? box.scrollTop : 0;
   const dataPath = d.disk?.path || '/data';
   const diskPct = parseInt(d.disk?.used_pct || 0, 10);
   const bdiskPct = parseInt(d.backup_disk?.used_pct || 0, 10);
@@ -678,6 +701,7 @@ async function refreshAdminStatus(meta, opts = {}) {
     const j = await r.json();
     if (j.ok && j.status) {
       adminStatusData = j.status;
+      syncAdminTrayPills(adminStatusData);
       if (meta) renderAdminHub(meta);
     } else if (!silent) {
       showToast(j.error || 'Error', 'err');
@@ -697,12 +721,26 @@ async function refreshAdminMonitoring(meta) {
       if (!adminStatusData || typeof adminStatusData !== 'object') adminStatusData = {};
       adminStatusData.monitoring = j.monitoring;
       if (Array.isArray(j.logs)) adminStatusData.logs = j.logs;
-      if (meta && meta.adminActiveTab === 'monitoring') renderAdminHub(meta);
+      if (meta && meta.adminActiveTab === 'monitoring') {
+        const box = meta.bodyEl.querySelector('.admin-tab-content');
+        const prevY = box ? box.scrollTop : 0;
+        renderAdminHub(meta, { preservePoll: true });
+        if (box) box.scrollTop = prevY;
+      }
     }
   } catch (e) {}
 }
 
 window.openAdminWindow = openAdminWindow;
+if (typeof IS_ADMIN !== 'undefined' && IS_ADMIN) {
+  setTimeout(() => {
+    if (!adminStatusData || !adminStatusData.services) {
+      refreshAdminStatus(null, { silent: true });
+    } else {
+      syncAdminTrayPills(adminStatusData);
+    }
+  }, 80);
+}
 
 
 function fwTri(en, fr, es) {
@@ -729,8 +767,8 @@ function fwSubmitQuick(payload) {
 function fwSelectChain(chain) {
   window.__fwActiveChain = chain;
   const adminWin = Array.from(windowsRegistry.values()).find(m => m.type === 'admin');
-  if (adminWin && typeof renderAdminTab === 'function') {
-    renderAdminTab(adminWin, 'firewall');
+  if (adminWin && typeof renderAdminHub === 'function') {
+    renderAdminHub(adminWin);
   }
 }
 
@@ -1234,9 +1272,9 @@ function renderFirewallTab(d) {
         <span style="font-size:.74rem;color:var(--win-muted);font-weight:700">⚡ ${escHtml(fwTri('Quick add:', 'Pré-remplir :', 'Rápido:'))}</span>
         <button type="button" class="fw-chip" onclick="fwFillService('tcp','80','HTTP Web')">HTTP 80</button>
         <button type="button" class="fw-chip" onclick="fwFillService('tcp','443','HTTPS Web')">HTTPS 443</button>
-        <button type="button" class="fw-chip" onclick="fwFillService('tcp',${JSON.stringify(String(det.web || 8088))},'IsrBox Web')">IsrBox ${escHtml(String(det.web || 8088))}</button>
+        <button type="button" class="fw-chip" onclick="fwFillService('tcp','${escHtml(String(det.web || 8088))}','IsrBox Web')">IsrBox ${escHtml(String(det.web || 8088))}</button>
         <button type="button" class="fw-chip" onclick="fwFillService('tcp','445','Samba SMB')">SMB 445</button>
-        <button type="button" class="fw-chip" onclick="fwFillService('udp',${JSON.stringify(String(det.wg || 51820))},'WireGuard VPN')">VPN ${escHtml(String(det.wg || 51820))}</button>
+        <button type="button" class="fw-chip" onclick="fwFillService('udp','${escHtml(String(det.wg || 51820))}','WireGuard VPN')">VPN ${escHtml(String(det.wg || 51820))}</button>
         <button type="button" class="fw-chip" onclick="fwFillService('tcp+udp','53','DNS')">DNS 53</button>
         <button type="button" class="fw-chip" onclick="fwFillService('tcp','993','IMAPS Mail')">IMAPS 993</button>
         <button type="button" class="fw-chip" onclick="fwFillService('tcp','587','SMTP Mail')">SMTP 587</button>

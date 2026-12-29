@@ -1,6 +1,6 @@
 /* IsrPhoto Studio — Complete Theme-Aware Photo Editor Styles */
 .ps-app {
-  display:flex; flex-direction:column; height:100%; min-height:0;
+  position:relative; display:flex; flex-direction:column; height:100%; min-height:0;
   background:var(--win-bg); color:var(--win-text); font-size:.82rem;
 }
 .ps-topbar {

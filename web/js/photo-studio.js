@@ -842,6 +842,22 @@
       return doc.layers[doc.activeLayerIdx];
     }
 
+    function freeLayerCanvases(layers) {
+      if (!Array.isArray(layers)) return;
+      for (const l of layers) {
+        if (l && l.canvas) { l.canvas.width = 0; l.canvas.height = 0; }
+      }
+    }
+
+    function snapshotPixelBytes(snap) {
+      if (!snap || !Array.isArray(snap.layers)) return 0;
+      let bytes = 0;
+      for (const l of snap.layers) {
+        if (l && l.canvas) bytes += (l.canvas.width || 0) * (l.canvas.height || 0) * 4;
+      }
+      return bytes;
+    }
+
     function cloneDocSnapshot() {
       return {
         width: doc.width,
@@ -860,10 +876,18 @@
       };
     }
 
+    const MAX_HISTORY_BYTES = 240 * 1024 * 1024; // 240 MB RGBA pixel budget
     function pushHistory() {
+      const discarded = doc.history.slice(doc.historyIdx + 1);
+      discarded.forEach(s => freeLayerCanvases(s.layers));
       doc.history = doc.history.slice(0, doc.historyIdx + 1);
       doc.history.push(cloneDocSnapshot());
-      if (doc.history.length > 28) doc.history.shift();
+      let totalBytes = doc.history.reduce((acc, s) => acc + snapshotPixelBytes(s), 0);
+      while (doc.history.length > 28 || (doc.history.length > 3 && totalBytes > MAX_HISTORY_BYTES)) {
+        const old = doc.history.shift();
+        totalBytes -= snapshotPixelBytes(old);
+        freeLayerCanvases(old.layers);
+      }
       doc.historyIdx = doc.history.length - 1;
       doc.dirty = true;
       updateHistoryButtons();
@@ -878,6 +902,7 @@
       doc.activeLayerIdx = snap.activeLayerIdx;
       doc.adj = { ...snap.adj };
       doc.activeFilter = snap.activeFilter;
+      freeLayerCanvases(doc.layers);
       doc.layers = snap.layers.map(l => {
         const c = createLayerCanvas(l.canvas.width, l.canvas.height);
         c.getContext('2d').drawImage(l.canvas, 0, 0);
@@ -1083,6 +1108,15 @@
       { key: 'pixelate', en: 'Pixelate', fr: 'Pixelliser', es: 'Pixelar', min: 0, max: 40 },
     ];
 
+    let compositeRafId = 0;
+    function scheduleCompositeRender() {
+      if (compositeRafId) return;
+      compositeRafId = requestAnimationFrame(() => {
+        compositeRafId = 0;
+        renderComposite(true);
+      });
+    }
+
     const sliderEls = {};
     SLIDER_DEFS.forEach(def => {
       const row = document.createElement('div');
@@ -1101,7 +1135,7 @@
         valEl.textContent = inp.value + (def.unit || '');
         doc.activeFilter = 'custom';
         syncFilterButtonsUI();
-        renderComposite(true);
+        scheduleCompositeRender();
       };
       inp.ondblclick = () => {
         inp.value = 0;
@@ -1257,7 +1291,7 @@
       if (!lay) return;
       lay.opacity = Number(layOpInp.value) / 100;
       layOpVal.textContent = layOpInp.value + '%';
-      renderComposite(true);
+      scheduleCompositeRender();
     };
     layOpInp.onchange = () => { pushHistory(); renderLayerList(); };
     layBlendSel.onchange = () => {
@@ -1269,6 +1303,21 @@
       renderComposite(true);
     };
 
+    const layerThumbCanvas = document.createElement('canvas');
+    layerThumbCanvas.width = 68;
+    layerThumbCanvas.height = 52;
+    const layerThumbCtx = layerThumbCanvas.getContext('2d');
+
+    function makeLayerThumbUrl(srcCanvas) {
+      layerThumbCtx.clearRect(0, 0, 68, 52);
+      const sw = srcCanvas.width || 1, sh = srcCanvas.height || 1;
+      const scale = Math.min(68 / sw, 52 / sh);
+      const dw = Math.max(1, Math.round(sw * scale));
+      const dh = Math.max(1, Math.round(sh * scale));
+      layerThumbCtx.drawImage(srcCanvas, Math.floor((68 - dw) / 2), Math.floor((52 - dh) / 2), dw, dh);
+      return layerThumbCanvas.toDataURL('image/png');
+    }
+
     function renderLayerList() {
       layerListEl.innerHTML = '';
       // Display top layer first (Photoshop convention)
@@ -1277,7 +1326,7 @@
         const idx = i;
         const item = document.createElement('div');
         item.className = 'ps-layer-item' + (idx === doc.activeLayerIdx ? ' active' : '');
-        const thumbUrl = lay.canvas.toDataURL('image/png');
+        const thumbUrl = makeLayerThumbUrl(lay.canvas);
         item.innerHTML = `
           <button type="button" class="ps-layer-eye ${lay.visible ? '' : 'off'}" title="${escHtml(psT('Toggle visibility', 'Afficher/Masquer', 'Mostrar/Ocultar'))}">${lay.visible ? '👁️' : '🚫'}</button>
           <img class="ps-layer-thumb" src="${thumbUrl}" alt="">
@@ -2573,13 +2622,16 @@
 
     b.querySelector('.ps-act-wp').onclick = () => {
       if (typeof setDesktopWallpaper !== 'function') return;
-      const out = createLayerCanvas(Math.min(1920, doc.width), Math.min(1080, Math.round(doc.height * Math.min(1, 1920 / doc.width))));
+      const scale = Math.min(1, 1920 / Math.max(1, doc.width), 1080 / Math.max(1, doc.height));
+      const out = createLayerCanvas(Math.max(1, Math.round(doc.width * scale)), Math.max(1, Math.round(doc.height * scale)));
       const octx = out.getContext('2d');
       const full = createLayerCanvas(doc.width, doc.height);
       renderCompositeTo(full.getContext('2d', { willReadFrequently: true }), doc.width, doc.height, true);
       octx.drawImage(full, 0, 0, out.width, out.height);
       let dataUrl = out.toDataURL('image/webp', 0.86);
       if (!dataUrl || !dataUrl.startsWith('data:image/webp')) dataUrl = out.toDataURL('image/jpeg', 0.85);
+      full.width = full.height = 0;
+      out.width = out.height = 0;
       setDesktopWallpaper('custom', dataUrl, doc.fileName || 'photo.webp');
     };
 
@@ -2610,9 +2662,15 @@
     window.addEventListener('keydown', onKeyDown);
 
     meta.cleanups.push(() => {
+      if (compositeRafId) { cancelAnimationFrame(compositeRafId); compositeRafId = 0; }
       clearTimeout(histTimer);
       clearTimeout(convState.debounceTimer);
       if (convState.thumbUrl) { URL.revokeObjectURL(convState.thumbUrl); convState.thumbUrl = ''; }
+      freeLayerCanvases(doc.layers);
+      doc.history.forEach(s => freeLayerCanvases(s.layers));
+      doc.history = [];
+      doc.layers = [];
+      layerThumbCanvas.width = layerThumbCanvas.height = 0;
       window.removeEventListener('mousemove', onDocMove);
       window.removeEventListener('mouseup', onDocUp);
       window.removeEventListener('keydown', onKeyDown);

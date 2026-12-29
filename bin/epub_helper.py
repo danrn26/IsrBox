@@ -11,9 +11,41 @@ _ALLOWED_IMG_MIMES = {
 }
 
 
-def _inline_chapter_images(body_html, ch_href, zf, names):
+_MAX_EPUB_UNCOMPRESSED = 50 * 1024 * 1024  # 50 MB total uncompressed read cap
+_MAX_EPUB_ENTRY_BYTES = 10 * 1024 * 1024   # 10 MB per member
+
+
+def _safe_zip_read(zf, member_name, budget, max_entry=_MAX_EPUB_ENTRY_BYTES):
+    """Read a ZIP member with strict streaming size caps to defeat zip bombs."""
+    info = zf.getinfo(member_name)
+    if info.file_size > max_entry or budget["used"] + info.file_size > _MAX_EPUB_UNCOMPRESSED:
+        raise RuntimeError("EPUB archive exceeds safe uncompressed size limit.")
+    chunks = []
+    total = 0
+    with zf.open(info, "r") as fp:
+        while True:
+            blk = fp.read(65536)
+            if not blk:
+                break
+            total += len(blk)
+            if total > max_entry or budget["used"] + total > _MAX_EPUB_UNCOMPRESSED:
+                raise RuntimeError("EPUB archive exceeds safe uncompressed size limit.")
+            chunks.append(blk)
+    budget["used"] += total
+    return b"".join(chunks)
+
+
+def _safe_xml_fromstring(raw_bytes):
+    if b"<!ENTITY" in raw_bytes or b"<!entity" in raw_bytes:
+        raise RuntimeError("XML entity declarations are forbidden in EPUB metadata.")
+    return ET.fromstring(raw_bytes)
+
+
+def _inline_chapter_images(body_html, ch_href, zf, names, budget=None):
     """Inline relative image src references from the EPUB archive as safe data URIs."""
     ch_dir = posixpath.dirname(ch_href)
+    if budget is None:
+        budget = {"used": 0}
 
     def _repl(m):
         prefix, raw_src, suffix = m.group(1), m.group(2), m.group(3)
@@ -30,9 +62,7 @@ def _inline_chapter_images(body_html, ch_href, zf, names):
         if not mime:
             return m.group(0)
         try:
-            raw = zf.read(resolved)
-            if len(raw) > 8 * 1024 * 1024:
-                return m.group(0)
+            raw = _safe_zip_read(zf, resolved, budget, max_entry=8 * 1024 * 1024)
             b64 = base64.b64encode(raw).decode("ascii")
             return f'{prefix}data:{mime};base64,{b64}{suffix}'
         except Exception:
@@ -98,11 +128,12 @@ def read_epub_file(target_path, base_real):
     cover_b64 = ""
 
     with zipfile.ZipFile(target_path, "r") as zf:
+        budget = {"used": 0}
         names = set(zf.namelist())
         opf_path = ""
         if "META-INF/container.xml" in names:
             try:
-                croot = ET.fromstring(zf.read("META-INF/container.xml"))
+                croot = _safe_xml_fromstring(_safe_zip_read(zf, "META-INF/container.xml", budget, max_entry=1024 * 1024))
                 rf = croot.find(".//{urn:oasis:names:tc:opendocument:xmlns:container}rootfile")
                 if rf is not None:
                     opf_path = rf.attrib.get("full-path", "")
@@ -122,7 +153,7 @@ def read_epub_file(target_path, base_real):
 
         if opf_path and opf_path in names:
             try:
-                oroot = ET.fromstring(zf.read(opf_path))
+                oroot = _safe_xml_fromstring(_safe_zip_read(zf, opf_path, budget, max_entry=2 * 1024 * 1024))
 
                 def _txt(tag):
                     el = oroot.find(f".//{{http://purl.org/dc/elements/1.1/}}{tag}")
@@ -180,7 +211,7 @@ def read_epub_file(target_path, base_real):
         for item in manifest.values():
             if "css" in item["type"] and item["href"] in names:
                 try:
-                    part = zf.read(item["href"]).decode("utf-8", errors="replace").strip()
+                    part = _safe_zip_read(zf, item["href"], budget, max_entry=2 * 1024 * 1024).decode("utf-8", errors="replace").strip()
                     if part:
                         css_parts.append(part)
                 except Exception:
@@ -189,7 +220,7 @@ def read_epub_file(target_path, base_real):
         if cover_id and cover_id in manifest and manifest[cover_id]["href"] in names:
             c_item = manifest[cover_id]
             try:
-                raw_img = zf.read(c_item["href"])
+                raw_img = _safe_zip_read(zf, c_item["href"], budget, max_entry=10 * 1024 * 1024)
                 raw_mtype = (c_item["type"] or "").strip().lower()
                 mtype = raw_mtype if raw_mtype in ("image/jpeg", "image/png", "image/webp", "image/gif") else "image/jpeg"
                 cover_b64 = f"data:{mtype};base64," + base64.b64encode(raw_img).decode("ascii")
@@ -203,7 +234,7 @@ def read_epub_file(target_path, base_real):
                 continue
             if sid.lower() == "cover" and cover_b64:
                 continue
-            raw_html = zf.read(item["href"]).decode("utf-8", errors="replace")
+            raw_html = _safe_zip_read(zf, item["href"], budget, max_entry=5 * 1024 * 1024).decode("utf-8", errors="replace")
             m_h1 = re.search(r"<h[12][^>]*>(.*?)</h[12]>", raw_html, re.I | re.S)
             m_title = re.search(r"<title[^>]*>(.*?)</title>", raw_html, re.I | re.S)
             ch_title = ""
@@ -215,7 +246,7 @@ def read_epub_file(target_path, base_real):
                 ch_title = f"Chapter {idx}"
             m_body = re.search(r"<body[^>]*>(.*?)</body>", raw_html, re.I | re.S)
             body_html = m_body.group(1).strip() if m_body else raw_html.strip()
-            body_html = _inline_chapter_images(body_html, item["href"], zf, names)
+            body_html = _inline_chapter_images(body_html, item["href"], zf, names, budget=budget)
             chapters.append({"id": f"chap_{idx}", "title": ch_title, "html": body_html})
             idx += 1
 

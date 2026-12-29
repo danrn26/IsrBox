@@ -88,7 +88,18 @@ def main():
         except Exception:
             pass
 
+    def _periodic_tmp_cleanup():
+        import time
+        while True:
+            time.sleep(1800)
+            try:
+                if hasattr(db_mod, "cleanup_stale_tmp_files"):
+                    db_mod.cleanup_stale_tmp_files()
+            except Exception:
+                pass
+
     threading.Thread(target=_migrate_firefox_proxy, daemon=True).start()
+    threading.Thread(target=_periodic_tmp_cleanup, daemon=True).start()
 
     try:
         srv.serve_forever()

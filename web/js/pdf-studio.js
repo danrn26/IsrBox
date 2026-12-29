@@ -532,8 +532,11 @@
       curPageIdx: 0,
       zoom: 1.0,
       renderDpi: 150,
-      pageCache: new Map(), // key -> Image
+      pageCache: new Map(), // key -> Image (LRU capped at 20)
       imgCache: new Map(),  // dataUrl -> Image
+      thumbStore: new Map(), // srcIdx -> dataUrl
+      assetStore: new Map(), // assetId -> dataUrl
+      assetRev: new Map(),   // dataUrl -> assetId
       selectedAnnId: null,
       dirty: false,
       stackReady: false,
@@ -544,6 +547,7 @@
       i2pFiles: [],
     };
 
+    const PDF_SIG_KEY = 'isrbox_pdf_sig_' + (typeof CUR_USER !== 'undefined' ? CUR_USER : 'u');
     const toolState = {
       tool: 'select',
       drawing: false,
@@ -554,8 +558,17 @@
       origAnn: null,
       pendingTextPos: null,
       editingAnnId: null,
-      savedSig: localStorage.getItem('isrbox_pdf_sig') || '',
+      savedSig: localStorage.getItem(PDF_SIG_KEY) || localStorage.getItem('isrbox_pdf_sig') || '',
     };
+
+    function internAssetDataUrl(dataUrl) {
+      if (!dataUrl || typeof dataUrl !== 'string') return '';
+      if (doc.assetRev.has(dataUrl)) return doc.assetRev.get(dataUrl);
+      const id = 'as_' + (doc.nextId++);
+      doc.assetStore.set(id, dataUrl);
+      doc.assetRev.set(dataUrl, id);
+      return id;
+    }
 
     function setLoading(show, msg = '') {
       loadingBar.classList.toggle('open', !!show);
@@ -574,10 +587,22 @@
     function snapshotState() {
       return JSON.stringify({
         curPageIdx: doc.curPageIdx,
-        pages: doc.pages.map(p => ({
-          id: p.id, src: p.src, blank: p.blank, w: p.w, h: p.h, rot: p.rot, thumb: p.thumb,
-          annotations: JSON.parse(JSON.stringify(p.annotations))
-        }))
+        pages: doc.pages.map(p => {
+          if (p.thumb && p.src >= 0 && !doc.thumbStore.has(p.src)) {
+            doc.thumbStore.set(p.src, p.thumb);
+          }
+          return {
+            id: p.id, src: p.src, blank: p.blank, w: p.w, h: p.h, rot: p.rot,
+            annotations: p.annotations.map(a => {
+              const copy = JSON.parse(JSON.stringify(a));
+              if (copy.dataUrl && copy.dataUrl.length > 128) {
+                copy._assetRef = internAssetDataUrl(copy.dataUrl);
+                delete copy.dataUrl;
+              }
+              return copy;
+            })
+          };
+        })
       });
     }
 
@@ -601,7 +626,17 @@
       if (idx < 0 || idx >= doc.history.length) return;
       doc.historyIdx = idx;
       const st = JSON.parse(doc.history[idx]);
-      doc.pages = st.pages;
+      doc.pages = (st.pages || []).map(p => ({
+        ...p,
+        thumb: (!p.blank && p.src >= 0) ? (doc.thumbStore.get(p.src) || '') : '',
+        annotations: (p.annotations || []).map(a => {
+          if (a._assetRef) {
+            a.dataUrl = doc.assetStore.get(a._assetRef) || '';
+            delete a._assetRef;
+          }
+          return a;
+        })
+      }));
       doc.curPageIdx = Math.max(0, Math.min(doc.pages.length - 1, st.curPageIdx));
       doc.selectedAnnId = null;
       syncUndoRedoButtons();
@@ -817,7 +852,7 @@
       if (!sigHasInk) { showToast(pdfT('Draw your signature first.', 'Dessinez votre signature d\'abord.', 'Dibuja tu firma primero.'), 'warn'); return; }
       const url = sigCanvas.toDataURL('image/png');
       toolState.savedSig = url;
-      try { localStorage.setItem('isrbox_pdf_sig', url); } catch (_) {}
+      try { localStorage.setItem(PDF_SIG_KEY, url); } catch (_) {}
       syncSavedSigUI();
       sigModal.classList.remove('open');
       if (doc.loaded) placeSignatureOnPage(url);
@@ -923,6 +958,9 @@
       const cacheKey = `${doc.share}:${doc.rel}:${pg.src}:${pg.rot}:${doc.renderDpi}`;
       if (doc.pageCache.has(cacheKey)) {
         const im = doc.pageCache.get(cacheKey);
+        // Refresh LRU order
+        doc.pageCache.delete(cacheKey);
+        doc.pageCache.set(cacheKey, im);
         pageCtx.fillStyle = '#ffffff';
         pageCtx.fillRect(0, 0, baseW, baseH);
         pageCtx.drawImage(im, 0, 0, baseW, baseH);
@@ -952,6 +990,10 @@
       }
       const im = new Image();
       im.onload = () => {
+        if (doc.pageCache.size >= 20) {
+          const oldestKey = doc.pageCache.keys().next().value;
+          if (oldestKey !== undefined) doc.pageCache.delete(oldestKey);
+        }
         doc.pageCache.set(cacheKey, im);
         if (curPage() === pg) {
           pageCtx.fillStyle = '#ffffff';
@@ -1458,25 +1500,36 @@
     };
 
     // Left Pages Rail
+    function isSafePdfThumb(u) {
+      return typeof u === 'string' && /^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(u.trim());
+    }
+
+    function updatePagesRailActive() {
+      const cards = pagesListEl.querySelectorAll('.pdf-thumb-card');
+      cards.forEach((c, i) => c.classList.toggle('active', i === doc.curPageIdx));
+    }
+
     function renderPagesRail() {
       pagesListEl.innerHTML = '';
+      const frag = document.createDocumentFragment();
       doc.pages.forEach((pg, idx) => {
         const card = document.createElement('div');
         card.className = 'pdf-thumb-card' + (idx === doc.curPageIdx ? ' active' : '');
-        const thumbHtml = pg.blank || !pg.thumb
+        const thumbHtml = pg.blank || !isSafePdfThumb(pg.thumb)
           ? `<div class="pdf-thumb-blank">${escHtml(pdfT('Blank Page', 'Page vierge', 'En blanco'))}</div>`
-          : `<img class="pdf-thumb-img" src="${pg.thumb}" style="transform:rotate(${pg.rot}deg)" alt="">`;
+          : `<img class="pdf-thumb-img" src="${escHtml(pg.thumb)}" style="transform:rotate(${Number(pg.rot) || 0}deg)" alt="">`;
         const annBadge = pg.annotations.length ? `<span class="pdf-thumb-badge">✎ ${pg.annotations.length}</span>` : '';
-        card.innerHTML = `${thumbHtml}<div class="pdf-thumb-foot"><span>#${idx + 1}${pg.rot ? ` (${pg.rot}°)` : ''}</span>${annBadge}</div>`;
+        card.innerHTML = `${thumbHtml}<div class="pdf-thumb-foot"><span>#${idx + 1}${pg.rot ? ` (${Number(pg.rot) || 0}°)` : ''}</span>${annBadge}</div>`;
         card.onclick = () => {
           doc.curPageIdx = idx;
           doc.selectedAnnId = null;
-          renderPagesRail();
+          updatePagesRailActive();
           renderCurrentPage();
           renderAnnList();
         };
-        pagesListEl.appendChild(card);
+        frag.appendChild(card);
       });
+      pagesListEl.appendChild(frag);
       pgCountEl.textContent = String(doc.pages.length);
     }
 
@@ -1605,6 +1658,10 @@
         doc.fileSize = info.file_size || 0;
         doc.encrypted = !!info.encrypted;
         doc.pageCache.clear();
+        doc.imgCache.clear();
+        doc.thumbStore.clear();
+        doc.assetStore.clear();
+        doc.assetRev.clear();
         doc.pages = (info.pages || []).map(p => ({
           id: 'p' + (doc.nextId++),
           src: p.index,

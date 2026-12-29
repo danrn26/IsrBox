@@ -420,7 +420,20 @@ def apply_apache_hardening(enable_hsts=False):
         '    Header always set X-Frame-Options "SAMEORIGIN"\n'
         '    Header always set Referrer-Policy "same-origin"\n'
         '    Header always set Permissions-Policy "geolocation=(), microphone=(), camera=()"\n'
+        '    Header always set Content-Security-Policy "object-src \'none\'; base-uri \'self\'; frame-ancestors \'self\'"\n'
         f"{hsts_line}"
+        "</IfModule>\n\n"
+        "<IfModule mod_deflate.c>\n"
+        "    AddOutputFilterByType DEFLATE text/html text/plain text/css text/javascript application/javascript application/json image/svg+xml\n"
+        "</IfModule>\n\n"
+        "<IfModule mod_expires.c>\n"
+        "    ExpiresActive On\n"
+        '    <LocationMatch "^/(js|css|img)/">\n'
+        '        ExpiresDefault "access plus 1 year"\n'
+        "        <IfModule mod_headers.c>\n"
+        '            Header set Cache-Control "public, max-age=31536000, immutable"\n'
+        "        </IfModule>\n"
+        "    </LocationMatch>\n"
         "</IfModule>\n"
     )
     with open(APACHE_SEC_CONF, "w", encoding="utf-8") as f:
@@ -428,7 +441,7 @@ def apply_apache_hardening(enable_hsts=False):
     os.chmod(APACHE_SEC_CONF, 0o644)
 
     if shutil.which("a2enmod"):
-        subprocess.run(["a2enmod", "headers", "ssl"], capture_output=True, timeout=15)
+        subprocess.run(["a2enmod", "headers", "ssl", "deflate", "expires"], capture_output=True, timeout=15)
     if shutil.which("a2enconf"):
         subprocess.run(["a2enconf", "isrbox-security"], capture_output=True, timeout=15)
     if shutil.which("apache2ctl"):

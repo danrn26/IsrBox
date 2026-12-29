@@ -313,6 +313,7 @@
       tab.selEnd = plainEl.selectionEnd || 0;
     }
 
+    let lastGutterCount = -1;
     function updateGutter() {
       const tab = getActiveTab();
       if (!tab || tab.mode === 'rich' || !ctrl.showGutter) {
@@ -320,11 +321,22 @@
         return;
       }
       gutterEl.classList.remove('hidden');
-      const count = (plainEl.value.match(/\n/g) || []).length + 1;
-      const lines = [];
-      for (let i = 1; i <= count; i++) lines.push(i);
-      gutterEl.textContent = lines.join('\n');
+      let count = 1;
+      const val = plainEl.value;
+      for (let i = 0; i < val.length; i++) if (val.charCodeAt(i) === 10) count++;
+      if (count !== lastGutterCount) {
+        lastGutterCount = count;
+        const lines = new Array(count);
+        for (let i = 0; i < count; i++) lines[i] = i + 1;
+        gutterEl.textContent = lines.join('\n');
+      }
       gutterEl.scrollTop = plainEl.scrollTop;
+    }
+
+    let mdPreviewTimer = null;
+    function scheduleMdPreview() {
+      clearTimeout(mdPreviewTimer);
+      mdPreviewTimer = setTimeout(renderMdPreview, 120);
     }
 
     function renderMdPreview() {
@@ -670,7 +682,7 @@
       const tab = getActiveTab();
       if (!tab || tab.mode === 'rich') {
         showToast(npT('Switch to Code or MD mode to use this tool.', 'Passez en mode Code ou MD pour utiliser cet outil.'), 'err');
-        return;
+        return false;
       }
       const s = plainEl.selectionStart;
       const e = plainEl.selectionEnd;
@@ -688,8 +700,10 @@
         if (tab.mode === 'md') renderMdPreview();
         updateCursorAndStats();
         renderTabs();
+        return true;
       } catch (err) {
         showToast(err.message || 'Error', 'err');
+        return false;
       }
     }
 
@@ -773,12 +787,19 @@
           : (tab.mode === 'md'
               ? U().markdownToHtml(tab.text)
               : `<pre style="white-space:pre-wrap;font-family:Consolas,monospace">${escHtml(tab.text)}</pre>`);
-        const fullHtml = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${escHtml(tab.name)}</title><style>body{font-family:'Segoe UI',Georgia,serif;max-width:820px;margin:28px auto;padding:0 18px;line-height:1.65;color:#1f2937}pre{background:#f3f4f6;padding:12px;border-radius:6px;overflow:auto}code{background:#f3f4f6;padding:2px 5px;border-radius:4px}table{border-collapse:collapse;width:100%}th,td{border:1px solid #d1d5db;padding:6px 8px}blockquote{border-left:3px solid #3b82f6;margin:12px 0;padding-left:12px;color:#4b5563}</style></head><body>${body}</body></html>`;
+        const cspMeta = fmt === 'print' ? `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline';">` : '';
+        const fullHtml = `<!DOCTYPE html><html><head><meta charset="UTF-8">${cspMeta}<title>${escHtml(tab.name)}</title><style>body{font-family:'Segoe UI',Georgia,serif;max-width:820px;margin:28px auto;padding:0 18px;line-height:1.65;color:#1f2937}pre{background:#f3f4f6;padding:12px;border-radius:6px;overflow:auto}code{background:#f3f4f6;padding:2px 5px;border-radius:4px}table{border-collapse:collapse;width:100%}th,td{border:1px solid #d1d5db;padding:6px 8px}blockquote{border-left:3px solid #3b82f6;margin:12px 0;padding-left:12px;color:#4b5563}</style></head><body>${body}</body></html>`;
         if (fmt === 'html') {
           U().downloadBlob(fullHtml, base + '.html', 'text/html;charset=utf-8');
         } else {
-          const w = window.open('', '_blank', 'width=860,height=720');
-          if (w) { w.document.write(fullHtml); w.document.close(); setTimeout(() => w.print(), 200); }
+          const iframe = document.createElement('iframe');
+          iframe.style.cssText = 'position:fixed;width:0;height:0;border:0;visibility:hidden;pointer-events:none';
+          iframe.srcdoc = fullHtml;
+          document.body.appendChild(iframe);
+          iframe.onload = () => {
+            try { iframe.contentWindow.focus(); iframe.contentWindow.print(); } catch (_) {}
+            setTimeout(() => iframe.remove(), 60000);
+          };
         }
       }
     };
@@ -856,8 +877,9 @@
       e.target.value = '';
       if (!op) return;
       if (op === 'json_fmt') {
-        transformPlainText(s => JSON.stringify(JSON.parse(s), null, 2));
-        showToast(npT('Valid JSON formatted!', 'JSON valide formaté !'), 'ok');
+        if (transformPlainText(s => JSON.stringify(JSON.parse(s), null, 2))) {
+          showToast(npT('Valid JSON formatted!', 'JSON valide formaté !'), 'ok');
+        }
       } else if (op === 'json_min') {
         transformPlainText(s => JSON.stringify(JSON.parse(s)));
       } else if (op === 'b64_enc') {
@@ -938,13 +960,24 @@
       const rx = buildSearchRegex(true);
       if (!rx) return;
       if (tab.mode === 'rich') {
-        const m = richEl.innerHTML.match(rx);
-        richEl.innerHTML = richEl.innerHTML.replace(rx, replIn.value);
+        let count = 0;
+        const walker = document.createTreeWalker(richEl, NodeFilter.SHOW_TEXT);
+        const nodes = [];
+        let n;
+        while ((n = walker.nextNode())) nodes.push(n);
+        for (const tn of nodes) {
+          const val = tn.nodeValue || '';
+          const m = val.match(rx);
+          if (m && m.length) {
+            count += m.length;
+            tn.nodeValue = val.replace(rx, () => replIn.value);
+          }
+        }
         tab.richHtml = richEl.innerHTML;
-        showToast(npT(`Replaced ${m ? m.length : 0} occurrence(s).`, `${m ? m.length : 0} occurrence(s) remplacée(s).`, `${m ? m.length : 0} coincidencia(s) reemplazada(s).`), 'ok');
+        showToast(npT(`Replaced ${count} occurrence(s).`, `${count} occurrence(s) remplacée(s).`, `${count} coincidencia(s) reemplazada(s).`), 'ok');
       } else {
         const m = plainEl.value.match(rx);
-        plainEl.value = plainEl.value.replace(rx, replIn.value);
+        plainEl.value = plainEl.value.replace(rx, () => replIn.value);
         tab.text = plainEl.value;
         updateGutter();
         if (tab.mode === 'md') renderMdPreview();
@@ -1038,11 +1071,12 @@
     plainEl.addEventListener('scroll', () => { gutterEl.scrollTop = plainEl.scrollTop; });
     plainEl.addEventListener('input', () => {
       const tab = getActiveTab();
+      const wasDirty = tab ? tab.dirty : true;
       if (tab) { tab.text = plainEl.value; tab.dirty = true; }
       updateGutter();
-      if (tab && tab.mode === 'md') renderMdPreview();
+      if (tab && tab.mode === 'md') scheduleMdPreview();
       updateCursorAndStats();
-      renderTabs();
+      if (!wasDirty) renderTabs();
     });
     plainEl.addEventListener('keyup', updateCursorAndStats);
     plainEl.addEventListener('click', updateCursorAndStats);
@@ -1069,9 +1103,10 @@
     });
     richEl.addEventListener('input', () => {
       const tab = getActiveTab();
+      const wasDirty = tab ? tab.dirty : true;
       if (tab) { tab.richHtml = richEl.innerHTML; tab.dirty = true; }
       updateCursorAndStats();
-      renderTabs();
+      if (!wasDirty) renderTabs();
     });
 
     b.addEventListener('keydown', (e) => {
@@ -1105,6 +1140,7 @@
     }, 15000);
 
     meta.cleanups.push(() => {
+      clearTimeout(mdPreviewTimer);
       clearInterval(autoSaveTimer);
       if (ctrl.speaking && window.speechSynthesis) window.speechSynthesis.cancel();
       if (activeNotepadCtrl === ctrl) activeNotepadCtrl = null;

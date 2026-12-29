@@ -78,15 +78,16 @@ sed -i "s/const DEFAULT_UI_LANG = '[^']*';/const DEFAULT_UI_LANG = '${UI_LANG}';
 
 groupadd -f smbusers
 chown -R root:root "${APP_BASE}/bin"
-chown -R www-data:www-data "${APP_BASE}/web" "${APP_BASE}/tmp"
-for pyf in samba-manager-db.py samba-manager-socketd.py firefox_manager.py pdf_manager.py security_manager.py; do
+chown -R www-data:www-data "${APP_BASE}/web"
+chown root:www-data "${APP_BASE}/tmp"
+for pyf in samba-manager-db.py samba-manager-socketd.py firefox_manager.py pdf_manager.py security_manager.py mail_helper.py epub_helper.py; do
   [[ -f "${APP_BASE}/bin/${pyf}" ]] && chmod 750 "${APP_BASE}/bin/${pyf}"
 done
 for shf in smb-dfree.sh samba-manager publish-release.sh; do
   [[ -f "${APP_BASE}/bin/${shf}" ]] && chmod 755 "${APP_BASE}/bin/${shf}"
 done
 chmod -R u=rwX,go=rX "${APP_BASE}/web"
-chmod 775 "${APP_BASE}/tmp"
+chmod 770 "${APP_BASE}/tmp"
 chown root:smbusers "${DATA_DIR}/global"
 chmod 2775 "${DATA_DIR}/global"
 
@@ -108,13 +109,16 @@ GRANT ALL PRIVILEGES ON \`${DB_NAME}\`.* TO '${DB_USER}'@'localhost';
 FLUSH PRIVILEGES;
 SQL
 
-cat <<CFG > "${APP_BASE}/config/mariadb.cnf"
+(
+  umask 077
+  cat <<CFG > "${APP_BASE}/config/mariadb.cnf"
 DB_HOST=127.0.0.1
 DB_PORT=3306
 DB_NAME=${DB_NAME}
 DB_USER=${DB_USER}
 DB_PASS=${DB_PASS}
 CFG
+)
 chown root:root "${APP_BASE}/config/mariadb.cnf"
 chmod 600 "${APP_BASE}/config/mariadb.cnf"
 
@@ -125,6 +129,10 @@ upload_max_filesize = 2G
 post_max_size = 2G
 max_execution_time = 300
 memory_limit = 512M
+expose_php = Off
+session.use_strict_mode = 1
+session.use_only_cookies = 1
+session.cookie_httponly = 1
 PHPINI
 
 if [[ "${WEB_PORT}" != "443" ]]; then
@@ -133,7 +141,7 @@ else
   a2dissite default-ssl.conf >/dev/null 2>&1 || true
 fi
 
-a2enmod ssl headers proxy proxy_http proxy_wstunnel rewrite >/dev/null
+a2enmod ssl headers deflate expires proxy proxy_http proxy_wstunnel rewrite >/dev/null
 SERVER_IP_TLS="$(hostname -I | awk '{print $1}')"
 if [[ ! -f /etc/ssl/certs/samba-manager.crt ]]; then
   openssl req -x509 -nodes -days 3650 -newkey rsa:2048 \
@@ -153,6 +161,17 @@ cat <<VHOST > /etc/apache2/sites-available/samba-manager.conf
     Header always set X-Content-Type-Options "nosniff"
     Header always set X-Frame-Options "SAMEORIGIN"
     Header always set Referrer-Policy "same-origin"
+    Header always set Content-Security-Policy "object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
+    <IfModule mod_deflate.c>
+        AddOutputFilterByType DEFLATE text/html text/plain text/css text/javascript application/javascript application/json image/svg+xml
+    </IfModule>
+    <IfModule mod_expires.c>
+        ExpiresActive On
+        <LocationMatch "^/(js|css|img)/">
+            ExpiresDefault "access plus 1 year"
+            Header set Cache-Control "public, max-age=31536000, immutable"
+        </LocationMatch>
+    </IfModule>
     <Directory ${APP_BASE}/web>
         Options -Indexes +FollowSymLinks
         AllowOverride All

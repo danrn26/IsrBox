@@ -25,28 +25,36 @@ if ($method === 'GET' && !empty($_GET['download_temp'])) {
     if ($dlName === '' || !preg_match('/\.pdf$/i', $dlName)) {
         $dlName = ($dlName !== '' ? $dlName : 'document') . '.pdf';
     }
-    if (ob_get_level() > 0) {
+    ignore_user_abort(true);
+    register_shutdown_function(function() use ($full) {
+        if (is_file($full)) {
+            @unlink($full);
+        }
+    });
+    while (ob_get_level() > 0) {
         @ob_end_clean();
     }
     header('Content-Type: application/pdf');
     header('Content-Disposition: attachment; filename="' . str_replace('"', '', $dlName) . '"');
     header('Content-Length: ' . (string)filesize($full));
-    header('Cache-Control: no-store');
+    header('Cache-Control: no-store, private');
     readfile($full);
-    @unlink($full);
     exit;
 }
 
 api_require_post();
 $auth = api_require_auth();
 $curUser = $auth['user'];
-@session_write_close();
+$isAdmin = $auth['is_admin'];
+if (session_status() === PHP_SESSION_ACTIVE) {
+    @session_write_close();
+}
 
 $uClean = preg_replace('/[^a-zA-Z0-9._-]/', '_', $curUser);
 $action = trim((string)($_POST['action'] ?? ''));
 
-// Opportunistic cleanup of stale temp PDFs (> 6 hours old)
-if (is_dir(TMP_UPLOAD_DIR)) {
+// Probabilistic cleanup (1 in 20 requests) of stale temp PDFs (> 6 hours old)
+if (is_dir(TMP_UPLOAD_DIR) && mt_rand(1, 20) === 1) {
     $now = time();
     foreach (@glob(TMP_UPLOAD_DIR . '/pdf_*') ?: [] as $f) {
         if (is_file($f) && ($now - (int)@filemtime($f)) > 21600) {
@@ -59,6 +67,10 @@ if ($action === 'upload_temp') {
     if (empty($_FILES['file']) || ($_FILES['file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
         api_json(['ok' => false, 'error' => 'No PDF file uploaded.'], 400);
     }
+    $fsize = (int)($_FILES['file']['size'] ?? 0);
+    if ($fsize <= 0 || $fsize > 100 * 1024 * 1024) {
+        api_json(['ok' => false, 'error' => 'PDF upload exceeds maximum size limit (100 MB).'], 413);
+    }
     $origName = basename((string)($_FILES['file']['name'] ?? 'document.pdf'));
     $tmpPath = (string)$_FILES['file']['tmp_name'];
     $head = @file_get_contents($tmpPath, false, null, 0, 5);
@@ -67,6 +79,17 @@ if ($action === 'upload_temp') {
     }
     if (!is_dir(TMP_UPLOAD_DIR)) {
         @mkdir(TMP_UPLOAD_DIR, 0770, true);
+    }
+    // Limit active temporary PDF files per user to prevent disk exhaustion
+    $userTemps = @glob(TMP_UPLOAD_DIR . '/pdf_work_' . $uClean . '_*.pdf') ?: [];
+    if (count($userTemps) >= 15) {
+        usort($userTemps, fn($a, $b) => (@filemtime($a) ?: 0) <=> (@filemtime($b) ?: 0));
+        while (count($userTemps) >= 15) {
+            $old = array_shift($userTemps);
+            if (is_string($old) && is_file($old)) {
+                @unlink($old);
+            }
+        }
     }
     $tok = 'pdf_work_' . $uClean . '_' . bin2hex(random_bytes(8)) . '.pdf';
     $dst = TMP_UPLOAD_DIR . DIRECTORY_SEPARATOR . $tok;
@@ -83,6 +106,9 @@ switch ($action) {
         break;
 
     case 'install':
+        if (!$isAdmin) {
+            api_json(['ok' => false, 'error' => 'Admin access required to install PDF engine.'], 403);
+        }
         set_time_limit(600);
         [$rc, $out] = call_mgr(['--api-pdf-install'], 600);
         break;
@@ -118,6 +144,9 @@ switch ($action) {
         $dstShare = (string)($_POST['dst_share'] ?? '');
         $dstRel = (string)($_POST['dst_rel'] ?? '');
         $opsJson = (string)($_POST['ops_json'] ?? '{}');
+        if (strlen($opsJson) > 10 * 1024 * 1024) {
+            api_json(['ok' => false, 'error' => 'PDF operations payload exceeds 10 MB limit.'], 413);
+        }
         $pw = (string)($_POST['password'] ?? '');
         if (!is_dir(TMP_UPLOAD_DIR)) {
             @mkdir(TMP_UPLOAD_DIR, 0770, true);

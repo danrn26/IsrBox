@@ -525,28 +525,65 @@ def _apply_page_number_to_page(fitz, page, pn_cfg, num, total):
 
 
 def _run_ghostscript_compress(in_path, out_path, preset="ebook"):
+    import pwd
     gs_bin = shutil.which("gs")
     if not gs_bin:
         raise RuntimeError("Ghostscript (gs) is not installed.")
     gs_setting = GS_PRESETS.get(str(preset).lower(), "/ebook")
-    cmd = [
-        gs_bin,
-        "-sDEVICE=pdfwrite",
-        "-dCompatibilityLevel=1.4",
-        f"-dPDFSETTINGS={gs_setting}",
-        "-dNOPAUSE",
-        "-dQUIET",
-        "-dBATCH",
-        "-dDetectDuplicateImages=true",
-        "-dCompressFonts=true",
-        "-dSubsetFonts=true",
-        f"-sOutputFile={out_path}",
-        in_path,
-    ]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
-    if r.returncode != 0 or not os.path.isfile(out_path) or os.path.getsize(out_path) == 0:
-        err = (r.stderr or r.stdout or "Ghostscript failed").strip()
-        raise RuntimeError(f"PDF compression failed: {err[:400]}")
+
+    drop_uid = drop_gid = None
+    gs_box = None
+    work_in = in_path
+    work_out = out_path
+    if os.geteuid() == 0:
+        try:
+            pw = pwd.getpwnam("nobody")
+            drop_uid, drop_gid = pw.pw_uid, pw.pw_gid
+            gs_box = tempfile.mkdtemp(prefix="isrgs_")
+            os.chown(gs_box, drop_uid, drop_gid)
+            os.chmod(gs_box, 0o700)
+            work_in = os.path.join(gs_box, "in.pdf")
+            work_out = os.path.join(gs_box, "out.pdf")
+            shutil.copyfile(in_path, work_in)
+            os.chown(work_in, drop_uid, drop_gid)
+            os.chmod(work_in, 0o600)
+        except Exception:
+            if gs_box:
+                shutil.rmtree(gs_box, ignore_errors=True)
+                gs_box = None
+            drop_uid = drop_gid = None
+            work_in, work_out = in_path, out_path
+
+    try:
+        cmd = [
+            gs_bin,
+            "-dSAFER",
+            "-sDEVICE=pdfwrite",
+            "-dCompatibilityLevel=1.4",
+            f"-dPDFSETTINGS={gs_setting}",
+            "-dNOPAUSE",
+            "-dQUIET",
+            "-dBATCH",
+            "-dDetectDuplicateImages=true",
+            "-dCompressFonts=true",
+            "-dSubsetFonts=true",
+            f"-sOutputFile={work_out}",
+            work_in,
+        ]
+        run_kw = {"capture_output": True, "text": True, "timeout": 180}
+        if drop_uid is not None:
+            run_kw["user"] = drop_uid
+            run_kw["group"] = drop_gid
+            run_kw["cwd"] = gs_box
+        r = subprocess.run(cmd, **run_kw)
+        if r.returncode != 0 or not os.path.isfile(work_out) or os.path.getsize(work_out) == 0:
+            err = (r.stderr or r.stdout or "Ghostscript failed").strip()
+            raise RuntimeError(f"PDF compression failed: {err[:400]}")
+        if gs_box:
+            shutil.copyfile(work_out, out_path)
+    finally:
+        if gs_box:
+            shutil.rmtree(gs_box, ignore_errors=True)
 
 
 def _write_temp_and_commit(tmp_src_path, commit_fn):

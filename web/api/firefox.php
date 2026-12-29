@@ -38,6 +38,9 @@ switch ($action) {
         break;
 
     case 'install':
+        if (!$isAdmin) {
+            api_json(['ok' => false, 'error' => 'Admin access required to install Firefox stack.'], 403);
+        }
         set_time_limit(600);
         [$rc, $out] = call_mgr(['--api-firefox-install'], 600);
         break;
@@ -48,6 +51,9 @@ switch ($action) {
         break;
 
     case 'diagnose':
+        if (!$isAdmin) {
+            api_json(['ok' => false, 'error' => 'Admin access required to run diagnostics.'], 403);
+        }
         [$rc, $out] = call_mgr(['--api-firefox-diagnose', $curUser], 20);
         break;
 

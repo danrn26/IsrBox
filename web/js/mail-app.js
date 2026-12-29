@@ -63,9 +63,25 @@
         a.setAttribute('rel', 'noopener noreferrer');
       });
       if (!allowRemoteImages) {
+        const isRemoteUrl = (u) => /^(?:https?:\/\/|\/\/)/i.test(String(u || '').trim());
+        doc.querySelectorAll('[srcset],[poster],[background]').forEach(el => {
+          ['srcset', 'poster', 'background'].forEach(attr => {
+            if (el.hasAttribute(attr)) {
+              el.removeAttribute(attr);
+              blockedRemote++;
+            }
+          });
+        });
+        doc.querySelectorAll('[style]').forEach(el => {
+          const st = el.getAttribute('style') || '';
+          if (/url\s*\(/i.test(st)) {
+            el.setAttribute('style', st.replace(/url\s*\([^)]*\)/gi, 'none'));
+            blockedRemote++;
+          }
+        });
         doc.querySelectorAll('img[src]').forEach(img => {
           const src = (img.getAttribute('src') || '').trim();
-          if (/^https?:\/\//i.test(src)) {
+          if (isRemoteUrl(src)) {
             blockedRemote++;
             img.removeAttribute('src');
             img.setAttribute('alt', (img.getAttribute('alt') || 'Image') + ' [blocked]');
@@ -818,7 +834,12 @@
       const monthDate = new Date(state.calYear, state.calMonth, 1);
       const monthTitle = monthDate.toLocaleDateString(locale, { month: 'long', year: 'numeric' });
       const todayIso = toIsoDate(new Date());
-      const visEvents = state.events.filter(ev => state.calCatFilter === 'all' || ev.category === state.calCatFilter);
+      const cq = String(state.calSearch || '').trim().toLowerCase();
+      const visEvents = state.events.filter(ev => {
+        if (state.calCatFilter !== 'all' && ev.category !== state.calCatFilter) return false;
+        if (cq && !`${ev.title || ''} ${ev.location || ''} ${ev.description || ''}`.toLowerCase().includes(cq)) return false;
+        return true;
+      });
 
       const dayNamesMon = locale.startsWith('fr')
         ? ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim']
@@ -1074,12 +1095,12 @@
         <div class="ml-reader-body">
           ${usePlain
             ? `<pre class="ml-plain-body">${escHtml(m.body_text || U().stripHtmlToText(m.body_html))}</pre>`
-            : `<iframe class="ml-html-frame" sandbox=""></iframe>`}
+            : `<iframe class="ml-html-frame" sandbox="allow-popups allow-popups-to-escape-sandbox"></iframe>`}
         </div>`;
 
       if (!usePlain) {
         const iframe = readerCol.querySelector('.ml-html-frame');
-        iframe.srcdoc = `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>body{font-family:'Segoe UI',Arial,sans-serif;font-size:14px;line-height:1.6;color:#1f2937;margin:16px;word-wrap:break-word}img{max-width:100%;height:auto}blockquote{border-left:3px solid #cbd5e1;margin:8px 0;padding-left:12px;color:#475569}a{color:#2563eb}</style></head><body>${cleanRes.html}</body></html>`;
+        iframe.srcdoc = `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:${state.allowRemoteImgs ? ' https: http:' : ''}; style-src 'unsafe-inline';"><style>body{font-family:'Segoe UI',Arial,sans-serif;font-size:14px;line-height:1.6;color:#1f2937;margin:16px;word-wrap:break-word}img{max-width:100%;height:auto}blockquote{border-left:3px solid #cbd5e1;margin:8px 0;padding-left:12px;color:#475569}a{color:#2563eb}</style></head><body>${cleanRes.html}</body></html>`;
       }
 
       const loadImgBtn = readerCol.querySelector('.ml-load-imgs');
@@ -1136,12 +1157,15 @@
         else showToast(res.error || 'Error', 'err');
       };
       readerCol.querySelector('.ml-r-print').onclick = () => {
-        const w = window.open('', '_blank', 'width=860,height=720');
-        if (!w) return;
         const bodyOut = usePlain ? `<pre style="white-space:pre-wrap">${escHtml(m.body_text)}</pre>` : cleanRes.html;
-        w.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${escHtml(m.subject)}</title></head><body style="font-family:Segoe UI,Arial,sans-serif;padding:24px"><h2>${escHtml(m.subject)}</h2><p><strong>From:</strong> ${escHtml(m.from)}<br><strong>To:</strong> ${escHtml(m.to)}<br><strong>Date:</strong> ${escHtml(m.date)}</p><hr>${bodyOut}</body></html>`);
-        w.document.close();
-        setTimeout(() => w.print(), 200);
+        const pFrame = document.createElement('iframe');
+        pFrame.style.cssText = 'position:fixed;width:0;height:0;border:0;visibility:hidden;pointer-events:none';
+        pFrame.srcdoc = `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:${state.allowRemoteImgs ? ' https: http:' : ''}; style-src 'unsafe-inline';"><title>${escHtml(m.subject)}</title></head><body style="font-family:Segoe UI,Arial,sans-serif;padding:24px"><h2>${escHtml(m.subject)}</h2><p><strong>From:</strong> ${escHtml(m.from)}<br><strong>To:</strong> ${escHtml(m.to)}<br><strong>Date:</strong> ${escHtml(m.date)}</p><hr>${bodyOut}</body></html>`;
+        document.body.appendChild(pFrame);
+        pFrame.onload = () => {
+          try { pFrame.contentWindow.focus(); pFrame.contentWindow.print(); } catch (_) {}
+          setTimeout(() => pFrame.remove(), 60000);
+        };
       };
       readerCol.querySelectorAll('.ml-att-save').forEach(btn => {
         btn.onclick = () => {
@@ -1179,7 +1203,10 @@
       let toVal = opts.to || '', ccVal = '', subjVal = opts.subject || '', initHtml = opts.bodyHtml || '', inReplyTo = '';
       if (opts.msg) {
         const orig = opts.msg;
-        const quote = `<br><br><blockquote style="border-left:3px solid #9ca3af;margin:8px 0;padding-left:10px;color:#475569"><small>${escHtml(orig.date)} — ${escHtml(orig.from)}:</small><br>${orig.body_html ? U().sanitizeHtml(orig.body_html) : escHtml(orig.body_text).replace(/\n/g, '<br>')}</blockquote>`;
+        const safeQuoteBody = orig.body_html
+          ? sanitizeMailHtml(orig.body_html, state.allowRemoteImgs).html
+          : escHtml(orig.body_text).replace(/\n/g, '<br>');
+        const quote = `<br><br><blockquote style="border-left:3px solid #9ca3af;margin:8px 0;padding-left:10px;color:#475569"><small>${escHtml(orig.date)} — ${escHtml(orig.from)}:</small><br>${safeQuoteBody}</blockquote>`;
         if (opts.mode === 'reply' || opts.mode === 'replyall') {
           toVal = extractEmailOnly(orig.reply_to || orig.from);
           if (opts.mode === 'replyall') {
@@ -1905,11 +1932,15 @@
     const triggerSearch = () => {
       const q = searchIn.value.trim();
       if (state.section === 'contacts') { state.contactSearch = q; renderContactsWorkspace(); }
+      else if (state.section === 'calendar') { state.calSearch = q; renderCalendarWorkspace(); }
       else if (state.section === 'mail') { state.query = q; state.page = 1; loadMessages(false); }
     };
     b.querySelector('.ml-search-go').onclick = triggerSearch;
     searchIn.onkeydown = (e) => { if (e.key === 'Enter') triggerSearch(); };
-    searchIn.oninput = () => { if (state.section === 'contacts') { state.contactSearch = searchIn.value.trim(); renderContactsWorkspace(); } };
+    searchIn.oninput = () => {
+      if (state.section === 'contacts') { state.contactSearch = searchIn.value.trim(); renderContactsWorkspace(); }
+      else if (state.section === 'calendar') { state.calSearch = searchIn.value.trim(); renderCalendarWorkspace(); }
+    };
 
     b.querySelectorAll('.ml-flt').forEach(btn => btn.onclick = () => {
       state.filter = btn.dataset.f; state.page = 1;

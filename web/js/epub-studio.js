@@ -48,7 +48,7 @@ p { text-indent: 1.1em; margin: 0.45em 0; }` + BASE_EDITORIAL_CSS
         chapters: [
           { id: 'chap_1', title: epT('Dedication', 'Dédicace'), html: `<p style="text-align:center;font-style:italic;margin-top:4em">${epT('For those who dream between the lines.', 'À celles et ceux qui rêvent entre les lignes.')}</p>` },
           { id: 'chap_2', title: epT('Prologue', 'Prologue'), html: `<h1>${epT('Prologue', 'Prologue')}</h1><p>${epT('The rain had been falling since dawn...', 'La pluie tombait sans relâche depuis l\'aube...')}</p>` },
-          { id: 'chap_3', title: epT('Chapter 1', 'Chapitre 1'), html: `<h1>${epT('Chapter 1', 'Chapitre 1')}</h1><p><span class="dropcap">I</span>${epT('t all began on an ordinary Tuesday.', 'l était une fois un mardi ordinaire.')}</p>` }
+          { id: 'chap_3', title: epT('Chapter 1', 'Chapitre 1', 'Capítulo 1'), html: `<h1>${epT('Chapter 1', 'Chapitre 1', 'Capítulo 1')}</h1><p>${epT('<span class="dropcap">I</span>t all began on an ordinary Tuesday.', '<span class="dropcap">I</span>l était une fois un mardi ordinaire.', '<span class="dropcap">T</span>odo comenzó un martes ordinario.')}</p>` }
         ],
         css: CSS_PRESETS.novel,
         cover_b64: ''
@@ -540,6 +540,7 @@ p { text-indent: 1.1em; margin: 0.45em 0; }` + BASE_EDITORIAL_CSS
 <html lang="${escHtml(m.language || 'en')}">
 <head>
 <meta charset="UTF-8">
+${forPrint ? `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline';">` : ''}
 <meta name="author" content="${escHtml(m.author || '')}">
 <title>${escHtml(m.title || 'Book')}</title>
 <style>
@@ -579,11 +580,14 @@ ${bodySec}
         U().downloadBlob(JSON.stringify(state.book, null, 2), baseName + '.isrbook.json', 'application/json;charset=utf-8');
         showToast(epT('Project backup saved!', 'Sauvegarde projet téléchargée !'), 'ok');
       } else if (fmt === 'pdf') {
-        const w = window.open('', '_blank', 'width=920,height=760');
-        if (!w) return;
-        w.document.write(buildFullBookHtml(true));
-        w.document.close();
-        setTimeout(() => w.print(), 250);
+        const iframe = document.createElement('iframe');
+        iframe.style.cssText = 'position:fixed;width:0;height:0;border:0;visibility:hidden;pointer-events:none';
+        iframe.srcdoc = buildFullBookHtml(true);
+        document.body.appendChild(iframe);
+        iframe.onload = () => {
+          try { iframe.contentWindow.focus(); iframe.contentWindow.print(); } catch (_) {}
+          setTimeout(() => iframe.remove(), 60000);
+        };
       }
     }
 
@@ -775,12 +779,13 @@ ${bodySec}
       if (state.sideTab === 'chapters') {
         const q = (state.chFilter || '').trim().toLowerCase();
         const rows = state.book.chapters.map((c, i) => {
-          if (q && !String(c.title || '').toLowerCase().includes(q)) return '';
+          const titleLow = String(c.title || '').toLowerCase();
+          const hiddenStyle = (q && !titleLow.includes(q)) ? ' style="display:none"' : '';
           const wCnt = i === state.curCh
             ? countWords(state.viewMode === 'xhtml' ? U().stripHtmlToText(xhtmlEl.value) : (richEl.innerText || ''))
             : countWords(U().stripHtmlToText(c.html));
           return `
-            <div class="ep-ch-row ${i === state.curCh ? 'active' : ''}" data-i="${i}" draggable="true">
+            <div class="ep-ch-row ${i === state.curCh ? 'active' : ''}" data-i="${i}" data-title="${escHtml(titleLow)}" draggable="true"${hiddenStyle}>
               <span class="ep-drag-handle" title="${epT('Drag to reorder', 'Glisser pour réordonner')}">⋮⋮</span>
               <div style="flex:1;min-width:0">
                 <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.78rem;font-weight:${i === state.curCh ? '700' : '500'}">${i + 1}. ${escHtml(c.title)}</div>
@@ -806,10 +811,21 @@ ${bodySec}
             <input type="file" class="ep-imp-ch-inp" accept=".txt,.md,.markdown,.html,.htm" style="display:none">
           </div>
           <input type="text" class="ep-ch-filter" value="${escHtml(state.chFilter)}" placeholder="🔍 ${epT('Filter chapters...', 'Filtrer les chapitres...')}" style="padding:4px 7px;font-size:.75rem">
-          <div class="ep-ch-list">${rows || `<div style="padding:8px;color:var(--win-muted);font-size:.76rem">${epT('No chapters match.', 'Aucun chapitre.')}</div>`}</div>
+          <div class="ep-ch-list">${rows}<div class="ep-ch-empty" style="display:${state.book.chapters.some(c => !q || String(c.title || '').toLowerCase().includes(q)) ? 'none' : 'block'};padding:8px;color:var(--win-muted);font-size:.76rem">${epT('No chapters match.', 'Aucun chapitre.')}</div></div>
         `;
 
-        sideBody.querySelector('.ep-ch-filter').oninput = (e) => { state.chFilter = e.target.value; renderSidebar(); };
+        sideBody.querySelector('.ep-ch-filter').oninput = (e) => {
+          state.chFilter = e.target.value;
+          const fq = state.chFilter.trim().toLowerCase();
+          let vis = 0;
+          sideBody.querySelectorAll('.ep-ch-row').forEach(row => {
+            const ok = !fq || (row.dataset.title || '').includes(fq);
+            row.style.display = ok ? '' : 'none';
+            if (ok) vis++;
+          });
+          const emptyEl = sideBody.querySelector('.ep-ch-empty');
+          if (emptyEl) emptyEl.style.display = vis === 0 ? 'block' : 'none';
+        };
         sideBody.querySelector('.ep-add-ch').onclick = () => {
           syncChapterFromEditor();
           const n = state.book.chapters.length + 1;

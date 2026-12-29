@@ -94,13 +94,55 @@ def decrypt_secret(token):
     raise RuntimeError("Unsupported mail credential format.")
 
 
-def _validate_host(host):
+def _unwrap_ip(ip_obj):
+    mapped = getattr(ip_obj, "ipv4_mapped", None)
+    return mapped if mapped is not None else ip_obj
+
+
+def _is_blocked_mail_ip(ip_obj):
+    ip = _unwrap_ip(ip_obj)
+    return (
+        ip.is_loopback
+        or ip.is_link_local
+        or ip.is_unspecified
+        or ip.is_multicast
+        or ip.is_reserved
+    )
+
+
+def _validate_host(host, resolve=True):
+    import ipaddress
     h = str(host or "").strip()
-    if not h or len(h) > 253 or not re.match(r"^[a-zA-Z0-9._:-]+$", h):
+    if not h or len(h) > 253 or not re.match(r"^[a-zA-Z0-9._:\[\]-]+$", h):
         raise RuntimeError("Invalid mail server hostname.")
-    if h.startswith("169.254.") or h.lower() == "metadata.google.internal":
+    h_unb = h[1:-1] if (h.startswith("[") and h.endswith("]")) else h
+    h_low = h_unb.lower().rstrip(".")
+    if (
+        h_low in ("localhost", "localhost.localdomain", "metadata.google.internal", "metadata")
+        or h_low.endswith(".localhost")
+        or h_low.startswith("169.254.")
+    ):
         raise RuntimeError("Blocked mail server host.")
-    return h
+    try:
+        ip = ipaddress.ip_address(h_unb)
+        if _is_blocked_mail_ip(ip):
+            raise RuntimeError("Blocked mail server host.")
+        return h_unb
+    except ValueError:
+        pass
+    if resolve:
+        try:
+            infos = socket.getaddrinfo(h_unb, None, type=socket.SOCK_STREAM)
+        except socket.gaierror:
+            infos = []
+        for info in infos:
+            try:
+                ip = ipaddress.ip_address(info[4][0])
+            except ValueError:
+                continue
+            if _is_blocked_mail_ip(ip):
+                raise RuntimeError("Blocked mail server host.")
+    return h_unb
 
 
 def _validate_port(port, default_port):
@@ -183,7 +225,10 @@ def _encode_imap_utf7(s):
 
 
 def _quote_imap_box(name):
-    escaped = str(name or "INBOX").replace("\\", "\\\\").replace('"', '\\"')
+    s = str(name or "INBOX")
+    if any(ch in s for ch in ("\r", "\n", "\x00")):
+        raise RuntimeError("Invalid mailbox name.")
+    escaped = s.replace("\\", "\\\\").replace('"', '\\"')
     return f'"{escaped}"'
 
 
@@ -268,6 +313,37 @@ def _normalize_aliases(raw_aliases):
     return ", ".join(out[:20])
 
 
+def _connection_params_changed(existing, imap_host, imap_port, imap_sec, smtp_host, smtp_port, smtp_sec, login_user):
+    return (
+        str(existing.get("imap_host") or "").strip().lower() != str(imap_host).strip().lower()
+        or int(existing.get("imap_port") or 993) != int(imap_port)
+        or str(existing.get("imap_security") or "ssl").strip().lower() != str(imap_sec).strip().lower()
+        or str(existing.get("smtp_host") or "").strip().lower() != str(smtp_host).strip().lower()
+        or int(existing.get("smtp_port") or 465) != int(smtp_port)
+        or str(existing.get("smtp_security") or "ssl").strip().lower() != str(smtp_sec).strip().lower()
+        or str(existing.get("login_user") or "").strip() != str(login_user).strip()
+    )
+
+
+def _format_safe_mail_error(exc):
+    if isinstance(exc, ssl.SSLError):
+        return "TLS/SSL certificate or handshake error"
+    if isinstance(exc, (socket.timeout, TimeoutError)):
+        return "Connection timed out"
+    if isinstance(exc, (socket.gaierror, OSError)):
+        return "Unable to connect to server"
+    if isinstance(exc, smtplib.SMTPAuthenticationError):
+        return "Authentication failed"
+    if isinstance(exc, imaplib.IMAP4.error):
+        msg = str(exc).lower()
+        if any(k in msg for k in ("auth", "login", "credential", "password", "invalid")):
+            return "Authentication failed"
+        return "IMAP server rejected the request"
+    if isinstance(exc, RuntimeError) and "Blocked" in str(exc):
+        return str(exc)
+    return "Connection or authentication failed"
+
+
 def mail_list_accounts(conn, username):
     with conn.cursor() as cur:
         cur.execute(
@@ -302,6 +378,10 @@ def mail_save_account(conn, username, payload_json):
 
     if acc_id:
         existing = _get_account_row(conn, username, acc_id, with_password=False)
+        if not raw_pass and _connection_params_changed(
+            existing, imap_host, imap_port, imap_sec, smtp_host, smtp_port, smtp_sec, login_user
+        ):
+            raise RuntimeError("Password must be re-entered when changing server host, port, security, or login.")
         enc_pass = encrypt_secret(raw_pass) if raw_pass else existing["password_enc"]
         with conn.cursor() as cur:
             cur.execute(
@@ -338,20 +418,32 @@ def mail_delete_account(conn, username, account_id):
 
 def mail_test_connection(conn, username, payload_json):
     d = json.loads(payload_json or "{}")
+    imap_host = _validate_host(d.get("imap_host"))
+    imap_port = _validate_port(d.get("imap_port"), 993)
+    imap_sec = _validate_sec(d.get("imap_security"), "ssl")
+    smtp_host = _validate_host(d.get("smtp_host"))
+    smtp_port = _validate_port(d.get("smtp_port"), 465)
+    smtp_sec = _validate_sec(d.get("smtp_security"), "ssl")
+    login_user = str(d.get("login_user") or d.get("email_address") or "").strip()
+
     pw = str(d.get("password") or "")
     if not pw and d.get("id"):
         existing = _get_account_row(conn, username, d["id"], with_password=True)
+        if _connection_params_changed(
+            existing, imap_host, imap_port, imap_sec, smtp_host, smtp_port, smtp_sec, login_user
+        ):
+            raise RuntimeError("Password must be re-entered when changing server host, port, security, or login.")
         pw = existing["password"]
     if not pw:
         raise RuntimeError("Password is required to test connection.")
     acc = {
-        "imap_host": _validate_host(d.get("imap_host")),
-        "imap_port": _validate_port(d.get("imap_port"), 993),
-        "imap_security": _validate_sec(d.get("imap_security"), "ssl"),
-        "smtp_host": _validate_host(d.get("smtp_host")),
-        "smtp_port": _validate_port(d.get("smtp_port"), 465),
-        "smtp_security": _validate_sec(d.get("smtp_security"), "ssl"),
-        "login_user": str(d.get("login_user") or d.get("email_address") or "").strip(),
+        "imap_host": imap_host,
+        "imap_port": imap_port,
+        "imap_security": imap_sec,
+        "smtp_host": smtp_host,
+        "smtp_port": smtp_port,
+        "smtp_security": smtp_sec,
+        "login_user": login_user,
         "password": pw,
         "allow_self_signed": bool(d.get("allow_self_signed")),
     }
@@ -362,13 +454,13 @@ def mail_test_connection(conn, username, payload_json):
         M.logout()
         imap_ok = True
     except Exception as e:
-        imap_err = str(e)
+        imap_err = _format_safe_mail_error(e)
     try:
         S = _connect_smtp(acc)
         S.quit()
         smtp_ok = True
     except Exception as e:
-        smtp_err = str(e)
+        smtp_err = _format_safe_mail_error(e)
     if not imap_ok or not smtp_ok:
         parts = []
         if not imap_ok:
@@ -501,7 +593,7 @@ def mail_list_messages(conn, username, account_id, folder="INBOX", page=1, limit
         elif filter_mode == "attachments":
             criteria.append('HEADER Content-Type "multipart/mixed"')
         if query:
-            safe_q = query.replace('"', "").replace("\r", "").replace("\n", "")[:120]
+            safe_q = query.replace("\\", "").replace('"', "").replace("\r", "").replace("\n", "").replace("\x00", "")[:120]
             try:
                 safe_q.encode("ascii")
                 criteria.append(f'OR OR SUBJECT "{safe_q}" FROM "{safe_q}" TEXT "{safe_q}"')
@@ -879,18 +971,33 @@ def mail_send_or_draft(conn, username, account_id, payload_json, staged_files_js
     if body_html:
         msg.add_alternative(f"<!DOCTYPE html><html><body style='font-family:Segoe UI,Arial,sans-serif'>{body_html}</body></html>", subtype="html")
 
-    # Attach uploaded PC files
-    for st in staged_list:
+    MAX_TOTAL_ATTACH_BYTES = 25 * 1024 * 1024
+    total_attach_bytes = 0
+    tmp_base_real = os.path.realpath(UPLOAD_TMP_DIR)
+
+    # Attach uploaded PC files (strictly bounded to UPLOAD_TMP_DIR)
+    for st in (staged_list or [])[:20]:
         sp = st.get("path") or ""
         fn = os.path.basename(st.get("name") or "file.bin")
-        if sp and os.path.isfile(sp):
-            ctype, _ = mimetypes.guess_type(fn)
-            maintype, subtype = (ctype or "application/octet-stream").split("/", 1)
-            with open(sp, "rb") as af:
-                msg.add_attachment(af.read(), maintype=maintype, subtype=subtype, filename=fn)
+        if not sp:
+            continue
+        real_sp = os.path.realpath(sp)
+        if not real_sp.startswith(tmp_base_real + os.sep) or not os.path.isfile(real_sp):
+            raise RuntimeError("Invalid staged attachment path.")
+        fsize = os.path.getsize(real_sp)
+        total_attach_bytes += fsize
+        if total_attach_bytes > MAX_TOTAL_ATTACH_BYTES:
+            raise RuntimeError("Total attachments exceed 25 MB limit.")
+        ctype, _ = mimetypes.guess_type(fn)
+        maintype, subtype = (ctype or "application/octet-stream").split("/", 1)
+        with open(real_sp, "rb") as af:
+            msg.add_attachment(af.read(), maintype=maintype, subtype=subtype, filename=fn)
 
     # Attach IsrBox Samba share files (checked for user read permission)
-    for sh_att in (d.get("share_attachments") or []):
+    share_atts = d.get("share_attachments") or []
+    if len(share_atts) > 20:
+        raise RuntimeError("Too many share attachments (max 20).")
+    for sh_att in share_atts:
         if not resolve_share_file_fn:
             continue
         sh_key = str(sh_att.get("share") or "home")
@@ -898,6 +1005,10 @@ def mail_send_or_draft(conn, username, account_id, payload_json, staged_files_js
         if not sh_rel:
             continue
         real_f, fname = resolve_share_file_fn(conn, username, sh_key, sh_rel)
+        fsize = os.path.getsize(real_f)
+        total_attach_bytes += fsize
+        if total_attach_bytes > MAX_TOTAL_ATTACH_BYTES:
+            raise RuntimeError("Total attachments exceed 25 MB limit.")
         ctype, _ = mimetypes.guess_type(fname)
         maintype, subtype = (ctype or "application/octet-stream").split("/", 1)
         with open(real_f, "rb") as af:
@@ -951,13 +1062,13 @@ def mail_send_or_draft(conn, username, account_id, payload_json, staged_files_js
 
 
 def _is_public_autoconfig_host(host):
-    """Block private/loopback/link-local targets when fetching external config-v1.1.xml URLs."""
+    """Block private/loopback/link-local/unspecified/IPv4-mapped targets when fetching external config-v1.1.xml URLs."""
     import ipaddress
-    h = str(host or "").strip().lower()
-    if not h or h in ("localhost", "localhost.localdomain") or h.endswith(".local"):
+    h = str(host or "").strip().lower().rstrip(".")
+    if not h or h in ("localhost", "localhost.localdomain", "metadata.google.internal", "metadata") or h.endswith((".local", ".localhost")):
         return False
     try:
-        infos = socket.getaddrinfo(h, None, proto=socket.IPPROTO_TCP)
+        infos = socket.getaddrinfo(h, None, type=socket.SOCK_STREAM)
     except Exception:
         return False
     if not infos:
@@ -965,8 +1076,15 @@ def _is_public_autoconfig_host(host):
     for info in infos:
         ip_str = info[4][0]
         try:
-            ip = ipaddress.ip_address(ip_str)
-            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved:
+            ip = _unwrap_ip(ipaddress.ip_address(ip_str))
+            if (
+                ip.is_private
+                or ip.is_loopback
+                or ip.is_link_local
+                or ip.is_unspecified
+                or ip.is_multicast
+                or ip.is_reserved
+            ):
                 return False
         except ValueError:
             return False
@@ -996,6 +1114,8 @@ def _expand_autoconfig_user(tpl, email_addr):
 
 def parse_autoconfig_xml(xml_bytes, email_addr):
     import xml.etree.ElementTree as ET
+    if b"<!ENTITY" in xml_bytes or b"<!entity" in xml_bytes:
+        raise RuntimeError("XML entity declarations are forbidden.")
     root = ET.fromstring(xml_bytes)
     provider = root.find(".//emailProvider")
     if provider is None:
@@ -1051,6 +1171,23 @@ def parse_autoconfig_xml(xml_bytes, email_addr):
     }
 
 
+def _build_safe_autoconfig_opener():
+    import urllib.request, urllib.parse, urllib.error
+
+    class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            parsed = urllib.parse.urlparse(newurl)
+            if parsed.scheme not in ("http", "https"):
+                raise urllib.error.URLError("Blocked redirect scheme.")
+            if parsed.port not in (None, 80, 443):
+                raise urllib.error.URLError("Blocked redirect port.")
+            if not _is_public_autoconfig_host(parsed.hostname):
+                raise urllib.error.URLError("Blocked non-public redirect target.")
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    return urllib.request.build_opener(_SafeRedirectHandler())
+
+
 def mail_autoconfig(email_addr):
     import urllib.request, urllib.parse
     email_clean = str(email_addr or "").strip()
@@ -1067,6 +1204,7 @@ def mail_autoconfig(email_addr):
         ("autoconfig.thunderbird.net", f"https://autoconfig.thunderbird.net/v1.1/{urllib.parse.quote(domain, safe='')}"),
     ]
 
+    opener = _build_safe_autoconfig_opener()
     tried = []
     for host, url in candidates:
         tried.append(url)
@@ -1074,7 +1212,7 @@ def mail_autoconfig(email_addr):
             continue
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "IsrBox-IsrMail/1.0"})
-            with urllib.request.urlopen(req, timeout=5) as resp:
+            with opener.open(req, timeout=5) as resp:
                 if getattr(resp, "status", 200) >= 400:
                     continue
                 raw = resp.read(256 * 1024)

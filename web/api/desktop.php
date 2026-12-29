@@ -39,7 +39,7 @@ if ($act === 'ajax_upload') {
     }
     @chmod(TMP_UPLOAD_DIR, 0770);
     $staged = TMP_UPLOAD_DIR . '/up_' . bin2hex(random_bytes(12));
-    if (!@move_uploaded_file($_FILES['file']['tmp_name'], $staged) && !@copy($_FILES['file']['tmp_name'], $staged)) {
+    if (!@move_uploaded_file($_FILES['file']['tmp_name'], $staged)) {
         api_json(['ok' => false, 'error' => "Cannot write temp file in " . TMP_UPLOAD_DIR]);
     }
     @chmod($staged, 0600);
@@ -117,7 +117,11 @@ if ($act === 'ajax_upload') {
     if ($itemRel === '') {
         api_json(['ok' => false, 'error' => 'Missing file path.']);
     }
-    $b64 = base64_encode((string)($_POST['content'] ?? ''));
+    $rawContent = (string)($_POST['content'] ?? '');
+    if (strlen($rawContent) > 5 * 1024 * 1024) {
+        api_json(['ok' => false, 'error' => 'Text file exceeds 5 MB limit.'], 413);
+    }
+    $b64 = base64_encode($rawContent);
     [$rc, $out] = call_mgr(['--api-files-write', $cur_user, $sh, $itemRel, $b64]);
     if ($rc !== 0) {
         api_json(['ok' => false, 'error' => $out]);
@@ -134,6 +138,9 @@ if ($act === 'ajax_upload') {
     $sh = clean_str($_POST['share'] ?? 'home', 64) ?: 'home';
     $itemRel = clean_str($_POST['item_rel'] ?? '', 512);
     $payload = (string)($_POST['payload'] ?? '{}');
+    if (strlen($payload) > 20 * 1024 * 1024) {
+        api_json(['ok' => false, 'error' => 'EPUB payload exceeds 20 MB limit.'], 413);
+    }
     [$rc, $out] = call_mgr(['--api-epub-save', $cur_user, $sh, $itemRel, $payload]);
     api_json($rc === 0 ? array_merge(['ok' => true], decode_mgr_json($out)) : ['ok' => false, 'error' => $out]);
 } elseif ($act === 'ajax_epub_convert') {
@@ -147,6 +154,9 @@ if ($act === 'ajax_upload') {
     }
     $outFmt = $fmtRaw;
     $payload = (string)($_POST['payload'] ?? '{}');
+    if (strlen($payload) > 20 * 1024 * 1024) {
+        api_json(['ok' => false, 'error' => 'EPUB payload exceeds 20 MB limit.'], 413);
+    }
     [$rc, $out] = call_mgr([
         '--api-epub-convert', $cur_user, $sh, $relDir, $baseName, $outFmt, $payload
     ]);
@@ -155,12 +165,15 @@ if ($act === 'ajax_upload') {
     if (empty($_FILES['file']) || ($_FILES['file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
         api_json(['ok' => false, 'error' => 'Upload error']);
     }
+    if ((int)($_FILES['file']['size'] ?? 0) > 50 * 1024 * 1024) {
+        api_json(['ok' => false, 'error' => 'Import file exceeds 50 MB limit.'], 413);
+    }
     if (!is_dir(TMP_UPLOAD_DIR) && !@mkdir(TMP_UPLOAD_DIR, 0770, true)) {
         api_json(['ok' => false, 'error' => 'Cannot create temp dir']);
     }
     @chmod(TMP_UPLOAD_DIR, 0770);
     $staged = TMP_UPLOAD_DIR . '/imp_' . bin2hex(random_bytes(10));
-    if (!@move_uploaded_file($_FILES['file']['tmp_name'], $staged) && !@copy($_FILES['file']['tmp_name'], $staged)) {
+    if (!@move_uploaded_file($_FILES['file']['tmp_name'], $staged)) {
         api_json(['ok' => false, 'error' => 'Cannot write temp file']);
     }
     @chmod($staged, 0600);

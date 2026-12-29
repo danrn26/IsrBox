@@ -1,57 +1,52 @@
 <?php
-$is_https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['SERVER_PORT'] ?? '') == 443);
-session_set_cookie_params([
-    'lifetime' => 0,
-    'path' => '/',
-    'secure' => $is_https,
-    'httponly' => true,
-    'samesite' => 'Lax',
-]);
-session_start();
-header('X-Content-Type-Options: nosniff');
-header('X-Frame-Options: SAMEORIGIN');
-header('Referrer-Policy: same-origin');
-set_time_limit(300);
-if (empty($_SESSION['csrf'])) { $_SESSION['csrf'] = bin2hex(random_bytes(16)); }
-
 const APP_BASE = '/opt/samba-manager';
 const TMP_UPLOAD_DIR = APP_BASE . '/tmp';
 const DEFAULT_UI_LANG = 'en';
+
+require_once __DIR__ . '/api/_common.php';
+
+api_start_session(false);
+set_time_limit(300);
+if (empty($_SESSION['csrf'])) { $_SESSION['csrf'] = bin2hex(random_bytes(16)); }
+
 $app_version = is_file(APP_BASE . '/VERSION') ? trim(file_get_contents(APP_BASE . '/VERSION')) : '3.0.0';
-
-function call_mgr(array $args): array {
-    $sock = @stream_socket_client('unix:///run/samba-manager.sock', $errno, $errstr, 300);
-    if (!$sock) return [1, "Socket API unavailable: $errstr ($errno)"];
-    stream_set_timeout($sock, 300);
-    fwrite($sock, json_encode(array_values($args)) . "\n");
-    $raw = stream_get_contents($sock);
-    fclose($sock);
-    $res = json_decode($raw, true);
-    if (!is_array($res)) return [1, "Invalid response from Samba Manager daemon."];
-    return [(int)($res['rc'] ?? 1), (string)($res['out'] ?? '')];
-}
-
 $hostname = trim(gethostname() ?: 'srv1');
 
-$web_policy = ['session_idle_timeout_min' => 60, 'trust_proxy_headers' => false, 'require_2fa_admins' => false, 'require_2fa_all' => false];
-if (is_file('/var/lib/isrbox-security/web_policy.json')) {
-    $wpRaw = @file_get_contents('/var/lib/isrbox-security/web_policy.json');
-    $wpDec = is_string($wpRaw) ? json_decode($wpRaw, true) : null;
-    if (is_array($wpDec)) $web_policy = array_merge($web_policy, $wpDec);
-}
+$web_policy = array_merge(
+    ['session_idle_timeout_min' => 60, 'trust_proxy_headers' => false, 'require_2fa_admins' => false, 'require_2fa_all' => false],
+    api_read_web_policy()
+);
 $session_idle_min = max(0, (int)($web_policy['session_idle_timeout_min'] ?? 60));
 
+function isr_is_private_or_loopback_ip(string $ip): bool {
+    if (!filter_var($ip, FILTER_VALIDATE_IP)) {
+        return false;
+    }
+    return filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false;
+}
+
 function isr_client_ip(array $policy): string {
-    $ip = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
-    if (!empty($policy['trust_proxy_headers'])) {
-        if (!empty($_SERVER['HTTP_CF_CONNECTING_IP']) && filter_var($_SERVER['HTTP_CF_CONNECTING_IP'], FILTER_VALIDATE_IP)) {
-            $ip = $_SERVER['HTTP_CF_CONNECTING_IP'];
-        } elseif (!empty($_SERVER['HTTP_X_FORWARDED_FOR'])) {
-            $first = trim(explode(',', $_SERVER['HTTP_X_FORWARDED_FOR'])[0]);
-            if (filter_var($first, FILTER_VALIDATE_IP)) $ip = $first;
+    $remote = (string)($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0');
+    if (empty($policy['trust_proxy_headers']) || !isr_is_private_or_loopback_ip($remote)) {
+        return $remote;
+    }
+    if (!empty($_SERVER['HTTP_CF_CONNECTING_IP']) && filter_var($_SERVER['HTTP_CF_CONNECTING_IP'], FILTER_VALIDATE_IP)) {
+        return (string)$_SERVER['HTTP_CF_CONNECTING_IP'];
+    }
+    if (!empty($_SERVER['HTTP_X_FORWARDED_FOR'])) {
+        $parts = array_reverse(array_map('trim', explode(',', (string)$_SERVER['HTTP_X_FORWARDED_FOR'])));
+        foreach ($parts as $cand) {
+            if (filter_var($cand, FILTER_VALIDATE_IP) && !isr_is_private_or_loopback_ip($cand)) {
+                return $cand;
+            }
+        }
+        foreach ($parts as $cand) {
+            if (filter_var($cand, FILTER_VALIDATE_IP)) {
+                return $cand;
+            }
         }
     }
-    return $ip;
+    return $remote;
 }
 
 if (isset($_GET['logout'])) {
@@ -90,7 +85,9 @@ if (!empty($_SESSION['pending_2fa_user']) && (time() - (int)($_SESSION['pending_
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'cancel_2fa') {
-    unset($_SESSION['pending_2fa_user'], $_SESSION['pending_2fa_admin'], $_SESSION['pending_2fa_at']);
+    if (hash_equals((string)($_SESSION['csrf'] ?? ''), (string)($_POST['csrf'] ?? ''))) {
+        unset($_SESSION['pending_2fa_user'], $_SESSION['pending_2fa_admin'], $_SESSION['pending_2fa_at']);
+    }
     header('Location: /');
     exit;
 }
@@ -98,9 +95,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'cance
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['login', 'login_2fa'], true)) {
     $postAct = (string)$_POST['action'];
     $client_ip = isr_client_ip($web_policy);
-    if (!is_dir(TMP_UPLOAD_DIR)) @mkdir(TMP_UPLOAD_DIR, 0775, true);
+    $sessionCsrf = (string)($_SESSION['csrf'] ?? '');
+    $pendingUser = (string)($_SESSION['pending_2fa_user'] ?? '');
+    $pendingAdmin = !empty($_SESSION['pending_2fa_admin']);
+    // Release session lock before slow PAM/socket calls or rate-limit sleep
+    @session_write_close();
+
+    if (!is_dir(TMP_UPLOAD_DIR)) @mkdir(TMP_UPLOAD_DIR, 0770, true);
     $rl_file = TMP_UPLOAD_DIR . '/rl_' . hash('sha256', $client_ip) . '.json';
+    $attemptUser = strtolower(trim((string)($postAct === 'login_2fa' ? $pendingUser : ($_POST['username'] ?? ''))));
+    $rl_user_file = $attemptUser !== '' ? (TMP_UPLOAD_DIR . '/rlu_' . hash('sha256', $attemptUser) . '.json') : null;
     $now = time();
+
+    $readRl = function(string $fp) use ($now): array {
+        $raw = @file_get_contents($fp);
+        $arr = is_string($raw) ? (json_decode($raw, true) ?: []) : [];
+        return array_values(array_filter($arr, fn($ts) => ($now - (int)$ts) < 900));
+    };
+
     $rl = [];
     $rl_fp = @fopen($rl_file, 'c+');
     if ($rl_fp && @flock($rl_fp, LOCK_EX)) {
@@ -108,8 +120,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
         $rl = is_string($raw_rl) ? (json_decode($raw_rl, true) ?: []) : [];
         $rl = array_values(array_filter($rl, fn($ts) => ($now - (int)$ts) < 900));
     }
+    $rl_u = $rl_user_file ? $readRl($rl_user_file) : [];
 
-    $recordFail = function(string $failUser, string $reason) use (&$rl, $rl_fp, $rl_file, $now, $client_ip) {
+    $recordFail = function(string $failUser, string $reason) use (&$rl, &$rl_u, $rl_fp, $rl_file, $rl_user_file, $now, $client_ip) {
         $rl[] = $now;
         if ($rl_fp) {
             ftruncate($rl_fp, 0);
@@ -121,35 +134,39 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
         } else {
             @file_put_contents($rl_file, json_encode($rl), LOCK_EX);
         }
+        if ($rl_user_file) {
+            $rl_u[] = $now;
+            @file_put_contents($rl_user_file, json_encode($rl_u), LOCK_EX);
+        }
         error_log("SambaManager auth failure user=" . preg_replace('/[^a-zA-Z0-9._-]/', '_', $failUser) . " rhost={$client_ip} reason={$reason}");
         @call_mgr(['--api-sec-log-fail', $client_ip, $failUser, $reason]);
         usleep(400000);
     };
 
-    if (count($rl) >= 5) {
+    if (count($rl) >= 5 || count($rl_u) >= 8) {
         if ($rl_fp) { @flock($rl_fp, LOCK_UN); @fclose($rl_fp); }
-        @call_mgr(['--api-sec-log-fail', $client_ip, trim($_POST['username'] ?? ($_SESSION['pending_2fa_user'] ?? '')), 'rate_limited']);
+        @call_mgr(['--api-sec-log-fail', $client_ip, $attemptUser, 'rate_limited']);
         $login_err = 'Too many failed attempts (15 min) / Trop de tentatives (15 min) / Demasiados intentos (15 min).';
-    } elseif (!hash_equals($_SESSION['csrf'], $_POST['csrf'] ?? '')) {
+    } elseif (!hash_equals($sessionCsrf, (string)($_POST['csrf'] ?? ''))) {
         if ($rl_fp) { @flock($rl_fp, LOCK_UN); @fclose($rl_fp); }
         $login_err = 'Session expired / Session expirée / Sesión caducada.';
     } elseif ($postAct === 'login_2fa') {
-        $pu = (string)($_SESSION['pending_2fa_user'] ?? '');
-        $pa = !empty($_SESSION['pending_2fa_admin']);
         $code = trim((string)($_POST['totp_code'] ?? ''));
-        if ($pu === '') {
+        if ($pendingUser === '') {
             if ($rl_fp) { @flock($rl_fp, LOCK_UN); @fclose($rl_fp); }
             $login_err = '2FA session expired. Please sign in again.';
         } else {
-            [$vRc, $vOut] = call_mgr(['--api-sec-2fa-verify', $pu, $code]);
+            [$vRc, $vOut] = call_mgr(['--api-sec-2fa-verify', $pendingUser, $code]);
             $vRes = json_decode($vOut, true);
             if ($vRc === 0 && !empty($vRes['ok'])) {
                 if ($rl_fp) { @flock($rl_fp, LOCK_UN); @fclose($rl_fp); }
                 if (is_file($rl_file)) @unlink($rl_file);
+                if ($rl_user_file && is_file($rl_user_file)) @unlink($rl_user_file);
+                api_start_session(false);
                 unset($_SESSION['pending_2fa_user'], $_SESSION['pending_2fa_admin'], $_SESSION['pending_2fa_at']);
                 session_regenerate_id(true);
-                $_SESSION['smb_user'] = $pu;
-                $_SESSION['is_admin'] = $pa;
+                $_SESSION['smb_user'] = $pendingUser;
+                $_SESSION['is_admin'] = $pendingAdmin;
                 $_SESSION['last_activity'] = time();
                 $_SESSION['csrf'] = bin2hex(random_bytes(16));
                 if (!empty($vRes['used_recovery'])) {
@@ -158,17 +175,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
                 header('Location: /');
                 exit;
             }
-            $recordFail($pu, 'invalid_2fa');
-            $login_err = $vRes['error'] ?? 'Invalid 2FA code / Code 2FA invalide.';
+            $recordFail($pendingUser, 'invalid_2fa');
+            $login_err = 'Invalid 2FA code / Code 2FA invalide.';
         }
     } else {
-        $u = trim($_POST['username'] ?? '');
-        $p = $_POST['password'] ?? '';
+        $u = trim((string)($_POST['username'] ?? ''));
+        $p = (string)($_POST['password'] ?? '');
         [$rc, $out] = call_mgr(['--api-auth', $u, $p]);
         $auth = json_decode($out, true);
         if ($rc === 0 && !empty($auth['ok'])) {
             if ($rl_fp) { @flock($rl_fp, LOCK_UN); @fclose($rl_fp); }
             if (is_file($rl_file)) @unlink($rl_file);
+            if ($rl_user_file && is_file($rl_user_file)) @unlink($rl_user_file);
+            api_start_session(false);
             if (!empty($auth['requires_2fa'])) {
                 session_regenerate_id(true);
                 $_SESSION['pending_2fa_user'] = $auth['user'];
@@ -188,8 +207,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
             exit;
         }
         $recordFail($u, 'invalid_password');
-        $login_err = $auth['error'] ?? ($out ?: 'Invalid credentials.');
+        $login_err = 'Invalid username or password / Identifiants invalides / Usuario o contraseña inválidos.';
     }
+    api_start_session(false);
 }
 
 if (empty($_SESSION['smb_user'])) {
@@ -338,6 +358,7 @@ setLoginLang(localStorage.getItem('win_ui_lang') || DEF_LANG || 'en');
 
 $cur_user = $_SESSION['smb_user'];
 $is_admin = !empty($_SESSION['is_admin']);
+$force_2fa_setup = !empty($_SESSION['force_2fa_setup']);
 
 if (isset($_GET['ajax_admin_status']) || isset($_GET['ajax_admin_monitoring'])) {
     require_once __DIR__ . '/api/admin.php';
@@ -345,7 +366,11 @@ if (isset($_GET['ajax_admin_status']) || isset($_GET['ajax_admin_monitoring'])) 
 
 if (isset($_GET['ajax_list'])) {
     @session_write_close();
+    if ($force_2fa_setup) {
+        api_json(['ok' => false, 'code' => 'FORCE_2FA_SETUP', 'error' => 'Two-factor authentication setup is required before continuing.'], 403);
+    }
     header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store, private');
     $sh = $_GET['share'] ?? 'home';
     $pt = $_GET['path'] ?? '';
     [$rc, $out] = call_mgr(['--api-files-list', $cur_user, $sh, $pt]);
@@ -361,19 +386,21 @@ if (isset($_GET['ajax_list'])) {
 
 if (isset($_GET['download_file'])) {
     @session_write_close();
+    if ($force_2fa_setup) { http_response_code(403); exit('2FA setup required.'); }
     ignore_user_abort(true);
     $f_share = $_GET['share'] ?? 'home';
     $f_rel = $_GET['download_file'];
     [$rc, $out] = call_mgr(['--api-files-download', $cur_user, $f_share, $f_rel]);
     $meta = json_decode($out, true);
-    if ($rc === 0 && !empty($meta['path']) && is_file($meta['path'])) {
-        register_shutdown_function(function() use ($meta) {
-            if (is_file($meta['path'])) @unlink($meta['path']);
+    $stagedPath = ($rc === 0 && is_array($meta)) ? api_assert_staged_in_tmp((string)($meta['path'] ?? '')) : null;
+    if ($stagedPath !== null) {
+        register_shutdown_function(function() use ($stagedPath) {
+            if (is_file($stagedPath)) @unlink($stagedPath);
         });
         $inline = !empty($_GET['inline']);
         $mime = 'application/octet-stream';
         if ($inline) {
-            $ext = strtolower(pathinfo($meta['name'], PATHINFO_EXTENSION));
+            $ext = strtolower(pathinfo((string)$meta['name'], PATHINFO_EXTENSION));
             $mimeMap = [
                 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png',
                 'gif' => 'image/gif', 'webp' => 'image/webp',
@@ -385,11 +412,13 @@ if (isset($_GET['download_file'])) {
                 $inline = false;
             }
         }
+        while (ob_get_level() > 0) { @ob_end_clean(); }
         $disp = $inline ? 'inline' : 'attachment';
         header('Content-Type: ' . $mime);
-        header('Content-Disposition: ' . $disp . '; filename="' . str_replace(['"', "\r", "\n"], '', $meta['name']) . '"');
+        header('Cache-Control: no-store, private');
+        header('Content-Disposition: ' . $disp . '; filename="' . str_replace(['"', "\r", "\n"], '', (string)$meta['name']) . '"');
         header('Content-Length: ' . (int)$meta['size']);
-        readfile($meta['path']);
+        readfile($stagedPath);
         exit;
     }
     http_response_code(404);
@@ -398,13 +427,16 @@ if (isset($_GET['download_file'])) {
 
 if (isset($_GET['download_wg'])) {
     @session_write_close();
-    $reqUser = trim($_GET['download_wg']);
+    if ($force_2fa_setup) { http_response_code(403); exit('2FA setup required.'); }
+    $reqUser = trim((string)$_GET['download_wg']);
     $targetUser = ($is_admin && $reqUser !== '' && $reqUser !== '1') ? $reqUser : $cur_user;
     [$rc, $out] = call_mgr(['--api-wg-user-config', $targetUser]);
     $wg = json_decode($out, true);
     if ($rc === 0 && !empty($wg['config_text'])) {
+        while (ob_get_level() > 0) { @ob_end_clean(); }
         $fname = preg_replace('/[^a-zA-Z0-9._-]/', '_', $targetUser) . '-wg0.conf';
         header('Content-Type: text/plain; charset=utf-8');
+        header('Cache-Control: no-store, private');
         header('Content-Disposition: attachment; filename="' . $fname . '"');
         header('Content-Length: ' . strlen($wg['config_text']));
         echo $wg['config_text'];
@@ -416,20 +448,24 @@ if (isset($_GET['download_wg'])) {
 
 if (isset($_GET['download_id'])) {
     @session_write_close();
+    if ($force_2fa_setup) { http_response_code(403); exit('2FA setup required.'); }
     if (!$is_admin) { http_response_code(403); exit('Admin access required.'); }
     ignore_user_abort(true);
     $id = (int)$_GET['download_id'];
     if ($id <= 0) { http_response_code(400); exit('Invalid archive ID.'); }
     [$rc, $out] = call_mgr(['--api-backup-download', (string)$id]);
     $meta = json_decode($out, true);
-    if ($rc === 0 && !empty($meta['path']) && is_file($meta['path'])) {
-        register_shutdown_function(function() use ($meta) {
-            if (is_file($meta['path'])) @unlink($meta['path']);
+    $stagedPath = ($rc === 0 && is_array($meta)) ? api_assert_staged_in_tmp((string)($meta['path'] ?? '')) : null;
+    if ($stagedPath !== null) {
+        register_shutdown_function(function() use ($stagedPath) {
+            if (is_file($stagedPath)) @unlink($stagedPath);
         });
+        while (ob_get_level() > 0) { @ob_end_clean(); }
         header('Content-Type: application/gzip');
-        header('Content-Disposition: attachment; filename="' . str_replace(['"', "\r", "\n"], '', $meta['name']) . '"');
+        header('Cache-Control: no-store, private');
+        header('Content-Disposition: attachment; filename="' . str_replace(['"', "\r", "\n"], '', (string)$meta['name']) . '"');
         header('Content-Length: ' . (int)$meta['size']);
-        readfile($meta['path']);
+        readfile($stagedPath);
         exit;
     }
     http_response_code(404);
@@ -445,7 +481,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && str_starts_with($_POST['action'] ??
 
 $flash = $_SESSION['flash'] ?? null;
 unset($_SESSION['flash']);
-$force_2fa_setup = !empty($_SESSION['force_2fa_setup']);
 $csrf_token = (string)$_SESSION['csrf'];
 @session_write_close();
 
@@ -455,31 +490,25 @@ $init_path = $_GET['path'] ?? '';
 $fdata = json_decode($fJson, true) ?: [];
 if ($fRc !== 0 && !$flash) $flash = ['err', $fJson];
 
+// Lazy-load heavy --api-status asynchronously in admin-panel.js so desktop renders immediately
 $data = [];
-if ($is_admin) {
-    [$stRc, $rawJson] = call_mgr(['--api-status']);
-    if ($stRc !== 0 && !$flash) $flash = ['err', $rawJson];
-    $data = json_decode($rawJson, true) ?: [];
-}
 $firefox_allowed = true;
-if ($is_admin && isset($data['firefox']['limits'])) {
-    $ffLim = $data['firefox']['limits'];
-    $firefox_allowed = !empty($ffLim['enabled']) && !in_array($cur_user, (array)($ffLim['disabled_users'] ?? []), true);
-} else {
-    [$ffaRc, $ffaJson] = call_mgr(['--api-firefox-allowed', $cur_user], 10);
-    if ($ffaRc === 0) {
-        $ffa = json_decode($ffaJson, true);
-        if (is_array($ffa) && array_key_exists('allowed', $ffa)) {
-            $firefox_allowed = (bool)$ffa['allowed'];
-        }
+[$ffaRc, $ffaJson] = call_mgr(['--api-firefox-allowed', $cur_user], 10);
+if ($ffaRc === 0) {
+    $ffa = json_decode($ffaJson, true);
+    if (is_array($ffa) && array_key_exists('allowed', $ffa)) {
+        $firefox_allowed = (bool)$ffa['allowed'];
     }
 }
-$ip_addr = (string)($data['ip'] ?? '') ?: trim(shell_exec("hostname -I | awk '{print \$1}'") ?: '');
+$ip_addr = (string)($_SERVER['SERVER_ADDR'] ?? '');
+if ($ip_addr === '' || $ip_addr === '127.0.0.1' || $ip_addr === '::1') {
+    $ip_addr = (string)($_SERVER['HTTP_HOST'] ?? $hostname);
+}
 
 $week_days = ['Mon'=>'Lun / Mon', 'Tue'=>'Mar / Tue', 'Wed'=>'Mer / Wed', 'Thu'=>'Jeu / Thu', 'Fri'=>'Ven / Fri', 'Sat'=>'Sam / Sat', 'Sun'=>'Dim / Sun'];
-$cur_days = ($data['schedule']['days'] ?? '*') === '*' ? array_keys($week_days) : explode(',', $data['schedule']['days']);
-$disk_pct = (int)($data['disk']['used_pct'] ?? 0);
-$bdisk_pct = (int)($data['backup_disk']['used_pct'] ?? 0);
+$cur_days = array_keys($week_days);
+$disk_pct = 0;
+$bdisk_pct = 0;
 $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '50 GB', 100 => '100 GB', 250 => '250 GB', 500 => '500 GB'];
 ?>
 <!DOCTYPE html>
@@ -653,8 +682,8 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
   <div id="taskbar-apps" class="taskbar-apps"></div>
   <div class="taskbar-tray">
     <?php if ($is_admin): ?>
-      <span class="tray-pill <?= !empty($data['services']['smbd']) ? 'on' : 'off' ?>">SMB : <?= !empty($data['services']['smbd']) ? 'OK' : 'OFF' ?></span>
-      <span class="tray-pill <?= !empty($data['services']['wg']) ? 'on' : 'off' ?>" style="cursor:pointer" onclick="openAdminWindow('vpn')">VPN : <?= !empty($data['services']['wg']) ? 'OK' : 'OFF' ?></span>
+      <span id="tray-pill-smb" class="tray-pill">SMB : …</span>
+      <span id="tray-pill-vpn" class="tray-pill" style="cursor:pointer" onclick="openAdminWindow('vpn')">VPN : …</span>
     <?php endif; ?>
     <button type="button" id="tray-theme-btn" class="tray-theme-btn" onclick="toggleAppearancePopover()" title="Thème &amp; Fond d'écran / Theme &amp; Wallpaper">🎨</button>
     <button type="button" id="tray-lang-toggle" class="tray-lang-btn" onclick="toggleLanguage()" title="Switch language / Changer de langue">FR</button>

@@ -14,6 +14,7 @@ function mail_clean(mixed $v, int $maxLen = 512): string {
     if ($s === '' || str_contains($s, "\0")) {
         return '';
     }
+    $s = str_replace(["\r", "\n"], '', $s);
     return mb_substr($s, 0, $maxLen);
 }
 
@@ -46,19 +47,27 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && (isset($_GET['download_at
         exit(htmlspecialchars($out ?: 'File not found'));
     }
     $meta = mail_decode_json($out);
-    $staged = (string)($meta['path'] ?? '');
+    $staged = api_assert_staged_in_tmp((string)($meta['path'] ?? ''));
     $fname = basename((string)($meta['name'] ?? 'attachment.bin'));
-    $ctype = (string)($meta['content_type'] ?? 'application/octet-stream');
-    if ($staged === '' || !is_file($staged)) {
+    if ($staged === null) {
         http_response_code(404);
         exit('File unavailable');
     }
-    header('Content-Type: ' . ($ctype !== '' ? $ctype : 'application/octet-stream'));
+    ignore_user_abort(true);
+    register_shutdown_function(function() use ($staged) {
+        if (is_file($staged)) {
+            @unlink($staged);
+        }
+    });
+    while (ob_get_level() > 0) {
+        @ob_end_clean();
+    }
+    header('Content-Type: application/octet-stream');
     header('X-Content-Type-Options: nosniff');
+    header('Cache-Control: no-store, private');
     header('Content-Disposition: attachment; filename="' . str_replace(['"', "\r", "\n"], '', $fname) . '"');
     header('Content-Length: ' . filesize($staged));
     readfile($staged);
-    @unlink($staged);
     exit;
 }
 
@@ -164,7 +173,11 @@ if ($act === 'accounts_list') {
 } elseif ($act === 'send' || $act === 'save_draft') {
     $accId = (string)(int)($_POST['account_id'] ?? 0);
     $payload = (string)($_POST['payload'] ?? '{}');
+    if (strlen($payload) > 10 * 1024 * 1024) {
+        api_json(['ok' => false, 'error' => 'Message payload too large (max 10 MB).'], 413);
+    }
     $stagedFiles = [];
+    $totalBytes = 0;
     if (!empty($_FILES['attachments']) && is_array($_FILES['attachments']['name'])) {
         if (!is_dir(TMP_UPLOAD_DIR)) {
             @mkdir(TMP_UPLOAD_DIR, 0770, true);
@@ -174,9 +187,17 @@ if ($act === 'accounts_list') {
             if (($_FILES['attachments']['error'][$i] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
                 continue;
             }
+            $fsize = (int)($_FILES['attachments']['size'][$i] ?? 0);
+            $totalBytes += max(0, $fsize);
+            if ($totalBytes > 25 * 1024 * 1024) {
+                foreach ($stagedFiles as $sf) {
+                    if (is_file($sf['path'])) @unlink($sf['path']);
+                }
+                api_json(['ok' => false, 'error' => 'Total attachments exceed 25 MB limit.'], 413);
+            }
             $origName = mail_clean(basename((string)($_FILES['attachments']['name'][$i] ?? 'file.bin')), 255) ?: 'file.bin';
             $staged = TMP_UPLOAD_DIR . '/mail_' . bin2hex(random_bytes(10));
-            if (@move_uploaded_file($_FILES['attachments']['tmp_name'][$i], $staged) || @copy($_FILES['attachments']['tmp_name'][$i], $staged)) {
+            if (@move_uploaded_file($_FILES['attachments']['tmp_name'][$i], $staged)) {
                 @chmod($staged, 0600);
                 $stagedFiles[] = ['path' => $staged, 'name' => $origName];
             }

@@ -9,6 +9,7 @@ if (!headers_sent()) {
     header('X-Content-Type-Options: nosniff');
     header('X-Frame-Options: SAMEORIGIN');
     header('Referrer-Policy: same-origin');
+    header("Content-Security-Policy: object-src 'none'; base-uri 'self'; frame-ancestors 'self'");
 }
 
 if (!function_exists('call_mgr')) {
@@ -37,11 +38,12 @@ if (!function_exists('call_mgr')) {
 }
 
 function api_json(array $payload, int $status = 200): void {
-    if (ob_get_level() > 0) {
-        @ob_clean();
+    while (ob_get_level() > 0) {
+        @ob_end_clean();
     }
     http_response_code($status);
     header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store, private');
     echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     exit;
 }
@@ -64,17 +66,53 @@ function api_read_web_policy(): array {
     return ['session_idle_timeout_min' => 60, 'trust_proxy_headers' => false];
 }
 
-function api_require_auth(): array {
+function api_session_cookie_opts(): array {
+    $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['SERVER_PORT'] ?? '') == 443);
+    return [
+        'lifetime' => 0,
+        'path' => '/',
+        'secure' => $isHttps,
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ];
+}
+
+function api_start_session(bool $readOnly = false): void {
+    @ini_set('session.use_strict_mode', '1');
+    @ini_set('session.use_only_cookies', '1');
     if (session_status() !== PHP_SESSION_ACTIVE) {
-        $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['SERVER_PORT'] ?? '') == 443);
-        @session_set_cookie_params([
-            'lifetime' => 0,
-            'path' => '/',
-            'secure' => $isHttps,
-            'httponly' => true,
-            'samesite' => 'Lax',
-        ]);
-        @session_start();
+        @session_set_cookie_params(api_session_cookie_opts());
+        if ($readOnly) {
+            @session_start(['read_and_close' => true]);
+        } else {
+            @session_start();
+        }
+    }
+}
+
+function api_clear_force_2fa_setup(): void {
+    api_start_session(false);
+    unset($_SESSION['force_2fa_setup']);
+    @session_write_close();
+}
+
+function api_assert_staged_in_tmp(string $path): ?string {
+    if ($path === '') {
+        return null;
+    }
+    $baseReal = realpath(TMP_UPLOAD_DIR);
+    $real = realpath($path);
+    if (!$baseReal || !$real || !str_starts_with($real, $baseReal . DIRECTORY_SEPARATOR) || !is_file($real)) {
+        return null;
+    }
+    return $real;
+}
+
+function api_require_auth(bool $allowDuring2faSetup = false): array {
+    // Open read-only first to avoid exclusive PHP session file lock contention across parallel AJAX requests
+    $alreadyActive = (session_status() === PHP_SESSION_ACTIVE);
+    if (!$alreadyActive) {
+        api_start_session(true);
     }
     if (empty($_SESSION['smb_user'])) {
         api_json(['ok' => false, 'error' => 'Authentication required.'], 401);
@@ -82,7 +120,11 @@ function api_require_auth(): array {
     $pol = api_read_web_policy();
     $idleMin = max(0, (int)($pol['session_idle_timeout_min'] ?? 60));
     $now = time();
-    if ($idleMin > 0 && !empty($_SESSION['last_activity']) && ($now - (int)$_SESSION['last_activity']) > ($idleMin * 60)) {
+    $lastAct = (int)($_SESSION['last_activity'] ?? 0);
+    if ($idleMin > 0 && $lastAct > 0 && ($now - $lastAct) > ($idleMin * 60)) {
+        if (!$alreadyActive) {
+            api_start_session(false);
+        }
         $_SESSION = [];
         @session_destroy();
         api_json(['ok' => false, 'code' => 'SESSION_IDLE_EXPIRED', 'error' => 'Session expired due to inactivity.'], 401);
@@ -90,8 +132,14 @@ function api_require_auth(): array {
     // Background polling requests (monitoring/firefox live) shouldn't prevent idle logout
     $isBgPoll = isset($_GET['ajax_admin_monitoring']) || isset($_GET['ajax_admin_firefox'])
         || (($_POST['action'] ?? '') === 'heartbeat' && ($_POST['active'] ?? '1') === '0');
-    if (!$isBgPoll) {
+    if (!$isBgPoll && ($now - $lastAct) >= 30) {
+        if (!$alreadyActive) {
+            api_start_session(false);
+        }
         $_SESSION['last_activity'] = $now;
+        if (!$alreadyActive) {
+            @session_write_close();
+        }
     }
     $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
     if (!in_array($method, ['GET', 'HEAD'], true)) {
@@ -99,6 +147,9 @@ function api_require_auth(): array {
         if (empty($_SESSION['csrf']) || !is_string($token) || !hash_equals((string)$_SESSION['csrf'], $token)) {
             api_json(['ok' => false, 'error' => 'Invalid CSRF token.'], 403);
         }
+    }
+    if (!$allowDuring2faSetup && !empty($_SESSION['force_2fa_setup'])) {
+        api_json(['ok' => false, 'code' => 'FORCE_2FA_SETUP', 'error' => 'Two-factor authentication setup is required before continuing.'], 403);
     }
     return [
         'user' => (string)$_SESSION['smb_user'],

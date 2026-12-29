@@ -1,7 +1,7 @@
 :root, [data-theme="dark"] {
   --desktop-bg:radial-gradient(circle at 65% 42%, #1a3b7c 0%, #101d3b 42%, #0a1020 100%);
   --win-bg:rgba(30, 32, 38, 0.90); --win-mica:rgba(24, 26, 32, 0.82);
-  --win-layer:rgba(40, 42, 49, 0.84); --win-menu:rgba(36, 38, 45, 0.92);
+  --win-layer:rgba(40, 42, 49, 0.84); --win-card:rgba(36, 38, 46, 0.92); --win-menu:rgba(36, 38, 45, 0.92);
   --win-hover:rgba(255, 255, 255, 0.065); --win-sel:rgba(96, 205, 255, 0.16);
   --win-border:rgba(255, 255, 255, 0.10); --win-text:#f4f6fa; --win-muted:#a8b0be;
   --win-accent:#60cdff; --win-accent-hover:#7bd6ff; --win-accent-fg:#051422;
@@ -19,7 +19,7 @@
 [data-theme="mid"] {
   --desktop-bg:linear-gradient(135deg, #3f4856 0%, #525d6d 50%, #2d3440 100%);
   --win-bg:rgba(66, 72, 82, 0.92); --win-mica:rgba(56, 61, 70, 0.86);
-  --win-layer:rgba(76, 83, 94, 0.88); --win-menu:rgba(70, 76, 86, 0.94);
+  --win-layer:rgba(76, 83, 94, 0.88); --win-card:rgba(62, 68, 78, 0.94); --win-menu:rgba(70, 76, 86, 0.94);
   --win-hover:rgba(255, 255, 255, 0.09); --win-sel:rgba(125, 211, 252, 0.22);
   --win-border:rgba(255, 255, 255, 0.16); --win-text:#f3f5f8; --win-muted:#cbd3de;
   --win-accent:#7dd3fc; --win-accent-hover:#38bdf8; --win-accent-fg:#082f49;
@@ -37,7 +37,7 @@
 [data-theme="light"] {
   --desktop-bg:radial-gradient(circle at 72% 32%, #a5d8ff 0%, #c5d9ff 36%, #e5eeff 72%, #f4f7fc 100%);
   --win-bg:rgba(249, 250, 252, 0.92); --win-mica:rgba(242, 244, 248, 0.84);
-  --win-layer:rgba(255, 255, 255, 0.88); --win-menu:rgba(252, 252, 255, 0.92);
+  --win-layer:rgba(255, 255, 255, 0.88); --win-card:rgba(255, 255, 255, 0.96); --win-menu:rgba(252, 252, 255, 0.92);
   --win-hover:rgba(0, 0, 0, 0.048); --win-sel:rgba(0, 103, 192, 0.12);
   --win-border:rgba(15, 23, 42, 0.10); --win-text:#1c1d21; --win-muted:#5a606c;
   --win-accent:#0067c0; --win-accent-hover:#1975c5; --win-accent-fg:#ffffff;
@@ -114,6 +114,7 @@ body.login-page {
   box-shadow:0 12px 32px rgba(0,0,0,0.45); backdrop-filter:blur(16px);
 }
 .desktop-toast.ok { background:rgba(20, 83, 45, 0.92); border:1px solid var(--ok); color:#fff; }
+.desktop-toast.warn { background:rgba(146, 64, 14, 0.94); border:1px solid #f59e0b; color:#fff; }
 .desktop-toast.err { background:rgba(127, 29, 29, 0.92); border:1px solid #ef4444; color:#fff; }
 
 .os-window {
@@ -491,7 +492,8 @@ body.login-page {
 .restore-item-btn { background:var(--win-bg); color:var(--win-text); border:1px solid var(--win-border); padding:5px 10px; border-radius:6px; font-size:.82rem; font-weight:600; cursor:pointer; }
 .restore-item-btn:hover { border-color:var(--win-accent); color:var(--win-accent); }
 
-input[type="text"], input[type="password"], input[type="number"], input[type="time"], select {
+input[type="text"], input[type="password"], input[type="number"], input[type="time"],
+input[type="email"], input[type="date"], input[type="datetime-local"], textarea, select {
   background:var(--input-bg); border:1px solid var(--win-border); color:var(--win-text);
   padding:7px 10px; border-radius:6px; font-size:.84rem; width:100%;
 }

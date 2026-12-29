@@ -339,7 +339,7 @@ function createOSWindow({ title, icon, width = 940, height = 600, type = 'generi
 
   winEl.querySelector('.act-close').addEventListener('click', (e) => {
     e.stopPropagation();
-    meta.cleanups.forEach(fn => fn());
+    meta.cleanups.forEach(fn => { try { fn(); } catch (_) {} });
     winEl.remove();
     taskBtn.remove();
     windowsRegistry.delete(winId);
@@ -374,6 +374,9 @@ function createOSWindow({ title, icon, width = 940, height = 600, type = 'generi
 function focusOSWindow(winId) {
   const meta = windowsRegistry.get(winId);
   if (!meta) return;
+  if (focusedWindowId === winId && meta.el.classList.contains('focused') && !meta.el.classList.contains('minimized')) {
+    return;
+  }
   focusedWindowId = winId;
   meta.el.style.zIndex = ++topZIndex;
   windowsRegistry.forEach((m, id) => {
@@ -862,10 +865,22 @@ function isTextEditable(name) {
 function showToast(msg, kind = 'ok') {
   const el = document.getElementById('ajax-flash');
   el.className = 'desktop-toast ' + kind;
-  el.textContent = (kind === 'ok' ? '✅ ' : '❌ ') + msg;
+  const ico = kind === 'ok' ? '✅ ' : (kind === 'warn' ? '⚠️ ' : '❌ ');
+  el.textContent = ico + msg;
   el.style.display = 'block';
   clearTimeout(el._timer);
   el._timer = setTimeout(() => { el.style.display = 'none'; }, 4500);
+}
+
+function renderSafeQrSvg(svgStr, altText = 'QR Code') {
+  const s = String(svgStr || '').trim();
+  if (!s || !/^<svg[\s>]/i.test(s)) return '';
+  try {
+    const b64 = btoa(unescape(encodeURIComponent(s)));
+    return `<img src="data:image/svg+xml;base64,${b64}" alt="${escHtml(altText)}" style="width:100%;height:100%;object-fit:contain;display:block">`;
+  } catch (_) {
+    return '';
+  }
 }
 
 /* ==================== NOTEPAD & WIREGUARD HELPERS ==================== */
@@ -890,8 +905,9 @@ function triggerOpenEpubSelected() {
 function showWgConfigModal(wgData) {
   document.getElementById('wg-qr-title').textContent = `🔒 WireGuard — ${wgData.username} (${wgData.ip})`;
   const svgBox = document.getElementById('wg-qr-svg');
-  if (wgData.qr_svg) {
-    svgBox.innerHTML = wgData.qr_svg;
+  const safeImg = renderSafeQrSvg(wgData.qr_svg, 'WireGuard QR');
+  if (safeImg) {
+    svgBox.innerHTML = safeImg;
     svgBox.style.display = 'inline-flex';
   } else {
     svgBox.style.display = 'none';
@@ -1551,10 +1567,11 @@ function renderExplorerWindow(meta, fdata) {
 
   const tbody = b.querySelector('.explorer-tbody');
   const grid = b.querySelector('.view-grid');
+  const isGridView = st.viewMode === 'grid';
   tbody.innerHTML = '';
   grid.innerHTML = '';
 
-  if (relPath) {
+  if (!isGridView && relPath) {
     const pParts = relPath.split('/');
     pParts.pop();
     const pRel = pParts.join('/');
@@ -1568,43 +1585,51 @@ function renderExplorerWindow(meta, fdata) {
     tbody.appendChild(trUp);
   }
 
+  const frag = document.createDocumentFragment();
   entries.forEach((ent, idx) => {
     const ico = getFileIcon(ent.name, ent.is_dir);
-    const typeLabel = ent.is_dir ? t('dir_type') : `${t('file_type')} ${ent.ext}`;
     const sizeLabel = ent.is_dir ? '—' : formatBytes(ent.size);
 
-    const tr = document.createElement('tr');
-    tr.className = 'file-row explorer-item';
-    tr.dataset.idx = idx;
-    tr.dataset.rel = ent.rel;
-    tr.dataset.name = ent.name;
-    tr.dataset.isdir = ent.is_dir ? '1' : '0';
+    if (!isGridView) {
+      const typeLabel = ent.is_dir ? t('dir_type') : `${t('file_type')} ${ent.ext}`;
+      const tr = document.createElement('tr');
+      tr.className = 'file-row explorer-item';
+      tr.dataset.idx = idx;
+      tr.dataset.rel = ent.rel;
+      tr.dataset.name = ent.name;
+      tr.dataset.isdir = ent.is_dir ? '1' : '0';
 
-    tr.innerHTML = `
-      <td style="text-align:center"><input type="checkbox" class="row-chk"></td>
-      <td><div class="item-name-cell"><span>${ico}</span><a>${escHtml(ent.name)}</a></div></td>
-      <td style="color:var(--win-muted)">👤 ${escHtml(ent.owner || '-')}</td>
-      <td style="color:var(--win-muted)">${escHtml(ent.mtime)}</td>
-      <td style="color:var(--win-muted)">${escHtml(typeLabel)}</td>
-      <td style="color:var(--win-muted)">${escHtml(sizeLabel)}</td>
-    `;
-    bindItemRowEvents(meta, tr, ent, idx);
-    tbody.appendChild(tr);
-
-    const card = document.createElement('div');
-    card.className = 'grid-card explorer-item';
-    card.dataset.idx = idx;
-    card.dataset.rel = ent.rel;
-    card.dataset.name = ent.name;
-    card.dataset.isdir = ent.is_dir ? '1' : '0';
-    card.title = `${ent.name}\n${t('col_owner')}: ${ent.owner}\n${t('col_size')}: ${sizeLabel}`;
-    card.innerHTML = `<div class="big-ico">${ico}</div><div class="grid-lbl">${escHtml(ent.name)}</div>`;
-    bindItemRowEvents(meta, card, ent, idx);
-    grid.appendChild(card);
+      tr.innerHTML = `
+        <td style="text-align:center"><input type="checkbox" class="row-chk"></td>
+        <td><div class="item-name-cell"><span>${ico}</span><a>${escHtml(ent.name)}</a></div></td>
+        <td style="color:var(--win-muted)">👤 ${escHtml(ent.owner || '-')}</td>
+        <td style="color:var(--win-muted)">${escHtml(ent.mtime)}</td>
+        <td style="color:var(--win-muted)">${escHtml(typeLabel)}</td>
+        <td style="color:var(--win-muted)">${escHtml(sizeLabel)}</td>
+      `;
+      bindItemRowEvents(meta, tr, ent, idx);
+      frag.appendChild(tr);
+    } else {
+      const card = document.createElement('div');
+      card.className = 'grid-card explorer-item';
+      card.dataset.idx = idx;
+      card.dataset.rel = ent.rel;
+      card.dataset.name = ent.name;
+      card.dataset.isdir = ent.is_dir ? '1' : '0';
+      card.title = `${ent.name}\n${t('col_owner')}: ${ent.owner}\n${t('col_size')}: ${sizeLabel}`;
+      card.innerHTML = `<div class="big-ico">${ico}</div><div class="grid-lbl">${escHtml(ent.name)}</div>`;
+      bindItemRowEvents(meta, card, ent, idx);
+      frag.appendChild(card);
+    }
   });
+  (isGridView ? grid : tbody).appendChild(frag);
 
   if (!entries.length && !relPath) {
-    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--win-muted);padding:34px">${escHtml(t('empty_dir'))}</td></tr>`;
+    if (!isGridView) {
+      tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--win-muted);padding:34px">${escHtml(t('empty_dir'))}</td></tr>`;
+    } else {
+      grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--win-muted);padding:34px">${escHtml(t('empty_dir'))}</div>`;
+    }
   }
 
   syncWindowSelectionUI(meta);
@@ -1842,6 +1867,7 @@ function clearSelectionInWindow(meta) {
 }
 
 function setWindowExplorerView(meta, mode) {
+  const changed = meta.explorerState.viewMode !== mode;
   meta.explorerState.viewMode = mode;
   localStorage.setItem('win_explorer_view', mode);
   const b = meta.bodyEl;
@@ -1850,6 +1876,9 @@ function setWindowExplorerView(meta, mode) {
   b.querySelector('.view-grid').classList.toggle('active', isGrid);
   b.querySelector('.act-view-list').classList.toggle('active-toggle', !isGrid);
   b.querySelector('.act-view-grid').classList.toggle('active-toggle', isGrid);
+  if (changed && meta.explorerState.data && meta.explorerState.data.entries) {
+    renderExplorerWindow(meta, meta.explorerState.data);
+  }
 }
 
 function reloadActiveExplorer() {
@@ -2260,7 +2289,7 @@ const ISRBOX_WALLPAPERS = {
   aurora: { id: 'aurora', url: '/img/wallpapers/aurora.webp', thumb: '/img/wallpapers/aurora-thumb.webp' },
   spectrum: { id: 'spectrum', url: '/img/wallpapers/spectrum.webp', thumb: '/img/wallpapers/spectrum-thumb.webp' },
 };
-const WP_STORAGE_KEY = 'win_desktop_wallpaper';
+const WP_STORAGE_KEY = 'win_desktop_wallpaper_' + (typeof CUR_USER !== 'undefined' ? CUR_USER : 'u');
 
 function normalizeTheme(raw) {
   if (raw === 'win11-light' || raw === 'light') return 'light';
@@ -2277,7 +2306,7 @@ function getSavedTheme() {
 
 function getWallpaperPref() {
   try {
-    const raw = JSON.parse(localStorage.getItem(WP_STORAGE_KEY) || 'null');
+    const raw = JSON.parse(localStorage.getItem(WP_STORAGE_KEY) || localStorage.getItem('win_desktop_wallpaper') || 'null');
     if (raw && typeof raw === 'object') {
       const id = String(raw.id || 'default');
       const fit = ['cover', 'contain', '100% 100%'].includes(raw.fit) ? raw.fit : 'cover';
@@ -2471,7 +2500,10 @@ async function submitOwnPasswordChange(e, formEl) {
 
 
 document.addEventListener('keydown', (e) => {
-  if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+  const ae = document.activeElement;
+  if (ae && (['INPUT', 'TEXTAREA', 'SELECT'].includes(ae.tagName) || ae.isContentEditable || (ae.closest && ae.closest('[contenteditable="true"]')))) {
+    return;
+  }
 
   if (focusedWindowId && windowsRegistry.has(focusedWindowId)) {
     const activeWin = windowsRegistry.get(focusedWindowId);
@@ -2490,8 +2522,10 @@ document.addEventListener('keydown', (e) => {
     hideContextMenus();
   }
 
-  const meta = getActiveExplorerMeta();
-  if (!meta) return;
+  // Only fire Explorer file shortcuts when an Explorer window is actually the focused window
+  const focWin = focusedWindowId ? windowsRegistry.get(focusedWindowId) : null;
+  if (!focWin || focWin.type !== 'explorer' || focWin.el.classList.contains('minimized')) return;
+  const meta = focWin;
 
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); selectAllItemsInWindow(meta); }
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') { e.preventDefault(); triggerClipboard('copy'); }
@@ -2694,7 +2728,7 @@ async function renderUser2faBox(container) {
       const area = container.querySelector('.tfa-setup-area');
       area.innerHTML = `
         <div style="display:grid;grid-template-columns:auto 1fr;gap:14px;align-items:center;padding:12px;border-radius:8px;border:1px solid var(--win-border);background:var(--win-layer)">
-          <div style="background:#fff;padding:8px;border-radius:8px;line-height:0;width:166px;height:166px;display:flex;align-items:center;justify-content:center">${setup.qr_svg || '<small style="color:#111">QR</small>'}</div>
+          <div style="background:#fff;padding:8px;border-radius:8px;line-height:0;width:166px;height:166px;display:flex;align-items:center;justify-content:center">${renderSafeQrSvg(setup.qr_svg, '2FA QR') || '<small style="color:#111">QR</small>'}</div>
           <div class="act-stack" style="gap:8px">
             <div style="font-size:.82rem"><strong>1.</strong> ${escHtml(secT('Scan this QR code with your Authenticator app (or enter the key manually):', 'Scannez ce QR code avec votre appli Authenticator (ou saisissez la clé) :', 'Escanea este QR con tu app Authenticator (o introduce la clave):'))}</div>
             <div class="act-row" style="gap:6px">
