@@ -82,7 +82,7 @@ chown -R root:root "${APP_BASE}/bin"
 chown -R www-data:www-data "${APP_BASE}/web"
 [[ -d "${APP_BASE}/clients" ]] && chown -R root:www-data "${APP_BASE}/clients" && chmod -R u=rwX,go=rX "${APP_BASE}/clients"
 chown root:www-data "${APP_BASE}/tmp"
-for pyf in samba-manager-db.py samba-manager-socketd.py firefox_manager.py pdf_manager.py security_manager.py mail_helper.py epub_helper.py webdav_manager.py webdav_server.py; do
+for pyf in samba-manager-db.py samba-manager-socketd.py firefox_manager.py pdf_manager.py security_manager.py mail_helper.py epub_helper.py webdav_manager.py webdav_server.py office_manager.py office_wopi_server.py; do
   [[ -f "${APP_BASE}/bin/${pyf}" ]] && chmod 750 "${APP_BASE}/bin/${pyf}"
 done
 for shf in smb-dfree.sh samba-manager publish-release.sh; do
@@ -232,6 +232,23 @@ Type=simple
 User=root
 WorkingDirectory=${APP_BASE}/bin
 ExecStart=/usr/bin/python3 ${APP_BASE}/bin/webdav_server.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+cat <<UNIT > /etc/systemd/system/isrbox-wopi.service
+[Unit]
+Description=IsrBox Native WOPI Server for Collabora Online (Samba Users & Quotas)
+After=network.target mariadb.service smbd.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=${APP_BASE}/bin
+ExecStart=/usr/bin/python3 ${APP_BASE}/bin/office_wopi_server.py
 Restart=on-failure
 RestartSec=3
 

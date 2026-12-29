@@ -44,7 +44,7 @@ function extractWindowSessionState(m) {
       name: m.viewerFile.name || ''
     };
   }
-  if (m.sessionFile && (m.type === 'notepad' || m.type === 'epub' || m.type === 'photo' || m.type === 'pdf')) {
+  if (m.sessionFile && (m.type === 'notepad' || m.type === 'epub' || m.type === 'photo' || m.type === 'pdf' || m.type === 'office')) {
     return {
       share: m.sessionFile.share || 'home',
       rel: m.sessionFile.rel || '',
@@ -59,7 +59,7 @@ function saveOpenWindowsSession() {
   try {
     const persistableTypes = new Set([
       'explorer', 'admin', 'settings', 'calculator', 'mail',
-      'notepad', 'epub', 'photo', 'pdf', 'firefox', 'viewer'
+      'notepad', 'epub', 'photo', 'pdf', 'office', 'firefox', 'viewer'
     ]);
     const list = Array.from(windowsRegistry.values())
       .filter(m => m && m.el && m.el.isConnected && persistableTypes.has(m.type))
@@ -148,6 +148,11 @@ function restoreOpenWindowsSession(initShare = 'home', initPath = '') {
           case 'pdf':
             if (typeof openPdfEditorWindow === 'function') {
               meta = openPdfEditorWindow(st.share || '', st.rel || '', st.name || '');
+            }
+            break;
+          case 'office':
+            if (typeof openOfficeWindow === 'function') {
+              meta = openOfficeWindow(st.share || '', st.rel || '', st.name || '');
             }
             break;
           case 'firefox':
@@ -499,6 +504,8 @@ function renderDesktopShortcuts() {
     el.onclick = () => {
       if (sc.is_dir) {
         openExplorerWindow(sc.share, sc.rel, sc.name);
+      } else if (window.isOfficeFile && window.isOfficeFile(sc.name) && typeof openOfficeWindow === 'function') {
+        openOfficeWindow(sc.share, sc.rel, sc.name);
       } else if (window.isEpubFile && window.isEpubFile(sc.name)) {
         openEpubEditor(sc.share, sc.rel, sc.name);
       } else if (isTxtFile(sc.name)) {
@@ -1683,6 +1690,7 @@ function bindItemRowEvents(meta, el, ent, idx) {
 
   const openAction = () => {
     if (ent.is_dir) navigateExplorerWindowTab(meta, st.activeTabId, curShare, ent.rel);
+    else if (window.isOfficeFile && window.isOfficeFile(ent.name) && typeof openOfficeWindow === 'function') openOfficeWindow(curShare, ent.rel, ent.name);
     else if (window.isEpubFile && window.isEpubFile(ent.name)) openEpubEditor(curShare, ent.rel, ent.name);
     else if (isTxtFile(ent.name)) openNotepadWithFile(curShare, ent.rel, ent.name);
     else if (isPreviewable(ent.name)) openViewerWindow(curShare, ent.rel, ent.name);
@@ -2006,6 +2014,8 @@ function showItemContextMenu(x, y, meta) {
   const hasCb = cb && cb.items && cb.items.length > 0;
 
   document.getElementById('ctx-open').style.display = selList.length === 1 ? 'flex' : 'none';
+  const ctxOffice = document.getElementById('ctx-office');
+  if (ctxOffice) ctxOffice.style.display = (selList.length === 1 && !selList[0].is_dir && window.isOfficeFile && window.isOfficeFile(selList[0].name)) ? 'flex' : 'none';
   document.getElementById('ctx-notepad').style.display = (selList.length === 1 && !selList[0].is_dir && isTextEditable(selList[0].name)) ? 'flex' : 'none';
   const ctxEpub = document.getElementById('ctx-epub');
   if (ctxEpub) ctxEpub.style.display = (selList.length === 1 && !selList[0].is_dir && window.isEpubFile && window.isEpubFile(selList[0].name)) ? 'flex' : 'none';
@@ -2082,6 +2092,19 @@ function triggerSetWallpaperSelected() {
   setDesktopWallpaper('custom', url, selList[0].name);
 }
 
+function triggerOpenOfficeSelected() {
+  const meta = getActiveExplorerMeta();
+  if (!meta) return;
+  const selList = getWindowSelectedList(meta);
+  if (selList.length !== 1 || selList[0].is_dir) return;
+  const curShare = meta.explorerState.data.current_share || 'home';
+  hideContextMenus();
+  if (typeof openOfficeWindow === 'function') {
+    openOfficeWindow(curShare, selList[0].rel, selList[0].name);
+  }
+}
+window.triggerOpenOfficeSelected = triggerOpenOfficeSelected;
+
 function triggerOpenSelected() {
   const meta = getActiveExplorerMeta();
   if (!meta) return;
@@ -2091,6 +2114,7 @@ function triggerOpenSelected() {
   const curShare = meta.explorerState.data.current_share || 'home';
   hideContextMenus();
   if (item.is_dir) navigateExplorerWindowTab(meta, meta.explorerState.activeTabId, curShare, item.rel);
+  else if (window.isOfficeFile && window.isOfficeFile(item.name) && typeof openOfficeWindow === 'function') openOfficeWindow(curShare, item.rel, item.name);
   else if (window.isEpubFile && window.isEpubFile(item.name)) openEpubEditor(curShare, item.rel, item.name);
   else if (isTxtFile(item.name)) openNotepadWithFile(curShare, item.rel, item.name);
   else if (isPreviewable(item.name)) openViewerWindow(curShare, item.rel, item.name);

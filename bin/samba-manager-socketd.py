@@ -26,6 +26,7 @@ MUTATING_CMDS = {
     "--api-sec-set-settings", "--api-sec-apply-hardening", "--api-sec-letsencrypt",
     "--api-sec-f2b-unban", "--api-sec-2fa-admin-reset",
     "--api-webdav-set",
+    "--api-office-install", "--api-office-set", "--api-office-create",
 }
 
 MUTATE_LOCK = threading.Lock()
@@ -93,6 +94,13 @@ def main():
             wm.ensure_systemd_unit()
             if wm.load_config().get("enabled") and not wm.check_apache_proxy_configured():
                 wm.ensure_apache_proxy()
+        except Exception:
+            pass
+        try:
+            import office_manager as om
+            om.ensure_wopi_systemd_unit()
+            if om.load_config().get("enabled") and not om.check_apache_proxy_configured():
+                om.ensure_apache_proxy()
         except Exception:
             pass
 

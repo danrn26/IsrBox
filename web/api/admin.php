@@ -161,6 +161,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['ajax_admin_webdav_diag'
     api_json(['ok' => true, 'diag' => $decoded['diag'] ?? $decoded]);
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['ajax_admin_office_diag'])) {
+    [$oRc, $oJson] = call_mgr(['--api-office-diag'], 25);
+    if ($oRc !== 0) {
+        api_json(['ok' => false, 'error' => $oJson]);
+    }
+    $decoded = json_decode($oJson, true) ?: [];
+    api_json(['ok' => true, 'diag' => $decoded['diag'] ?? $decoded]);
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['ajax_admin_status'])) {
     [$stRc, $rawJson] = call_mgr(['--api-status']);
     if ($stRc !== 0) {
@@ -590,6 +599,19 @@ if ($sub === 'add_user') {
     $okMsg = $en === '1'
         ? 'WebDAV enabled & Apache proxy configured / WebDAV activé et proxy Apache configuré.'
         : 'WebDAV disabled / WebDAV désactivé.';
+} elseif ($sub === 'office_install') {
+    set_time_limit(660);
+    [$rc, $msg] = call_mgr(['--api-office-install'], 660);
+    $okMsg = 'Collabora Online (CODE) installed & started / Collabora Online installé et activé.';
+} elseif ($sub === 'office_set') {
+    $en = !empty($_POST['office_enabled']) ? '1' : '0';
+    $ro = !empty($_POST['office_read_only']) ? '1' : '0';
+    $mb = (string)max(5, min(1024, (int)($_POST['office_max_mb'] ?? 100)));
+    set_time_limit(90);
+    [$rc, $msg] = call_mgr(['--api-office-set', $en, $ro, $mb], 90);
+    $okMsg = $en === '1'
+        ? 'Collabora Office enabled & configured / Collabora Office activé et configuré.'
+        : 'Collabora Office disabled / Collabora Office désactivé.';
 }
 
 $statusObj = null;

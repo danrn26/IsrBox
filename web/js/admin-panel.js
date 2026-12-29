@@ -557,6 +557,12 @@ function renderAdminHub(meta, opts = {}) {
       refreshAdminStatus(meta, { silent: true });
     }
     if (box) box.innerHTML = renderFirefoxAdminTab(d);
+  } else if (tab === 'office') {
+    if (!d.office && typeof refreshAdminStatus === 'function' && !meta._offFetchedOnce) {
+      meta._offFetchedOnce = true;
+      refreshAdminStatus(meta, { silent: true });
+    }
+    if (box) box.innerHTML = renderOfficeAdminTab(d);
   } else if (tab === 'security') {
     if (!d.security && typeof refreshAdminStatus === 'function' && !meta._secFetchedOnce) {
       meta._secFetchedOnce = true;
@@ -2098,6 +2104,177 @@ async function secAdmDiagnoseWebdav(btnEl) {
   }
 }
 window.secAdmDiagnoseWebdav = secAdmDiagnoseWebdav;
+
+function renderOfficeAdminTab(d) {
+  const off = d.office || {};
+  const installed = !!off.installed;
+  const enabled = !!off.enabled;
+  const ready = !!off.ready;
+  const ramTotal = Number(off.ram_total_mb || 0);
+  const ramAvail = Number(off.ram_avail_mb || 0);
+
+  const swRow = (name, checked, title, sub = '') => `
+    <label class="sec-toggle-row">
+      <div class="sec-toggle-info">
+        <span class="sec-toggle-title">${escHtml(title)}</span>
+        ${sub ? `<span class="sec-toggle-sub">${escHtml(sub)}</span>` : ''}
+      </div>
+      <span class="sec-switch">
+        <input type="checkbox" name="${escHtml(name)}" value="1" ${checked ? 'checked' : ''}>
+        <span class="sec-switch-slider"></span>
+      </span>
+    </label>`;
+
+  const ramWarn = (ramTotal > 0 && ramTotal < 1800)
+    ? `<div style="padding:10px 12px;border-radius:8px;background:rgba(245,158,11,0.14);border:1px solid #f59e0b;color:#f59e0b;font-size:.82rem;margin-bottom:12px">⚠️ ${escHtml(fwTri(
+        `Your server has ${ramTotal} MB RAM. Collabora Online recommends at least 2 GB RAM (add swap if needed).`,
+        `Votre serveur dispose de ${ramTotal} Mo de RAM. Collabora Online recommande au moins 2 Go de RAM (prévoyez du swap si besoin).`,
+        `Tu servidor tiene ${ramTotal} MB de RAM. Collabora Online recomienda al menos 2 GB de RAM.`
+      ))}</div>`
+    : '';
+
+  return `
+    ${ramWarn}
+    <div class="kpi-grid" style="margin-bottom:14px">
+      <div class="kpi">
+        <span>📊 Collabora Online (CODE)</span>
+        <strong>${installed ? (off.coolwsd_active ? '✅ ' + escHtml(fwTri('Running', 'Actif', 'Activo')) : '⏸️ ' + escHtml(fwTri('Stopped', 'Arrêté', 'Detenido'))) : '📦 ' + escHtml(fwTri('Not Installed', 'Non installé', 'No instalado'))}</strong>
+        <small style="color:var(--win-muted)">coolwsd (127.0.0.1:9980)</small>
+      </div>
+      <div class="kpi">
+        <span>🔌 ${escHtml(fwTri('WOPI Bridge', 'Pont WOPI IsrBox', 'Puente WOPI'))}</span>
+        <strong>${off.wopi_active ? '✅ ' + escHtml(fwTri('Active', 'Actif', 'Activo')) : '⏸️ ' + escHtml(fwTri('Stopped', 'Arrêté', 'Detenido'))}</strong>
+        <small style="color:var(--win-muted)">127.0.0.1:8090 (${escHtml(fwTri('Samba UID/GID', 'UID/GID Samba', 'UID/GID Samba'))})</small>
+      </div>
+      <div class="kpi">
+        <span>🌐 ${escHtml(fwTri('Apache HTTPS Proxy', 'Proxy Apache HTTPS', 'Proxy Apache HTTPS'))}</span>
+        <strong>${off.proxy_configured ? '✅ OK' : '⚠️ ' + escHtml(fwTri('Pending', 'En attente', 'Pendiente'))}</strong>
+        <small style="color:var(--win-muted)">${off.discovery_ok ? `✅ Discovery (${Number(off.discovered_exts || 0)} formats)` : '— Discovery'}</small>
+      </div>
+      <div class="kpi">
+        <span>🧠 ${escHtml(fwTri('Server Memory', 'Mémoire Serveur', 'Memoria del Servidor'))}</span>
+        <strong>${ramAvail ? `${ramAvail} MB` : '—'}</strong>
+        <small style="color:var(--win-muted)">${ramTotal ? `${escHtml(fwTri('available of', 'dispo sur', 'disponibles de'))} ${ramTotal} MB` : ''}</small>
+      </div>
+    </div>
+
+    <div class="sec-card" style="margin-bottom:14px">
+      <div class="sec-card-head">
+        <h3>📊 ${escHtml(fwTri('IsrBox Office — Collabora Online (LibreOffice)', 'IsrBox Office — Collabora Online (LibreOffice)', 'IsrBox Office — Collabora Online (LibreOffice)'))}</h3>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+          <span class="sec-pill ${ready ? 'ok' : (installed ? 'warn' : '')}">
+            ${ready
+              ? '● ' + escHtml(fwTri('Ready', 'Prêt', 'Listo'))
+              : (installed ? '⏳ ' + escHtml(fwTri('Installed', 'Installé', 'Instalado')) : escHtml(fwTri('Not Installed', 'Non installé', 'No instalado')))}
+          </span>
+          ${ready ? `<button type="button" class="btn-win sec" style="padding:4px 10px;font-size:.76rem" onclick="if(typeof openOfficeWindow==='function')openOfficeWindow()">📊 ${escHtml(fwTri('Open Office', 'Ouvrir Office', 'Abrir Office'))}</button>` : ''}
+        </div>
+      </div>
+
+      <div class="sec-cert-box" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+        <div style="flex:1;min-width:240px">
+          <div style="font-size:.83rem">
+            ${escHtml(fwTri(
+              '100% open-source, unlimited users, native Ubuntu package (no Docker needed). Edits DOCX, XLSX, PPTX, ODT, ODS, ODP collaboratively using IsrBox Samba permissions & quotas.',
+              '100 % open-source, utilisateurs illimités, paquet Ubuntu natif (sans Docker). Édite DOCX, XLSX, PPTX, ODT, ODS, ODP en collaboration directe avec les permissions et quotas Samba d\'IsrBox.',
+              '100 % código abierto, usuarios ilimitados, paquete nativo de Ubuntu (sin Docker). Edita DOCX, XLSX, PPTX, ODT, ODS y ODP en colaboración.'
+            ))}
+          </div>
+          <small style="color:var(--win-muted);display:block;margin-top:4px">
+            ${escHtml(fwTri('First installation downloads ~450 MB from official Collabora APT repository (takes 1–3 minutes).', 'La première installation télécharge ~450 Mo depuis le dépôt officiel Collabora (1 à 3 minutes).', 'La primera instalación descarga ~450 MB desde el repositorio oficial de Collabora (1–3 minutos).'))}
+          </small>
+        </div>
+        <button type="button" class="btn-win" onclick="offAdmInstall(this)">
+          ${installed
+            ? '🔄 ' + escHtml(fwTri('Reinstall / Repair Collabora', 'Réinstaller / Réparer Collabora', 'Reinstalar / Reparar Collabora'))
+            : '⬇️ ' + escHtml(fwTri('Install & Enable Collabora Online', 'Installer & Activer Collabora Online', 'Instalar y Activar Collabora Online'))}
+        </button>
+      </div>
+
+      <form onsubmit="handleAdminForm(event, this)" class="act-stack" style="gap:10px;margin-top:10px">
+        <input type="hidden" name="sub_action" value="office_set">
+        <div class="sec-toggle-list">
+          ${swRow('office_enabled', enabled,
+            fwTri('Enable IsrBox Office (Collabora Online)', 'Activer IsrBox Office (Collabora Online)', 'Activar IsrBox Office (Collabora Online)'),
+            fwTri('Starts coolwsd + local WOPI bridge and exposes Collabora over HTTPS (same port, zero extra firewall rule)', 'Démarre coolwsd + pont WOPI local via le même port HTTPS (aucune règle pare-feu supplémentaire)', 'Inicia coolwsd + puente WOPI local por el mismo puerto HTTPS'))}
+          ${swRow('office_read_only', !!off.read_only,
+            fwTri('Global Read-Only Mode', 'Mode lecture seule global', 'Modo solo lectura global'),
+            fwTri('Users can view/print Office documents but cannot save changes', 'Les utilisateurs peuvent consulter/imprimer sans modifier les fichiers', 'Los usuarios pueden ver/imprimir pero no guardar cambios'))}
+        </div>
+        <div class="sec-field" style="max-width:260px">
+          <span>📦 ${escHtml(fwTri('Max editable file size (MB)', 'Taille max par document (Mo)', 'Tamaño máximo por archivo (MB)'))}</span>
+          <input type="number" name="office_max_mb" min="5" max="1024" value="${Number(off.max_file_mb || 100)}">
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn-win sec" onclick="offAdmDiagnose(this)">🔍 ${escHtml(fwTri('Diagnose Office', 'Diagnostiquer Office', 'Diagnosticar Office'))}</button>
+          <button type="submit" class="btn-win" ${installed ? '' : 'disabled'}>💾 ${escHtml(fwTri('Apply Office Settings', 'Appliquer Office', 'Aplicar Office'))}</button>
+        </div>
+      </form>
+      <div class="sec-office-diag-out" style="display:none;margin-top:8px"></div>
+    </div>`;
+}
+
+function offAdmInstall(btn) {
+  if (!confirm(fwTri(
+    'Install & configure Collabora Online (CODE) from the official Collabora APT repository? This downloads ~450 MB and takes 1–3 minutes.',
+    'Installer et configurer Collabora Online (CODE) depuis le dépôt officiel Collabora ? (~450 Mo, durée 1 à 3 minutes).',
+    '¿Instalar y configurar Collabora Online (CODE) desde el repositorio oficial? (~450 MB, 1–3 minutos).'
+  ))) return;
+  if (btn) btn.disabled = true;
+  showToast('⏳ ' + fwTri('Installing Collabora Online (1–3 min)...', 'Installation de Collabora Online en cours (1 à 3 min)...', 'Instalando Collabora Online (1–3 min)...'), 'ok');
+  fwSubmitQuick({ sub_action: 'office_install' });
+}
+window.offAdmInstall = offAdmInstall;
+
+async function offAdmDiagnose(btnEl) {
+  const card = btnEl && btnEl.closest('.sec-card');
+  const out = card && card.querySelector('.sec-office-diag-out');
+  if (!out) return;
+  out.style.display = 'block';
+  out.innerHTML = `<small style="color:var(--win-muted)">⏳ ${escHtml(fwTri('Running Office diagnostic...', 'Diagnostic Office en cours...', 'Ejecutando diagnóstico Office...'))}</small>`;
+  try {
+    const r = await fetch('/api/admin.php?ajax_admin_office_diag=1');
+    const j = await r.json();
+    if (!j.ok || !j.diag) {
+      out.innerHTML = `<small style="color:var(--danger)">${escHtml(j.error || 'Error')}</small>`;
+      return;
+    }
+    const d = j.diag;
+    const fmt = (p) => p && p.ok ? `HTTP ${p.status} ${p.reason || ''} (${p.bytes || 0} B)` : `ERR: ${(p && p.error) || 'unreachable'}`;
+    const lines = [
+      '=== ISRBOX OFFICE (COLLABORA) DIAGNOSTIC ===',
+      `${d.installed ? '✅' : '❌'} coolwsd installed: ${d.installed}`,
+      `${d.enabled ? '✅' : '❌'} Config enabled: ${d.enabled} (read_only=${d.read_only}, max=${d.max_file_mb}MB)`,
+      `${d.coolwsd_active ? '✅' : '❌'} Service coolwsd: ${d.coolwsd_active ? 'Active' : 'Stopped'}`,
+      `${d.wopi_active ? '✅' : '❌'} Service isrbox-wopi (127.0.0.1:8090): ${d.wopi_active ? 'Active' : 'Stopped'}`,
+      `${d.proxy_configured ? '✅' : '❌'} Apache Collabora Proxy v1: ${d.proxy_configured ? 'OK' : 'Missing'} (vhosts: ${(d.vhosts || []).join(', ')})`,
+      `${d.wopi_health?.status === 200 ? '✅' : '❌'} Direct WOPI health (127.0.0.1:8090): ${fmt(d.wopi_health)}`,
+      `${d.direct_discovery?.status === 200 ? '✅' : '❌'} Direct coolwsd discovery (127.0.0.1:9980): ${fmt(d.direct_discovery)}`,
+      `${d.apache_discovery?.status === 200 ? '✅' : '❌'} Apache HTTPS :${d.web_port} /hosting/discovery: ${fmt(d.apache_discovery)}`,
+      `RAM: ${d.ram_avail_mb || 0} MB available / ${d.ram_total_mb || 0} MB total`,
+      `apache2ctl configtest: ${d.apache_configtest || '—'}`,
+      '',
+      '--- journalctl -u isrbox-wopi ---',
+      d.wopi_journal || '(empty)',
+      '',
+      '--- journalctl -u coolwsd ---',
+      d.coolwsd_journal || '(empty)',
+    ].join('\n');
+    out.innerHTML = `
+      <div style="border:1px solid var(--win-border);border-radius:8px;padding:10px;background:var(--win-layer)">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+          <strong style="font-size:.82rem">🔍 ${escHtml(fwTri('Office Diagnostic Report', 'Rapport de diagnostic Office', 'Informe de diagnóstico Office'))}</strong>
+          <button type="button" class="btn-win sec off-diag-copy" style="padding:3px 8px;font-size:.74rem">📋 ${escHtml(fwTri('Copy report', 'Copier le rapport', 'Copiar informe'))}</button>
+        </div>
+        <pre style="margin:0;max-height:260px;overflow:auto;font-size:.74rem;line-height:1.45;white-space:pre-wrap;background:var(--input-bg);padding:8px;border-radius:6px;border:1px solid var(--win-border)">${escHtml(lines)}</pre>
+      </div>`;
+    const cp = out.querySelector('.off-diag-copy');
+    if (cp) cp.onclick = () => navigator.clipboard?.writeText(lines).then(() => showToast(fwTri('Report copied!', 'Rapport copié !', '¡Informe copiado!'), 'ok'));
+  } catch (e) {
+    out.innerHTML = `<small style="color:var(--danger)">${escHtml(String(e))}</small>`;
+  }
+}
+window.offAdmDiagnose = offAdmDiagnose;
 
 
 

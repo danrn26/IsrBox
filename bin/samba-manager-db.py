@@ -143,7 +143,7 @@ def api_do_update(conn):
     for pyf in (
         "samba-manager-db.py", "samba-manager-socketd.py", "firefox_manager.py",
         "pdf_manager.py", "security_manager.py", "mail_helper.py", "epub_helper.py",
-        "webdav_manager.py", "webdav_server.py",
+        "webdav_manager.py", "webdav_server.py", "office_manager.py", "office_wopi_server.py",
     ):
         fp = os.path.join(BIN_DIR, pyf)
         if os.path.isfile(fp):
@@ -152,11 +152,12 @@ def api_do_update(conn):
         fp = os.path.join(BIN_DIR, shf)
         if os.path.isfile(fp):
             os.chmod(fp, 0o755)
-    try:
-        if run(["systemctl", "is-active", "isrbox-webdav.service"]).stdout.strip() == "active":
-            run(["systemctl", "restart", "isrbox-webdav.service"])
-    except Exception:
-        pass
+    for svc in ("isrbox-webdav.service", "isrbox-wopi.service"):
+        try:
+            if run(["systemctl", "is-active", svc]).stdout.strip() == "active":
+                run(["systemctl", "restart", svc])
+        except Exception:
+            pass
 
     new_v = get_local_version()
     log_audit(conn, "UPDATE", f"v{new_v}", f"Updated from {repo}")
@@ -2916,7 +2917,8 @@ def api_status(conn):
         "firewall": _fw_list_rules(conn),
         "firefox": _get_firefox_admin_overview(conn, [u["name"] for u in users]),
         "security": _get_security_admin_overview(conn, [u["name"] for u in users]),
-        "webdav": _get_webdav_admin_overview(conn)
+        "webdav": _get_webdav_admin_overview(conn),
+        "office": _get_office_admin_overview()
     }
 
 def _get_webdav_mod():
@@ -2924,6 +2926,18 @@ def _get_webdav_mod():
         sys.path.insert(0, BIN_DIR)
     import webdav_manager as wm
     return wm
+
+def _get_office_mod():
+    if BIN_DIR not in sys.path:
+        sys.path.insert(0, BIN_DIR)
+    import office_manager as om
+    return om
+
+def _get_office_admin_overview():
+    try:
+        return _get_office_mod().get_office_status()
+    except Exception:
+        return {"installed": False, "enabled": False, "read_only": False, "ready": False}
 
 def _hash_webdav_app_password(raw_pw):
     import hashlib
@@ -3310,6 +3324,101 @@ def dispatch_command(argv, conn):
         elif cmd == "--api-webdav-diag":
             return json.dumps({"ok": True, "diag": wm.diagnose_webdav()})
         raise RuntimeError(f"Unknown WebDAV command: {cmd}")
+    elif cmd.startswith("--api-office-"):
+        om = _get_office_mod()
+        if cmd == "--api-office-status":
+            return json.dumps({"ok": True, **om.get_office_status()})
+        elif cmd == "--api-office-install":
+            st = om.install_collabora_code()
+            log_audit(conn, "OFFICE_INSTALL", "system", "Installed & enabled Collabora Online (CODE)")
+            return json.dumps({"ok": True, **st})
+        elif cmd == "--api-office-set":
+            en = (argv[2] == "1") if len(argv) > 2 else False
+            ro = (argv[3] == "1") if len(argv) > 3 else False
+            mb = int(argv[4]) if len(argv) > 4 and str(argv[4]).isdigit() else None
+            st = om.apply_office_settings(enabled=en, read_only=ro, max_file_mb=mb)
+            log_audit(conn, "OFFICE_CONFIG", "system", f"enabled={en} read_only={ro} max_mb={st.get('max_file_mb')}")
+            return json.dumps({"ok": True, **st})
+        elif cmd == "--api-office-diag":
+            return json.dumps({"ok": True, "diag": om.diagnose_office()})
+        elif cmd == "--api-office-open":
+            u = argv[2]
+            share_key = argv[3]
+            rel_path = argv[4]
+            lang = argv[5] if len(argv) > 5 else "fr"
+            st = om.get_office_status()
+            if not st.get("enabled") or not st.get("installed"):
+                return json.dumps({"ok": False, "error": "Collabora Office is not enabled or installed. Enable it in Admin -> Office."})
+            if not st.get("coolwsd_active") or not st.get("wopi_active"):
+                return json.dumps({"ok": False, "error": "Collabora Office service is not running. Check Admin -> Office -> Diagnose."})
+            info, full_path, norm_rel = resolve_safe_path(conn, u, share_key, rel_path)
+            if not os.path.isfile(full_path) or os.path.islink(full_path):
+                return json.dumps({"ok": False, "error": "File not found."})
+            def _chk_read():
+                with open(full_path, "rb"):
+                    pass
+            run_as_user_task(u, info.get("group"), _chk_read)
+            fsize = os.path.getsize(full_path)
+            max_b = int(st.get("max_file_mb", 100)) * 1024 * 1024
+            if fsize > max_b:
+                return json.dumps({"ok": False, "error": f"File exceeds maximum Office size ({st.get('max_file_mb', 100)} MB)."})
+            fname = os.path.basename(full_path)
+            ext = fname.rsplit(".", 1)[-1].lower() if "." in fname else ""
+            if ext not in om.SUPPORTED_OFFICE_EXTS:
+                return json.dumps({"ok": False, "error": f"Unsupported Office file format: .{ext}"})
+            cool_path = om.get_cool_action_path(ext)
+            if not cool_path:
+                return json.dumps({"ok": False, "error": "Collabora Online discovery failed (coolwsd still starting? Try again in 5s)."})
+            can_write = not bool(st.get("read_only"))
+            fid, tok, ttl_ms = om.issue_wopi_token(u, info["key"], norm_rel, can_write=can_write)
+            return json.dumps({
+                "ok": True,
+                "cool_path": cool_path,
+                "wopi_src": f"http://127.0.0.1:{om.WOPI_PORT}/wopi/files/{fid}",
+                "access_token": tok,
+                "access_token_ttl": ttl_ms,
+                "filename": fname,
+                "ext": ext,
+                "share": info["key"],
+                "rel": norm_rel,
+                "lang": lang,
+                "read_only": not can_write,
+            })
+        elif cmd == "--api-office-create":
+            u = argv[2]
+            share_key = argv[3]
+            parent_rel = argv[4]
+            doc_type = (argv[5] if len(argv) > 5 else "docx").strip().lower().lstrip(".")
+            raw_name = (argv[6] if len(argv) > 6 else "").strip()
+            if doc_type not in ("docx", "xlsx", "pptx"):
+                raise RuntimeError("Unsupported Office template type.")
+            clean_base = re.sub(r"[/\\\x00:\*\?\"<>\|]+", "_", raw_name).strip(". ")
+            if not clean_base:
+                defaults = {"docx": "Document", "xlsx": "Tableur", "pptx": "Presentation"}
+                clean_base = f"{defaults[doc_type]}_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}"
+            if not clean_base.lower().endswith("." + doc_type):
+                clean_base = f"{clean_base}.{doc_type}"
+            info, parent_dir, norm_parent = resolve_safe_path(conn, u, share_key, parent_rel)
+            if not os.path.isdir(parent_dir):
+                raise RuntimeError("Target folder does not exist.")
+            target_path = os.path.join(parent_dir, clean_base)
+            if os.path.exists(target_path):
+                stem = clean_base[: -(len(doc_type) + 1)]
+                clean_base = f"{stem}_{datetime.datetime.now().strftime('%H%M%S')}.{doc_type}"
+                target_path = os.path.join(parent_dir, clean_base)
+            raw_bytes = om.create_blank_office_bytes(doc_type)
+            fmode = (0o664 if info.get("group") == "smbusers" else 0o660) if info.get("group") else 0o600
+            def _write_new():
+                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+                fd = os.open(target_path, flags, fmode)
+                with os.fdopen(fd, "wb") as fp:
+                    fp.write(raw_bytes)
+                os.chmod(target_path, fmode)
+            run_as_user_task(u, info.get("group"), _write_new)
+            new_rel = f"{norm_parent}/{clean_base}".lstrip("/")
+            log_audit(conn, "OFFICE_CREATE", f"{info['key']}/{new_rel}", f"Created by {u}")
+            return json.dumps({"ok": True, "share": info["key"], "rel": new_rel, "name": clean_base})
+        raise RuntimeError(f"Unknown Office command: {cmd}")
     elif cmd == "--api-user-passwd":
         api_user_change_own_password(conn, argv[2], argv[3], argv[4])
         try:

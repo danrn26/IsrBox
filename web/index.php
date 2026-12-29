@@ -578,6 +578,11 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
     <span class="d-lbl" data-i18n="desk_pdf">Éditeur PDF</span>
   </div>
 
+  <div class="desktop-icon" onclick="openOfficeWindow()">
+    <span class="d-ico">📊</span>
+    <span class="d-lbl" data-i18n="desk_office">IsrBox Office</span>
+  </div>
+
   <div class="desktop-icon" onclick="openMailWindow()">
     <span class="d-ico">📧</span>
     <span class="d-lbl" data-i18n="desk_mail">Messagerie</span>
@@ -629,6 +634,7 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
   <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openEpubEditor()">📖 <span data-i18n="desk_epub">Éditeur EPUB</span></button>
   <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openPhotoEditorWindow()">🎨 <span data-i18n="desk_photo">Éditeur Photo</span></button>
   <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openPdfEditorWindow()">📕 <span data-i18n="desk_pdf">Éditeur PDF</span></button>
+  <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openOfficeWindow()">📊 <span data-i18n="desk_office">IsrBox Office</span></button>
   <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openMailWindow()">📧 <span data-i18n="desk_mail">Messagerie</span></button>
   <?php if ($firefox_allowed): ?>
   <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openFirefoxWindow()">🦊 <span data-i18n="desk_firefox">Firefox</span></button>
@@ -988,6 +994,7 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
     <button type="button" class="admin-tab-btn" data-atab="monitoring">📊 <span data-i18n="tab_monitoring">Monitoring</span></button>
     <button type="button" class="admin-tab-btn" data-atab="firewall">🔥 <span data-i18n="tab_firewall">Firewall</span></button>
     <button type="button" class="admin-tab-btn" data-atab="firefox">🦊 <span data-i18n="tab_firefox">Firefox</span></button>
+    <button type="button" class="admin-tab-btn" data-atab="office">📊 <span data-i18n="tab_office">Office</span></button>
     <button type="button" class="admin-tab-btn" data-atab="security">🔐 <span data-i18n="tab_security">Sécurité</span></button>
     <div style="margin-left:auto;display:flex;align-items:center;gap:6px">
       <span class="tag admin-ver-badge" style="margin:0">v<?= htmlspecialchars($app_version) ?></span>
@@ -1006,6 +1013,7 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
 
 <div id="win-ctx-menu" class="ctx-menu">
   <button type="button" id="ctx-open" class="ctx-item" onclick="triggerOpenSelected()">📂 <span data-i18n="ctx_open">Ouvrir / Télécharger</span></button>
+  <button type="button" id="ctx-office" class="ctx-item" onclick="triggerOpenOfficeSelected()" style="display:none">📊 <span data-i18n="ctx_office">Ouvrir dans IsrBox Office</span></button>
   <button type="button" id="ctx-notepad" class="ctx-item" onclick="triggerOpenNotepadSelected()" style="display:none">📝 <span data-i18n="ctx_notepad">Ouvrir dans le Bloc-notes</span></button>
   <button type="button" id="ctx-epub" class="ctx-item" onclick="triggerOpenEpubSelected()" style="display:none">📖 <span data-i18n="ctx_epub">Ouvrir dans l'Éditeur EPUB</span></button>
   <button type="button" id="ctx-photo" class="ctx-item" onclick="triggerEditPhotoSelected()" style="display:none">🎨 <span data-i18n="ctx_photo">Modifier dans l'Éditeur Photo</span></button>
@@ -1123,6 +1131,7 @@ function updateClock() {
 <script src="/js/epub-studio.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/photo-studio.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/pdf-studio.js?v=<?= htmlspecialchars($app_version) ?>"></script>
+<script src="/js/office-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/mail-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/firefox-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <?php if ($is_admin): ?>
