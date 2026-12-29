@@ -2073,7 +2073,7 @@ async function secAdmDiagnoseWebdav(btnEl) {
       `${d.direct_propfind?.status === 401 ? '✅' : '❌'} Direct 127.0.0.1:8089 PROPFIND /webdav/: ${fmtProbe(d.direct_propfind)}`,
       `${d.apache_options?.status === 200 ? '✅' : '❌'} Apache HTTPS :${d.web_port} OPTIONS /webdav/: ${fmtProbe(d.apache_options)}`,
       `${d.apache_propfind?.status === 401 ? '✅' : '❌'} Apache HTTPS :${d.web_port} PROPFIND /webdav/: ${fmtProbe(d.apache_propfind)}`,
-      `${d.apache_root_options?.status === 200 && d.apache_root_options?.dav ? '✅' : '⚠️'} Apache HTTPS :${d.web_port} OPTIONS /: ${fmtProbe(d.apache_root_options)}`,
+      `${d.apache_root_options?.status === 200 && !d.apache_root_options?.dav ? '✅' : '⚠️'} Apache HTTPS :${d.web_port} OPTIONS / (no DAV for Linux GVfs): ${fmtProbe(d.apache_root_options)}`,
       `apache2ctl configtest: ${d.apache_configtest || '—'}`,
       '',
       '--- journalctl -u isrbox-webdav ---',

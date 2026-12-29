@@ -1,11 +1,16 @@
 <?php
-if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') {
-    header('DAV: 1, 2');
-    header('MS-Author-Via: DAV');
-    header('Allow: OPTIONS, GET, HEAD, POST, PUT, DELETE, MKCOL, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK');
-    header('Public: OPTIONS, GET, HEAD, POST, PUT, DELETE, MKCOL, PROPFIND, PROPPATCH, COPY, MOVE, LOCK, UNLOCK');
+$reqMethod = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+if ($reqMethod === 'OPTIONS') {
+    // Do NOT advertise DAV on '/' so Linux GVfs/Nautilus/Nemo stops walking up at '/webdav/'
+    header('Allow: GET, HEAD, POST, OPTIONS');
     header('Content-Length: 0');
     http_response_code(200);
+    exit;
+}
+if (in_array($reqMethod, ['PROPFIND', 'PROPPATCH', 'MKCOL', 'COPY', 'MOVE', 'LOCK', 'UNLOCK'], true)) {
+    header('Allow: GET, HEAD, POST, OPTIONS');
+    header('Content-Length: 0');
+    http_response_code(405);
     exit;
 }
 const APP_BASE = '/opt/samba-manager';
