@@ -70,7 +70,7 @@ function saveOpenWindowsSession() {
   if (__restoringWinSession) return;
   try {
     const persistableTypes = new Set([
-      'explorer', 'admin', 'settings', 'calculator', 'solitaire', 'photos', 'mail',
+      'explorer', 'admin', 'settings', 'calculator', 'solitaire', 'mines', 'photos', 'mail',
       'notepad', 'epub', 'photo', 'pdf', 'archive', 'office', 'firefox', 'viewer'
     ]);
     const list = Array.from(windowsRegistry.values())
@@ -139,6 +139,9 @@ function restoreOpenWindowsSession(initShare = 'home', initPath = '') {
             break;
           case 'solitaire':
             if (typeof openSolitaireWindow === 'function') meta = openSolitaireWindow();
+            break;
+          case 'mines':
+            if (typeof openMinesWindow === 'function') meta = openMinesWindow();
             break;
           case 'photos':
             if (typeof openPhotosWindow === 'function') meta = openPhotosWindow();
@@ -1170,6 +1173,42 @@ const WIN_TUTORIALS = {
         'Elige 1 o 3 cartas, 4 temas de tapete, Deshacer (Ctrl+Z), Pista (H) y Autocompletar.'
       ],
       tip: 'Tu partida actual y tus récords se guardan automáticamente.'
+    }
+  },
+  mines: {
+    icon: '💣',
+    fr: {
+      title: 'Démineur (Mines)',
+      desc: 'Découvrez toutes les cases sûres du plateau sans déclencher de mine grâce aux chiffres indicateurs.',
+      steps: [
+        'Clic gauche pour révéler une case (le premier clic est toujours sûr et ouvre une zone libre).',
+        'Clic droit (ou mode Drapeau 🚩 / appui long tactile) pour marquer une mine suspectée.',
+        'Cliquez sur un chiffre déjà entouré du bon nombre de drapeaux pour ouvrir instantanément toutes ses voisines.',
+        'Choisissez Débutant, Intermédiaire, Expert ou Grille personnalisée, avec Indice intelligent (H), Pause (P) et 4 thèmes.'
+      ],
+      tip: 'Vos parties en cours et vos meilleurs temps par niveau sont sauvegardés automatiquement.'
+    },
+    en: {
+      title: 'Mines (Minesweeper)',
+      desc: 'Uncover every safe tile on the board without detonating a mine using the adjacent number clues.',
+      steps: [
+        'Left-click to reveal a tile (your first click is always guaranteed safe with an open pocket).',
+        'Right-click (or toggle Flag mode 🚩 / long-press on touch) to flag suspected mines.',
+        'Click any revealed number whose adjacent flags match its count to chord-open all remaining neighbors.',
+        'Play Beginner, Medium, Expert, or Custom grids with Smart Hints (H), Pause (P), SFX, and 4 board themes.'
+      ],
+      tip: 'Your in-progress game and best times per difficulty are automatically saved.'
+    },
+    es: {
+      title: 'Buscaminas (Mines)',
+      desc: 'Descubre todas las casillas seguras del tablero sin detonar ninguna mina usando los números guía.',
+      steps: [
+        'Clic izquierdo para revelar una casilla (el primer clic siempre es seguro).',
+        'Clic derecho (o modo Bandera 🚩 / pulsación larga) para marcar minas.',
+        'Haz clic en un número rodeado por suficientes banderas para abrir al instante sus vecinas.',
+        'Elige Principiante, Medio, Experto o Personalizado, con Pista inteligente (H), Pausa (P) y 4 temas.'
+      ],
+      tip: 'Tu partida actual y tus mejores tiempos se guardan automáticamente.'
     }
   },
   photos: {

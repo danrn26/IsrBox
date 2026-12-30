@@ -602,6 +602,7 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
 <link rel="stylesheet" href="/css/pdf-studio.css?v=<?= htmlspecialchars($app_version) ?>">
 <link rel="stylesheet" href="/css/archive-app.css?v=<?= htmlspecialchars($app_version) ?>">
 <link rel="stylesheet" href="/css/solitaire-app.css?v=<?= htmlspecialchars($app_version) ?>">
+<link rel="stylesheet" href="/css/mines-app.css?v=<?= htmlspecialchars($app_version) ?>">
 <link rel="stylesheet" href="/css/photos-app.css?v=<?= htmlspecialchars($app_version) ?>">
 </head>
 <body>
@@ -675,6 +676,11 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
   <div class="desktop-icon" data-desk-id="app:solitaire" onclick="openSolitaireWindow()">
     <span class="d-ico" data-app-icon="solitaire" data-icon-size="lg">🃏</span>
     <span class="d-lbl" data-i18n="desk_solitaire">Solitaire</span>
+  </div>
+
+  <div class="desktop-icon" data-desk-id="app:mines" onclick="openMinesWindow()">
+    <span class="d-ico" data-app-icon="mines" data-icon-size="lg">💣</span>
+    <span class="d-lbl" data-i18n="desk_mines">Démineur</span>
   </div>
 
   <div class="desktop-icon" data-desk-id="app:settings" onclick="openSettingsWindow()">
@@ -769,6 +775,10 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
     <button type="button" class="start-app-tile" data-kw="solitaire jeu cartes klondike game cards solitario" onclick="toggleStartMenu(false); openSolitaireWindow()">
       <span class="st-ico" data-app-icon="solitaire" data-icon-size="md">🃏</span>
       <span class="st-lbl" data-i18n="desk_solitaire">Solitaire</span>
+    </button>
+    <button type="button" class="start-app-tile" data-kw="mines demineur minesweeper buscaminas jeu game bombe" onclick="toggleStartMenu(false); openMinesWindow()">
+      <span class="st-ico" data-app-icon="mines" data-icon-size="md">💣</span>
+      <span class="st-lbl" data-i18n="desk_mines">Démineur</span>
     </button>
     <button type="button" class="start-app-tile" data-kw="parametres settings langue theme quotas 2fa" onclick="toggleStartMenu(false); openSettingsWindow()">
       <span class="st-ico" data-app-icon="settings" data-icon-size="md">⚙️</span>
@@ -1505,6 +1515,7 @@ function updateClock() {
 <script src="/js/pdf-studio.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/archive-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/solitaire-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
+<script src="/js/mines-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/office-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/mail-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/firefox-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>

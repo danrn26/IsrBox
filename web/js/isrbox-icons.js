@@ -163,7 +163,19 @@
         <rect x="25.5" y="20.5" width="13" height="7" rx="3.5" fill="#06b6d4" transform="rotate(45 24 24)"/>
       </g>
       <circle cx="24" cy="24" r="3.4" fill="#ffffff"/>
-    `, '#bae6fd')
+    `, '#bae6fd'),
+
+    mines: () => squircle('#f43f5e', '#881337', `
+      <g stroke="#ffffff" stroke-width="2.6" stroke-linecap="round">
+        <line x1="24" y1="10.5" x2="24" y2="37.5"/>
+        <line x1="10.5" y1="24" x2="37.5" y2="24"/>
+        <line x1="14.5" y1="14.5" x2="33.5" y2="33.5"/>
+        <line x1="33.5" y1="14.5" x2="14.5" y2="33.5"/>
+      </g>
+      <circle cx="24" cy="24" r="9.4" fill="#0f172a" stroke="#ffffff" stroke-width="1.6"/>
+      <circle cx="20.6" cy="20.6" r="2.7" fill="#ffffff" fill-opacity="0.88"/>
+      <circle cx="34.2" cy="13.8" r="3.4" fill="#fde047"/>
+    `, '#fda4af')
   };
 
   function renderAppIcon(key, size = 'md') {
