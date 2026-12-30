@@ -259,15 +259,41 @@ sync_system_clock() {
   fi
 }
 
+wait_for_apt_lock() {
+  local waited=0
+  while fuser /var/lib/apt/lists/lock /var/lib/dpkg/lock /var/lib/dpkg/lock-frontend >/dev/null 2>&1 \
+     || pgrep -x "apt-get|apt|dpkg|unattended-upgr" >/dev/null 2>&1; do
+    if (( waited == 0 )); then
+      echo "⏳ $(msg "Un autre processus APT/mise à jour Ubuntu est en cours — attente de la fin..." "Another Ubuntu APT update is running in background — waiting for lock..." "Otro proceso APT de Ubuntu está en curso — esperando liberación...")"
+    fi
+    sleep 3
+    waited=$((waited + 3))
+    if (( waited >= 180 )); then
+      break
+    fi
+  done
+}
+
 sync_system_clock
-if ! apt-get update -qq; then
-  echo "⚠️  $(msg "Horloge décalée détectée — resynchronisation forcée de la date..." "Clock skew detected — forcing HTTP clock sync..." "Desfase horario detectado — sincronizando fecha vía HTTP...")"
-  sync_system_clock force
-  apt-get update -qq
+wait_for_apt_lock
+
+APT_LOCK_OPT=(-o DPkg::Lock::Timeout=180)
+APT_UPD_ERR="$(mktemp)"
+if ! apt-get "${APT_LOCK_OPT[@]}" update -qq 2>"$APT_UPD_ERR"; then
+  if grep -qi "not valid yet" "$APT_UPD_ERR"; then
+    echo "⚠️  $(msg "Horloge décalée détectée — resynchronisation forcée de la date..." "Clock skew detected — forcing HTTP clock sync..." "Desfase horario detectado — sincronizando fecha vía HTTP...")"
+    sync_system_clock force
+  else
+    cat "$APT_UPD_ERR" >&2
+  fi
+  wait_for_apt_lock
+  apt-get "${APT_LOCK_OPT[@]}" update -qq
 fi
+rm -f "$APT_UPD_ERR"
 
 echo "⬆️  $(msg "Mise à jour complète du système (apt upgrade)..." "Upgrading system packages (apt upgrade)..." "Actualizando el sistema (apt upgrade)...")"
-apt-get upgrade -y -qq -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold"
+wait_for_apt_lock
+apt-get "${APT_LOCK_OPT[@]}" upgrade -y -qq -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold"
 
 PKGS=(
   git curl rsync quota iptables
@@ -280,7 +306,8 @@ PKGS=(
 if is_yes "$INSTALL_CALIBRE"; then
   PKGS+=(calibre)
 fi
-apt-get install -y -qq "${PKGS[@]}"
+wait_for_apt_lock
+apt-get "${APT_LOCK_OPT[@]}" install -y -qq "${PKGS[@]}"
 
 # ------------------------------------------------------------
 # STEP 2: DEPLOY FILES
