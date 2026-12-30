@@ -483,98 +483,66 @@ const WIN_TUTORIALS = {
       },
       security: {
         fr: {
-          badge: 'Sécurité & Accès',
-          desc: 'Configurez HTTPS, Fail2Ban, 2FA, WebDAV et le mode LAN / Internet.',
+          badge: 'Sécurité & Firewall',
+          desc: 'Centralisez pare-feu iptables, mode LAN / Internet, SSL Let\'s Encrypt, 2FA et réglages Fail2ban.',
           steps: [
-            'Basculez entre le mode LAN local et le mode Internet exposé (avec certificat Let\'s Encrypt).',
-            'Activez Fail2Ban et HSTS pour bloquer les attaques par force brute et imposer HTTPS.',
-            'Activez WebDAV pour monter IsrBox comme lecteur réseau sur Windows, Linux ou macOS.'
-          ],
-          tip: 'Chaque utilisateur peut activer sa propre double authentification (2FA) dans Paramètres.'
-        },
-        en: {
-          badge: 'Security & Access',
-          desc: 'Configure HTTPS, Fail2Ban, 2FA, WebDAV and LAN / Internet mode.',
-          steps: [
-            'Switch between private LAN mode and Internet-exposed mode (with Let\'s Encrypt SSL).',
-            'Enable Fail2Ban and HSTS to block brute-force logins and enforce HTTPS.',
-            'Enable WebDAV to mount IsrBox as a network drive on Windows, Linux or macOS.'
-          ],
-          tip: 'Users can enable personal 2FA Authenticator in their own Settings window.'
-        },
-        es: {
-          badge: 'Seguridad y Acceso',
-          desc: 'Configura HTTPS, Fail2Ban, 2FA, WebDAV y el modo LAN / Internet.',
-          steps: [
-            'Cambia entre modo LAN local y modo Internet (con certificado Let\'s Encrypt).',
-            'Activa Fail2Ban y HSTS para bloquear fuerza bruta y forzar HTTPS.',
-            'Activa WebDAV para montar IsrBox como unidad de red en Windows, Linux o macOS.'
-          ],
-          tip: 'Cada usuario puede activar su 2FA personal en la ventana de Configuración.'
-        }
-      },
-      firewall: {
-        fr: {
-          badge: 'Pare-feu',
-          desc: 'Contrôlez précisément quels ports réseau sont ouverts ou bloqués.',
-          steps: [
-            'Activez le pare-feu strict (DROP) pour bloquer tout trafic non autorisé par défaut.',
-            'Les règles actives apparaissent clairement avec leur port, protocole et source.',
-            'Ajoutez ou supprimez une règle personnalisée sans jamais couper votre accès web.'
+            'Onglet « Sécurité, 2FA & SSL » : basculez LAN ↔ Internet, activez 2FA, HSTS, Fail2ban et certificat Let\'s Encrypt.',
+            'Onglet « Pare-feu (Firewall) » : choisissez un profil (Strict / Standard) et gérez vos règles iptables et cartes réseau.',
+            'Les jails actives et IP bannies Fail2ban sont consultables en direct dans Monitoring.'
           ],
           tip: 'Les ports essentiels (SSH et interface web IsrBox) sont protégés contre l\'auto-blocage.'
         },
         en: {
-          badge: 'Firewall',
-          desc: 'Control exactly which network ports are allowed or blocked.',
+          badge: 'Security & Firewall',
+          desc: 'Manage iptables firewall, LAN / Internet mode, Let\'s Encrypt SSL, 2FA and Fail2ban policies.',
           steps: [
-            'Enable strict mode (DROP) to block all unapproved inbound traffic by default.',
-            'Active rules clearly display port, protocol and allowed source.',
-            'Add or remove custom rules safely without locking yourself out.'
+            'Security, 2FA & SSL tab: switch LAN ↔ Internet, enforce 2FA, HSTS, Fail2ban and issue Let\'s Encrypt SSL.',
+            'Firewall tab: pick a profile (Strict / Standard) and manage iptables rules and network interfaces.',
+            'Live Fail2ban jails and banned IPs are available in Monitoring.'
           ],
           tip: 'Essential management ports (SSH and IsrBox Web UI) are protected against lockout.'
         },
         es: {
-          badge: 'Cortafuegos',
-          desc: 'Controla exactamente qué puertos de red están permitidos o bloqueados.',
+          badge: 'Seguridad y Firewall',
+          desc: 'Gestiona cortafuegos iptables, modo LAN / Internet, SSL Let\'s Encrypt, 2FA y reglas Fail2ban.',
           steps: [
-            'Activa el modo estricto (DROP) para bloquear tráfico no autorizado por defecto.',
-            'Las reglas activas muestran claramente puerto, protocolo y origen.',
-            'Añade o elimina reglas personalizadas sin perder acceso al panel.'
+            'Pestaña « Seguridad, 2FA y SSL »: cambia LAN ↔ Internet, activa 2FA, HSTS, Fail2ban y certificado SSL.',
+            'Pestaña « Cortafuegos »: elige perfil (Estricto / Estándar) y gestiona reglas iptables y tarjetas de red.',
+            'Las jails activas e IPs baneadas de Fail2ban se consultan en vivo en Monitorización.'
           ],
           tip: 'Los puertos esenciales (SSH e interfaz web) están protegidos contra bloqueos.'
         }
       },
       vpn: {
         fr: {
-          badge: 'QuickConnect & VPN',
-          desc: 'Accédez à une box en LAN depuis l\'extérieur ou créez un VPN WireGuard.',
+          badge: 'VPN & WebDAV',
+          desc: 'Accès distant QuickConnect, VPN WireGuard et lecteur réseau HTTPS WebDAV.',
           steps: [
-            '⚡ QuickConnect : reliez une box LAN à un serveur Hub pour obtenir une adresse HTTPS + QR mobile, sans installer d\'app VPN.',
-            '🔒 WireGuard VPN : créez un tunnel chiffré classique avec QR code pour les appareils mobiles ou PC.',
-            'Sur un serveur Hub, vous pouvez générer un code d\'activation en 1 clic et limiter le débit si besoin.'
+            '⚡ QuickConnect : reliez une box LAN à un serveur Hub pour obtenir une adresse HTTPS + QR mobile sans app VPN.',
+            '🔒 WireGuard VPN : créez un tunnel chiffré classique avec QR code pour mobiles ou PC.',
+            '🌐 WebDAV HTTPS : activez le lecteur réseau (/webdav/) pour Windows, macOS, Linux et l\'app IsrBox Drive.'
           ],
-          tip: 'QuickConnect est la solution la plus simple pour les utilisateurs sur téléphone.'
+          tip: 'QuickConnect et WebDAV fonctionnent sur HTTPS sans ouvrir de ports supplémentaires.'
         },
         en: {
-          badge: 'QuickConnect & VPN',
-          desc: 'Reach a LAN box from anywhere or run a private WireGuard VPN.',
+          badge: 'VPN & WebDAV',
+          desc: 'QuickConnect remote access, WireGuard VPN and HTTPS WebDAV network drive.',
           steps: [
-            '⚡ QuickConnect: link a LAN box to a Hub server for an instant HTTPS URL + mobile QR code, with zero VPN app needed.',
+            '⚡ QuickConnect: link a LAN box to a Hub server for an instant HTTPS URL + mobile QR code with zero VPN app.',
             '🔒 WireGuard VPN: create classic encrypted VPN tunnels with QR codes for phones and PCs.',
-            'On a Hub server, generate 1-click activation codes and optional Mbps rate limits.'
+            '🌐 WebDAV HTTPS: enable the (/webdav/) network drive for Windows, macOS, Linux and IsrBox Drive.'
           ],
-          tip: 'QuickConnect is the easiest option for everyday mobile users.'
+          tip: 'QuickConnect and WebDAV run over HTTPS with no extra firewall ports needed.'
         },
         es: {
-          badge: 'QuickConnect y VPN',
-          desc: 'Accede a una caja en LAN desde fuera o usa una VPN WireGuard.',
+          badge: 'VPN y WebDAV',
+          desc: 'Acceso remoto QuickConnect, VPN WireGuard y unidad de red HTTPS WebDAV.',
           steps: [
-            '⚡ QuickConnect: enlaza una caja LAN con un Hub para tener URL HTTPS + QR móvil sin instalar app VPN.',
+            '⚡ QuickConnect: enlaza una caja LAN con un Hub para tener URL HTTPS + QR móvil sin app VPN.',
             '🔒 WireGuard VPN: crea túneles cifrados clásicos con código QR para móviles y PC.',
-            'En un servidor Hub puedes generar códigos de activación y limitar el ancho de banda.'
+            '🌐 WebDAV HTTPS: activa la unidad de red (/webdav/) para Windows, macOS, Linux e IsrBox Drive.'
           ],
-          tip: 'QuickConnect es la opción más sencilla para usuarios en teléfono.'
+          tip: 'QuickConnect y WebDAV funcionan por HTTPS sin abrir puertos extra.'
         }
       },
       office: {
@@ -643,32 +611,32 @@ const WIN_TUTORIALS = {
       },
       monitoring: {
         fr: {
-          badge: 'Monitoring & Journaux',
-          desc: 'Suivez les performances système, les sessions actives et l\'historique d\'audit.',
+          badge: 'Monitoring & Fail2ban',
+          desc: 'Suivez les performances système, les sessions SMB, les jails Fail2ban et le journal d\'audit.',
           steps: [
-            'Consultez les métriques en direct (CPU, RAM, réseau et connexions Samba).',
-            'Filtrez le journal d\'audit pour vérifier qui a effectué quelle action.',
-            'Vérifiez les mises à jour IsrBox disponibles et mettez à jour en 1 clic.'
+            'Consultez en direct CPU, RAM, réseau et sessions Samba actives.',
+            'Surveillez les jails Fail2ban, les derniers échecs de connexion et débannissez une IP en 1 clic.',
+            'Filtrez entre Vue complète, SMB & Réseau, Fail2ban et Journal d\'audit.'
           ],
-          tip: 'Les graphiques se rafraîchissent automatiquement tant que cet onglet est ouvert.'
+          tip: 'Les métriques se rafraîchissent automatiquement tant que cet onglet est ouvert.'
         },
         en: {
-          badge: 'Monitoring & Logs',
-          desc: 'Track live system performance, active sessions and audit history.',
+          badge: 'Monitoring & Fail2ban',
+          desc: 'Track live system performance, SMB sessions, Fail2ban jails and audit history.',
           steps: [
             'Inspect live CPU, RAM, network and active Samba session metrics.',
-            'Filter the audit log to verify who performed each action.',
-            'Check for IsrBox updates and apply them in one click.'
+            'Monitor Fail2ban jails, recent auth failures and unban any IP in one click.',
+            'Switch between Full view, SMB & Network, Fail2ban and Audit log.'
           ],
           tip: 'Metrics refresh automatically while this tab stays open.'
         },
         es: {
-          badge: 'Monitor y Registros',
-          desc: 'Sigue el rendimiento del sistema, sesiones activas e historial de auditoría.',
+          badge: 'Monitor y Fail2ban',
+          desc: 'Sigue el rendimiento del sistema, sesiones SMB, jails Fail2ban e historial de auditoría.',
           steps: [
             'Consulta métricas en vivo de CPU, RAM, red y sesiones Samba.',
-            'Filtra el registro de auditoría para ver quién hizo cada acción.',
-            'Comprueba actualizaciones de IsrBox y aplícalas en un clic.'
+            'Supervisa las jails de Fail2ban, fallos de acceso y desbanea cualquier IP en un clic.',
+            'Filtra entre Vista completa, SMB y Red, Fail2ban y Registro de auditoría.'
           ],
           tip: 'Las métricas se actualizan automáticamente mientras esta pestaña está abierta.'
         }

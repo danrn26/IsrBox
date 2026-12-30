@@ -1298,19 +1298,14 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
 
         <div class="adm-nav-group">
           <div class="adm-nav-cat" data-i18n="adm_cat_network">Réseau &amp; Sécurité</div>
-          <button type="button" class="admin-tab-btn" data-atab="security" data-kw="security securite 2fa totp fail2ban tls https hsts ssl webdav letsencrypt">
-            <span class="adm-nav-ico">🔐</span>
-            <span class="adm-nav-lbl" data-i18n="tab_security">Sécurité &amp; WebDAV</span>
+          <button type="button" class="admin-tab-btn" data-atab="security" data-kw="security securite firewall pare-feu iptables ports regles rules reseau interfaces 2fa totp fail2ban tls https hsts ssl letsencrypt">
+            <span class="adm-nav-ico">🛡️</span>
+            <span class="adm-nav-lbl" data-i18n="tab_security">Sécurité &amp; Firewall</span>
             <span class="adm-nav-dot adm-dot-security"></span>
           </button>
-          <button type="button" class="admin-tab-btn" data-atab="firewall" data-kw="firewall pare-feu iptables ports regles rules reseau interfaces">
-            <span class="adm-nav-ico">🔥</span>
-            <span class="adm-nav-lbl" data-i18n="tab_firewall">Firewall</span>
-            <span class="adm-nav-dot adm-dot-firewall"></span>
-          </button>
-          <button type="button" class="admin-tab-btn" data-atab="vpn" data-kw="vpn wireguard wg0 tunnel peers qr distant remote">
+          <button type="button" class="admin-tab-btn" data-atab="vpn" data-kw="vpn wireguard wg0 quickconnect webdav lecteur drive https tunnel peers qr distant remote">
             <span class="adm-nav-ico">🔒</span>
-            <span class="adm-nav-lbl" data-i18n="tab_vpn">VPN WireGuard</span>
+            <span class="adm-nav-lbl" data-i18n="tab_vpn">VPN &amp; WebDAV</span>
             <span class="adm-nav-dot adm-dot-vpn"></span>
           </button>
         </div>
@@ -1327,7 +1322,7 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
             <span class="adm-nav-lbl" data-i18n="tab_firefox">Firefox</span>
             <span class="adm-nav-dot adm-dot-firefox"></span>
           </button>
-          <button type="button" class="admin-tab-btn" data-atab="monitoring" data-kw="monitoring cpu ram swap uptime smb sessions reseau logs journaux audit">
+          <button type="button" class="admin-tab-btn" data-atab="monitoring" data-kw="monitoring cpu ram swap uptime smb sessions reseau logs journaux audit fail2ban jails ban ip auth">
             <span class="adm-nav-ico">📈</span>
             <span class="adm-nav-lbl" data-i18n="tab_monitoring">Monitoring</span>
           </button>

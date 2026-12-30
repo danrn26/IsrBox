@@ -62,16 +62,12 @@ function admGetTabMeta(tab) {
       sub: fwTri('Run snapshots, restore files/users and configure automatic schedules.', 'Créez des instantanés, restaurez des comptes/partages et planifiez les sauvegardes.', 'Crea instantáneas, restaura archivos/usuarios y programa copias automáticas.')
     },
     security: {
-      ico: '🔐', catKey: 'adm_cat_network',
-      sub: fwTri('Two-factor authentication, TLS/HSTS, Fail2ban protection and HTTPS WebDAV.', 'Double authentification (2FA), TLS/HSTS, Fail2ban et serveur WebDAV HTTPS.', 'Autenticación 2FA, TLS/HSTS, protección Fail2ban y servidor WebDAV HTTPS.')
-    },
-    firewall: {
-      ico: '🔥', catKey: 'adm_cat_network',
-      sub: fwTri('Manage inbound/outbound iptables rules, presets and network interfaces.', 'Gérez les règles pare-feu entrantes/sortantes, profils et cartes réseau.', 'Gestiona reglas de cortafuegos, perfiles e interfaces de red.')
+      ico: '🛡️', catKey: 'adm_cat_network',
+      sub: fwTri('Firewall rules, LAN / Internet mode, 2FA, TLS/HSTS, Let\'s Encrypt SSL and Fail2ban policy.', 'Pare-feu iptables, mode LAN / Internet, 2FA, TLS/HSTS, SSL Let\'s Encrypt et réglages Fail2ban.', 'Cortafuegos iptables, modo LAN / Internet, 2FA, TLS/HSTS, SSL Let\'s Encrypt y reglas Fail2ban.')
     },
     vpn: {
       ico: '🔒', catKey: 'adm_cat_network',
-      sub: fwTri('Configure the WireGuard VPN server, client keys and QR profiles.', 'Configurez le serveur VPN WireGuard, les clés clients et profils QR.', 'Configura el servidor VPN WireGuard, claves de clientes y códigos QR.')
+      sub: fwTri('QuickConnect remote access, WireGuard VPN tunnels and HTTPS WebDAV network drive.', 'Accès distant QuickConnect, VPN WireGuard et serveur WebDAV HTTPS (lecteur réseau).', 'Acceso remoto QuickConnect, VPN WireGuard y servidor WebDAV HTTPS (unidad de red).')
     },
     office: {
       ico: '📊', catKey: 'adm_cat_apps',
@@ -83,21 +79,35 @@ function admGetTabMeta(tab) {
     },
     monitoring: {
       ico: '📈', catKey: 'adm_cat_apps',
-      sub: fwTri('Live CPU, RAM, SMB sessions, network traffic and audit trail.', 'CPU, RAM, sessions SMB actives, trafic réseau et journal d\'audit en direct.', 'CPU, RAM, sesiones SMB activas, tráfico de red y registro de auditoría en vivo.')
+      sub: fwTri('Live CPU, RAM, SMB sessions, network traffic, Fail2ban jails and audit trail.', 'CPU, RAM, sessions SMB actives, trafic réseau, jails Fail2ban et journal d\'audit en direct.', 'CPU, RAM, sesiones SMB activas, tráfico de red, jails Fail2ban y registro de auditoría en vivo.')
     },
   };
   return map[tab] || map.overview;
 }
 
-function admNavTo(tab) {
+function _admNormalizeRoute(tab, subTab = null) {
+  let tName = tab || 'overview';
+  let sub = subTab || null;
+  if (tName === 'firewall') {
+    tName = 'security';
+    if (!sub) sub = 'firewall';
+  }
+  return { tab: tName, subTab: sub };
+}
+
+function admNavTo(tab, subTab = null) {
+  const norm = _admNormalizeRoute(tab, subTab);
   for (const m of windowsRegistry.values()) {
     if (m.type === 'admin') {
-      m.adminActiveTab = tab || 'overview';
+      m.adminActiveTab = norm.tab;
+      if (norm.tab === 'security' && norm.subTab) m.secSubTab = norm.subTab;
+      if (norm.tab === 'vpn' && norm.subTab) m.vpnSubTab = norm.subTab;
+      if (norm.tab === 'monitoring' && norm.subTab) m.monSubTab = norm.subTab;
       renderAdminHub(m);
       return;
     }
   }
-  if (typeof openAdminWindow === 'function') openAdminWindow(tab || 'overview');
+  if (typeof openAdminWindow === 'function') openAdminWindow(norm.tab, norm.subTab);
 }
 window.admNavTo = admNavTo;
 
@@ -119,10 +129,14 @@ function syncAdminSidebarBadges(b, d) {
 
   const fwIn = d.firewall?.chains?.INPUT;
   const fwPolicy = String(fwIn?.policy || d.firewall?.policy || '').toUpperCase();
-  setDot('.adm-dot-firewall', fwPolicy === 'DROP' ? 'on' : (fwPolicy ? 'off' : ''));
+  const sec = d.security || {};
+  const f2bOn = !!(sec.settings?.fail2ban_enabled || sec.fail2ban?.active);
+  setDot('.adm-dot-security', (fwPolicy === 'DROP' || f2bOn) ? 'on' : ((sec.settings || fwPolicy) ? 'warn' : ''));
 
   const wgAct = !!(d.wireguard?.active || d.services?.wg);
-  setDot('.adm-dot-vpn', d.wireguard ? (wgAct ? 'on' : 'off') : '');
+  const qcAct = !!(d.quickconnect?.hub?.active || d.quickconnect?.client?.online);
+  const wdOn = !!(d.webdav?.active || d.webdav?.enabled);
+  setDot('.adm-dot-vpn', (wgAct || qcAct || wdOn) ? 'on' : ((d.wireguard || d.webdav) ? 'off' : ''));
 
   const off = d.office || {};
   setDot('.adm-dot-office', off.ready ? 'on' : (off.enabled ? 'warn' : (off.installed ? 'off' : '')));
@@ -130,11 +144,6 @@ function syncAdminSidebarBadges(b, d) {
   const ff = d.firefox || {};
   const ffEn = ff.limits ? (ff.limits.enabled !== false) : null;
   setDot('.adm-dot-firefox', ffEn === null ? '' : (ffEn ? 'on' : 'off'));
-
-  const sec = d.security || {};
-  const f2bOn = !!(sec.settings?.fail2ban_enabled || sec.fail2ban?.active);
-  const wdOn = !!(d.webdav?.active || d.webdav?.enabled);
-  setDot('.adm-dot-security', (f2bOn || wdOn) ? 'on' : (sec.settings ? 'warn' : ''));
 }
 
 function renderOverviewAdminTab(d) {
@@ -166,8 +175,8 @@ function renderOverviewAdminTab(d) {
   const tfaCount = (sec.users_2fa || []).filter(u => u.enabled).length;
   const lastBkp = backups[0]?.name || fwTri('None yet', 'Aucune', 'Ninguna');
 
-  const svcCard = (tab, ico, name, pillCls, pillTxt, desc) => `
-    <button type="button" class="adm-svc-card" onclick="admNavTo('${tab}')">
+  const svcCard = (tab, ico, name, pillCls, pillTxt, desc, subTab = '') => `
+    <button type="button" class="adm-svc-card" onclick="admNavTo('${tab}'${subTab ? `,'${subTab}'` : ''})">
       <div class="adm-svc-top">
         <span class="adm-svc-name"><span>${ico}</span>${escHtml(name)}</span>
         <span class="sec-pill ${pillCls}">${escHtml(pillTxt)}</span>
@@ -219,22 +228,22 @@ function renderOverviewAdminTab(d) {
             const net = d.network || {};
             const isWan = (net.mode === 'internet');
             const wp = net.web_port || (d.firewall && d.firewall.detected_ports ? d.firewall.detected_ports.web : 8088);
-            return `<button type="button" class="sec-pill ${isWan ? 'ok' : ''}" style="cursor:pointer;border:1px solid var(--win-border)" onclick="admNavTo('security')" title="${escHtml(fwTri('Switch LAN / Internet mode', 'Basculer le mode LAN / Internet', 'Cambiar modo LAN / Internet'))}">${isWan ? '🌍 INTERNET' : '🏠 LAN'} · :${escHtml(String(wp))}</button>`;
+            return `<button type="button" class="sec-pill ${isWan ? 'ok' : ''}" style="cursor:pointer;border:1px solid var(--win-border)" onclick="admNavTo('security','policy')" title="${escHtml(fwTri('Switch LAN / Internet mode', 'Basculer le mode LAN / Internet', 'Cambiar modo LAN / Internet'))}">${isWan ? '🌍 INTERNET' : '🏠 LAN'} · :${escHtml(String(wp))}</button>`;
           })()}
           <span class="sec-pill ${smbOn ? 'ok' : 'err'}">SMB: ${smbOn ? 'OK' : 'OFF'}</span>
         </div>
       </div>
       <div class="adm-ov-services" style="margin-bottom:0">
         ${svcCard('monitoring', '📁', 'Samba (SMB)', smbOn ? 'ok' : 'err', smbOn ? fwTri('Active', 'Actif', 'Activo') : 'OFF',
-          `${smbSessions} ${fwTri('active SMB session(s)', 'session(s) SMB active(s)', 'sesión(es) SMB activa(s)')}`)}
-        ${svcCard('security', '🌐', 'WebDAV HTTPS', wdOn ? 'ok' : 'warn', wdOn ? fwTri('Active', 'Actif', 'Activo') : fwTri('Disabled', 'Désactivé', 'Desactivado'),
-          fwTri('Network drive over HTTPS & App Passwords', 'Lecteur réseau HTTPS & mots de passe d\'application', 'Unidad de red HTTPS y contraseñas de aplicación'))}
+          `${smbSessions} ${fwTri('active SMB session(s)', 'session(s) SMB active(s)', 'sesión(es) SMB activa(s)')}`, 'network')}
+        ${svcCard('vpn', '🌐', 'WebDAV HTTPS', wdOn ? 'ok' : 'warn', wdOn ? fwTri('Active', 'Actif', 'Activo') : fwTri('Disabled', 'Désactivé', 'Desactivado'),
+          fwTri('Network drive over HTTPS & App Passwords', 'Lecteur réseau HTTPS & mots de passe d\'application', 'Unidad de red HTTPS y contraseñas de aplicación'), 'webdav')}
         ${svcCard('office', '📊', 'IsrBox Office', off.ready ? 'ok' : (off.installed ? 'warn' : ''), off.ready ? fwTri('Ready', 'Actif', 'Activo') : (off.installed ? fwTri('Stopped', 'Arrêté', 'Detenido') : fwTri('Not installed', 'Non installé', 'No instalado')),
           fwTri('Collabora Online (DOCX, XLSX, PPTX)', 'Collabora Online (DOCX, XLSX, PPTX)', 'Collabora Online (DOCX, XLSX, PPTX)'))}
         ${svcCard('firefox', '🦊', 'Firefox', (ff.installed === false) ? '' : (ffEn ? 'ok' : 'err'), (ff.installed === false) ? fwTri('Not installed', 'Non installé', 'No instalado') : (ffEn ? `${ffLive} ${fwTri('active', 'actif(s)', 'activo(s)')}` : fwTri('Disabled', 'Désactivé', 'Desactivado')),
           fwTri('Isolated remote browser & usage limits', 'Navigateur distant isolé & quotas', 'Navegador remoto aislado y cuotas'))}
-        ${svcCard('firewall', '🔥', 'Firewall', fwOn ? 'ok' : 'err', fwOn ? fwTri('Protected', 'Protégé', 'Protegido') : fwTri('Open', 'Ouvert', 'Abierto'),
-          `${fwCount} ${fwTri('active rule(s) · INPUT =', 'règle(s) active(s) · INPUT =', 'regla(s) activa(s) · INPUT =')} ${fwPolicy}`)}
+        ${svcCard('security', '🔥', 'Firewall', fwOn ? 'ok' : 'err', fwOn ? fwTri('Protected', 'Protégé', 'Protegido') : fwTri('Open', 'Ouvert', 'Abierto'),
+          `${fwCount} ${fwTri('active rule(s) · INPUT =', 'règle(s) active(s) · INPUT =', 'regla(s) activa(s) · INPUT =')} ${fwPolicy}`, 'firewall')}
         ${(() => {
           const qc = d.quickconnect || {};
           const qcCl = qc.client || {};
@@ -246,10 +255,10 @@ function renderOverviewAdminTab(d) {
                 : (wgOn ? fwTri('Active', 'Actif', 'Activo') : 'OFF'));
           const anyOn = wgOn || qcHub.active || qcCl.online;
           return svcCard('vpn', '⚡', 'QuickConnect & VPN', anyOn ? 'ok' : 'warn', tag,
-            qcCl.public_url ? qcCl.public_url : (qcHub.active ? `*.${qcHub.base_domain} · ${(qcHub.clients || []).length} box` : `${wgPeers} WireGuard · QuickConnect`));
+            qcCl.public_url ? qcCl.public_url : (qcHub.active ? `*.${qcHub.base_domain} · ${(qcHub.clients || []).length} box` : `${wgPeers} WireGuard · QuickConnect`), 'quickconnect');
         })()}
         ${svcCard('security', '🛡️', 'Fail2ban & 2FA', f2bOn ? 'ok' : 'warn', f2bOn ? 'Fail2ban ON' : 'Fail2ban OFF',
-          `${tfaCount} ${fwTri('user(s) protected by 2FA', 'compte(s) protégé(s) par 2FA', 'usuario(s) protegidos con 2FA')}`)}
+          `${tfaCount} ${fwTri('user(s) protected by 2FA', 'compte(s) protégé(s) par 2FA', 'usuario(s) protegidos con 2FA')}`, 'policy')}
         ${svcCard('backups', '💾', t('tab_backups'), backups.length ? 'ok' : 'warn', `${backups.length} snap.`,
           `${fwTri('Latest:', 'Dernière :', 'Última:')} ${lastBkp}`)}
       </div>
@@ -303,15 +312,15 @@ function renderOverviewAdminTab(d) {
             <button type="submit" class="adm-quick-btn">💾 ${escHtml(t('btn_bkp_now'))}</button>
           </form>
           <button type="button" class="adm-quick-btn" onclick="admNavTo('disk')">💿 ${escHtml(t('tab_disk'))}</button>
-          <button type="button" class="adm-quick-btn" onclick="admNavTo('firewall')">🔥 ${escHtml(t('tab_firewall'))}</button>
-          <button type="button" class="adm-quick-btn" onclick="admNavTo('security')">🌍 ${escHtml(fwTri('LAN / Internet', 'Mode LAN / Internet', 'Modo LAN / Internet'))}</button>
+          <button type="button" class="adm-quick-btn" onclick="admNavTo('security','firewall')">🔥 ${escHtml(t('tab_firewall'))}</button>
+          <button type="button" class="adm-quick-btn" onclick="admNavTo('security','policy')">🌍 ${escHtml(fwTri('LAN / Internet', 'Mode LAN / Internet', 'Modo LAN / Internet'))}</button>
         </div>
       </div>
 
       <div class="sec-card">
         <div class="sec-card-head">
           <h3>📜 ${escHtml(fwTri('Recent Activity', 'Activité récente', 'Actividad reciente'))}</h3>
-          <button type="button" class="btn-win sec" style="padding:4px 9px;font-size:.75rem" onclick="admNavTo('monitoring')">${escHtml(fwTri('Full log →', 'Tout voir →', 'Ver todo →'))}</button>
+          <button type="button" class="btn-win sec" style="padding:4px 9px;font-size:.75rem" onclick="admNavTo('monitoring','audit')">${escHtml(fwTri('Full log →', 'Tout voir →', 'Ver todo →'))}</button>
         </div>
         <table class="win-table" style="margin:0">
           <tbody>${logRows}</tbody>
@@ -320,8 +329,9 @@ function renderOverviewAdminTab(d) {
     </div>`;
 }
 
-function openAdminWindow(initialTab = 'overview') {
+function openAdminWindow(initialTab = 'overview', subTab = null) {
   if (!IS_ADMIN) return;
+  const norm = _admNormalizeRoute(initialTab, subTab);
   const meta = createOSWindow({
     title: t('desk_admin'),
     icon: '🛡️',
@@ -333,7 +343,10 @@ function openAdminWindow(initialTab = 'overview') {
   if (!meta.bodyEl.hasChildNodes()) {
     const tpl = document.getElementById('tpl-admin-hub');
     if (tpl) meta.bodyEl.appendChild(tpl.content.cloneNode(true));
-    meta.adminActiveTab = initialTab || 'overview';
+    meta.adminActiveTab = norm.tab;
+    if (norm.tab === 'security' && norm.subTab) meta.secSubTab = norm.subTab;
+    if (norm.tab === 'vpn' && norm.subTab) meta.vpnSubTab = norm.subTab;
+    if (norm.tab === 'monitoring' && norm.subTab) meta.monSubTab = norm.subTab;
     meta._stopMonPoll = () => {
       if (meta._monPollTimer) {
         clearInterval(meta._monPollTimer);
@@ -377,7 +390,10 @@ function openAdminWindow(initialTab = 'overview') {
     meta.bodyEl.querySelector('.admin-do-upd-btn').onclick = () => runAppUpdate(meta);
     checkAppUpdate(meta, true);
   } else if (initialTab) {
-    meta.adminActiveTab = initialTab;
+    meta.adminActiveTab = norm.tab;
+    if (norm.tab === 'security' && norm.subTab) meta.secSubTab = norm.subTab;
+    if (norm.tab === 'vpn' && norm.subTab) meta.vpnSubTab = norm.subTab;
+    if (norm.tab === 'monitoring' && norm.subTab) meta.monSubTab = norm.subTab;
   }
   applyTranslations(meta.el);
   renderAdminHub(meta);
@@ -389,6 +405,10 @@ function openAdminWindow(initialTab = 'overview') {
 
 function renderAdminHub(meta, opts = {}) {
   const b = meta.bodyEl;
+  if (meta.adminActiveTab === 'firewall') {
+    meta.adminActiveTab = 'security';
+    if (!meta.secSubTab) meta.secSubTab = 'firewall';
+  }
   const tab = meta.adminActiveTab || 'overview';
   const preservePoll = !!(opts && opts.preservePoll);
   if (!preservePoll) {
@@ -835,19 +855,26 @@ function renderAdminHub(meta, opts = {}) {
     const qc = d.quickconnect || { hub: {}, client: {} };
     const qcHub = qc.hub || {};
     const qcCl = qc.client || {};
-    const vpnSub = (meta.vpnSubTab === 'wg') ? 'wg' : 'quickconnect';
+    const wd = d.webdav || {};
+    const wdRunning = !!(wd.enabled && wd.active);
+    const vpnSub = ['quickconnect', 'wg', 'webdav'].includes(meta.vpnSubTab) ? meta.vpnSubTab : 'quickconnect';
     const subTabsHtml = `
-      <div class="m-pills" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
-        <button type="button" class="btn-win ${vpnSub === 'quickconnect' ? '' : 'sec'}" onclick="admSwitchVpnSubTab('quickconnect')">
-          ⚡ QuickConnect ${(qcHub.active || qcCl.online) ? '<span class="sec-pill ok" style="margin-left:4px">ON</span>' : ''}
+      <div class="adm-subtabs">
+        <button type="button" class="adm-subtab-btn ${vpnSub === 'quickconnect' ? 'active' : ''}" onclick="admSwitchVpnSubTab('quickconnect')">
+          ⚡ QuickConnect ${(qcHub.active || qcCl.online) ? '<span class="sec-pill ok">ON</span>' : ''}
         </button>
-        <button type="button" class="btn-win ${vpnSub === 'wg' ? '' : 'sec'}" onclick="admSwitchVpnSubTab('wg')">
-          🔒 WireGuard VPN ${wg.active ? '<span class="sec-pill ok" style="margin-left:4px">ON</span>' : ''}
+        <button type="button" class="adm-subtab-btn ${vpnSub === 'wg' ? 'active' : ''}" onclick="admSwitchVpnSubTab('wg')">
+          🔒 WireGuard VPN ${wg.active ? '<span class="sec-pill ok">ON</span>' : ''}
+        </button>
+        <button type="button" class="adm-subtab-btn ${vpnSub === 'webdav' ? 'active' : ''}" onclick="admSwitchVpnSubTab('webdav')">
+          🌐 WebDAV HTTPS ${wdRunning ? '<span class="sec-pill ok">ON</span>' : (wd.enabled ? '<span class="sec-pill warn">!</span>' : '')}
         </button>
       </div>`;
 
     if (vpnSub === 'quickconnect') {
       box.innerHTML = subTabsHtml + renderQuickConnectSubTab(d);
+    } else if (vpnSub === 'webdav') {
+      box.innerHTML = subTabsHtml + renderWebdavSubTab(d);
     } else {
       box.innerHTML = subTabsHtml + `
       <div class="sec-fw-banner ${wg.active ? 'is-on' : 'is-off'}">
@@ -914,12 +941,6 @@ function renderAdminHub(meta, opts = {}) {
         </table>
       </div>`;
     }
-  } else if (tab === 'firewall') {
-    if (!d.firewall && typeof refreshAdminStatus === 'function' && !meta._fwFetchedOnce) {
-      meta._fwFetchedOnce = true;
-      refreshAdminStatus(meta, { silent: true });
-    }
-    if (box) box.innerHTML = renderFirewallTab(d);
   } else if (tab === 'firefox') {
     if (!d.firefox && typeof refreshAdminStatus === 'function' && !meta._ffFetchedOnce) {
       meta._ffFetchedOnce = true;
@@ -933,12 +954,20 @@ function renderAdminHub(meta, opts = {}) {
     }
     if (box) box.innerHTML = renderOfficeAdminTab(d);
   } else if (tab === 'security') {
-    if (!d.security && typeof refreshAdminStatus === 'function' && !meta._secFetchedOnce) {
+    if ((!d.security || !d.firewall) && typeof refreshAdminStatus === 'function' && !meta._secFetchedOnce) {
       meta._secFetchedOnce = true;
       refreshAdminStatus(meta, { silent: true });
     }
-    if (box) box.innerHTML = renderSecurityAdminTab(d);
+    if (box) box.innerHTML = renderSecurityAdminTab(d, meta);
   } else if (tab === 'monitoring') {
+    if (!d.security && typeof refreshAdminStatus === 'function' && !meta._monSecFetchedOnce) {
+      meta._monSecFetchedOnce = true;
+      refreshAdminStatus(meta, { silent: true });
+    }
+    const prevFailsDet = box ? box.querySelector('#mon-f2b-fails-det') : null;
+    const keepFailsOpen = preservePoll && prevFailsDet ? prevFailsDet.open : null;
+    const monSub = ['all', 'network', 'fail2ban', 'audit'].includes(meta.monSubTab) ? meta.monSubTab : 'all';
+
     const logRows = logs.map(l => `<tr>
       <td><small style="color:var(--win-muted)">${escHtml(l.dt)}</small></td>
       <td><span class="tag">${escHtml(l.action)}</span></td>
@@ -949,6 +978,9 @@ function renderAdminHub(meta, opts = {}) {
     const cpuPct = parseFloat(mon.cpu_pct || 0);
     const ramPct = parseFloat(mon.ram_pct || 0);
     const swapPct = parseFloat(mon.swap_pct || 0);
+    const f2b = (d.security && d.security.fail2ban) || {};
+    const totalBanned = (f2b.jails || []).reduce((acc, j) => acc + Number(j.currently_banned || 0), 0);
+
     const sessRows = (mon.sessions || []).map(s => `<tr>
       <td><code>${escHtml(s.pid)}</code></td>
       <td><strong>${escHtml(s.user)}</strong> <small style="color:var(--win-muted)">(${escHtml(s.group)})</small></td>
@@ -962,6 +994,75 @@ function renderAdminHub(meta, opts = {}) {
       <td>${escHtml(sh.machine)}</td>
       <td><small style="color:var(--win-muted)">${escHtml(sh.connected)}</small></td>
     </tr>`).join('') || `<tr><td colspan="4" style="text-align:center;color:var(--win-muted)">${escHtml(t('mon_no_sess'))}</td></tr>`;
+
+    const monSubBar = `
+      <div class="adm-subtabs">
+        <button type="button" class="adm-subtab-btn ${monSub === 'all' ? 'active' : ''}" onclick="admSwitchMonSubTab('all')">
+          📋 ${escHtml(fwTri('All', 'Vue complète', 'Vista completa'))}
+        </button>
+        <button type="button" class="adm-subtab-btn ${monSub === 'network' ? 'active' : ''}" onclick="admSwitchMonSubTab('network')">
+          📡 ${escHtml(fwTri('SMB & Network', 'SMB & Réseau', 'SMB y Red'))}
+          <span class="sec-pill">${(mon.sessions || []).length}</span>
+        </button>
+        <button type="button" class="adm-subtab-btn ${monSub === 'fail2ban' ? 'active' : ''}" onclick="admSwitchMonSubTab('fail2ban')">
+          🛡️ Fail2ban
+          <span class="sec-pill ${totalBanned > 0 ? 'err' : (f2b.active ? 'ok' : '')}">${totalBanned}</span>
+        </button>
+        <button type="button" class="adm-subtab-btn ${monSub === 'audit' ? 'active' : ''}" onclick="admSwitchMonSubTab('audit')">
+          📜 ${escHtml(fwTri('Audit Log', 'Journal d\'audit', 'Auditoría'))}
+        </button>
+      </div>`;
+
+    const netSectionsHtml = `
+      <div class="card">
+        <div class="card-header"><h2>📡 ${escHtml(t('mon_smb_h'))}</h2></div>
+        <table class="win-table">
+          <colgroup><col style="width:14%"><col style="width:28%"><col style="width:36%"><col style="width:22%"></colgroup>
+          <thead><tr><th>PID</th><th>${escHtml(t('th_account'))}</th><th>Machine / IP</th><th>Protocole</th></tr></thead>
+          <tbody>${sessRows}</tbody>
+        </table>
+      </div>
+      <div class="card">
+        <div class="card-header"><h2>📂 ${escHtml(t('mon_shares_h'))}</h2></div>
+        <table class="win-table">
+          <colgroup><col style="width:24%"><col style="width:14%"><col style="width:30%"><col style="width:32%"></colgroup>
+          <thead><tr><th>${escHtml(t('btn_share'))}</th><th>PID</th><th>Machine / IP</th><th>Date</th></tr></thead>
+          <tbody>${shareRows}</tbody>
+        </table>
+      </div>
+      <div class="card">
+        <div class="card-header"><h2>🌐 ${escHtml(t('mon_net_h'))}</h2></div>
+        <table class="win-table" style="table-layout:fixed;width:100%;margin-bottom:14px">
+          <colgroup><col style="width:40%"><col style="width:30%"><col style="width:30%"></colgroup>
+          <thead><tr><th>Interface</th><th>RX</th><th>TX</th></tr></thead>
+          <tbody>${(((mon && mon.network && mon.network.interfaces) || []).length
+            ? (mon.network.interfaces).map(it => `<tr><td><strong>${escHtml(it.iface || '')}</strong></td><td style="white-space:nowrap">${escHtml(smFmtNetBytes(it.rx_bytes))}</td><td style="white-space:nowrap">${escHtml(smFmtNetBytes(it.tx_bytes))}</td></tr>`).join('')
+            : `<tr><td colspan="3" class="muted">${escHtml(t('mon_no_iface'))}</td></tr>`)}</tbody>
+        </table>
+        <table class="win-table" style="table-layout:fixed;width:100%">
+          <colgroup><col style="width:14%"><col style="width:20%"><col style="width:15%"><col style="width:16%"><col style="width:17%"><col style="width:9%"><col style="width:9%"></colgroup>
+          <thead><tr><th>${escHtml(t('mon_user'))}</th><th>Peer</th><th>AllowedIPs</th><th>Endpoint</th><th>Handshake</th><th>RX</th><th>TX</th></tr></thead>
+          <tbody>${(((mon && mon.network && mon.network.peers) || []).length
+            ? (mon.network.peers).map(pr => {
+                const hs = pr.latest_handshake ? escHtml(new Date(Number(pr.latest_handshake) * 1000).toLocaleString()) : '—';
+                const pk = escHtml(((pr.public_key || '').slice(0, 12)) + ((pr.public_key || '').length > 12 ? '…' : ''));
+                return `<tr><td><strong>${escHtml(pr.username || '—')}</strong></td><td><code>${pk}</code></td><td>${escHtml(pr.allowed_ips || '')}</td><td>${escHtml(pr.endpoint || '')}</td><td>${hs}</td><td style="white-space:nowrap">${escHtml(smFmtNetBytes(pr.rx_bytes))}</td><td style="white-space:nowrap">${escHtml(smFmtNetBytes(pr.tx_bytes))}</td></tr>`;
+              }).join('')
+            : `<tr><td colspan="7" class="muted">${escHtml(t('mon_no_wg'))}</td></tr>`)}</tbody>
+        </table>
+      </div>`;
+
+    const fail2banSectionHtml = renderFail2banMonitorCard(d, keepFailsOpen);
+
+    const auditSectionHtml = `
+      <div class="card">
+        <div class="card-header"><h2>📜 ${escHtml(t('adm_log_h'))}</h2></div>
+        <table class="win-table">
+          <colgroup><col style="width:18%"><col style="width:18%"><col style="width:22%"><col style="width:42%"></colgroup>
+          <thead><tr><th>Date</th><th>Action</th><th>${escHtml(t('th_target'))}</th><th>${escHtml(t('th_details'))}</th></tr></thead>
+          <tbody>${logRows}</tbody>
+        </table>
+      </div>`;
 
     box.innerHTML = `
       <div class="kpi-grid">
@@ -984,54 +1085,14 @@ function renderAdminHub(meta, opts = {}) {
         <div class="kpi">
           <span>Uptime</span>
           <strong>${escHtml(mon.uptime || '—')}</strong>
-          <small style="color:var(--win-muted)">SMB: ${(mon.sessions || []).length} session(s)</small>
+          <small style="color:var(--win-muted)">SMB: ${(mon.sessions || []).length} · Fail2ban: ${totalBanned} ban</small>
         </div>
       </div>
-      <div class="card">
-        <div class="card-header"><h2>📡 ${escHtml(t('mon_smb_h'))}</h2></div>
-        <table class="win-table">
-          <colgroup><col style="width:14%"><col style="width:28%"><col style="width:36%"><col style="width:22%"></colgroup>
-          <thead><tr><th>PID</th><th>${escHtml(t('th_account'))}</th><th>Machine / IP</th><th>Protocole</th></tr></thead>
-          <tbody>${sessRows}</tbody>
-        </table>
-      </div>
-      <div class="card">
-        <div class="card-header"><h2>📂 ${escHtml(t('mon_shares_h'))}</h2></div>
-        <table class="win-table">
-          <colgroup><col style="width:24%"><col style="width:14%"><col style="width:30%"><col style="width:32%"></colgroup>
-          <thead><tr><th>${escHtml(t('btn_share'))}</th><th>PID</th><th>Machine / IP</th><th>Date</th></tr></thead>
-          <tbody>${shareRows}</tbody>
-        </table>
-      </div>
-      <div class="card">
-    <div class="card-header"><h2>🌐 ${escHtml(t('mon_net_h'))}</h2></div>
-    <table class="win-table" style="table-layout:fixed;width:100%;margin-bottom:14px">
-      <colgroup><col style="width:40%"><col style="width:30%"><col style="width:30%"></colgroup>
-      <thead><tr><th>Interface</th><th>RX</th><th>TX</th></tr></thead>
-      <tbody>${(((mon && mon.network && mon.network.interfaces) || []).length
-        ? (mon.network.interfaces).map(it => `<tr><td><strong>${escHtml(it.iface || '')}</strong></td><td style="white-space:nowrap">${escHtml(smFmtNetBytes(it.rx_bytes))}</td><td style="white-space:nowrap">${escHtml(smFmtNetBytes(it.tx_bytes))}</td></tr>`).join('')
-        : `<tr><td colspan="3" class="muted">${escHtml(t('mon_no_iface'))}</td></tr>`)}</tbody>
-    </table>
-    <table class="win-table" style="table-layout:fixed;width:100%">
-      <colgroup><col style="width:14%"><col style="width:20%"><col style="width:15%"><col style="width:16%"><col style="width:17%"><col style="width:9%"><col style="width:9%"></colgroup>
-      <thead><tr><th>${escHtml(t('mon_user'))}</th><th>Peer</th><th>AllowedIPs</th><th>Endpoint</th><th>Handshake</th><th>RX</th><th>TX</th></tr></thead>
-      <tbody>${(((mon && mon.network && mon.network.peers) || []).length
-        ? (mon.network.peers).map(pr => {
-            const hs = pr.latest_handshake ? escHtml(new Date(Number(pr.latest_handshake) * 1000).toLocaleString()) : '—';
-            const pk = escHtml(((pr.public_key || '').slice(0, 12)) + ((pr.public_key || '').length > 12 ? '…' : ''));
-            return `<tr><td><strong>${escHtml(pr.username || '—')}</strong></td><td><code>${pk}</code></td><td>${escHtml(pr.allowed_ips || '')}</td><td>${escHtml(pr.endpoint || '')}</td><td>${hs}</td><td style="white-space:nowrap">${escHtml(smFmtNetBytes(pr.rx_bytes))}</td><td style="white-space:nowrap">${escHtml(smFmtNetBytes(pr.tx_bytes))}</td></tr>`;
-          }).join('')
-        : `<tr><td colspan="7" class="muted">${escHtml(t('mon_no_wg'))}</td></tr>`)}</tbody>
-    </table>
-  </div>
-      <div class="card">
-        <div class="card-header"><h2>${escHtml(t('adm_log_h'))}</h2></div>
-        <table class="win-table">
-          <colgroup><col style="width:18%"><col style="width:18%"><col style="width:22%"><col style="width:42%"></colgroup>
-          <thead><tr><th>Date</th><th>Action</th><th>${escHtml(t('th_target'))}</th><th>${escHtml(t('th_details'))}</th></tr></thead>
-          <tbody>${logRows}</tbody>
-        </table>
-      </div>`;
+      ${monSubBar}
+      ${monSub === 'all' ? (fail2banSectionHtml + netSectionsHtml + auditSectionHtml) : ''}
+      ${monSub === 'fail2ban' ? fail2banSectionHtml : ''}
+      ${monSub === 'network' ? netSectionsHtml : ''}
+      ${monSub === 'audit' ? auditSectionHtml : ''}`;
   }
 }
 
@@ -2070,15 +2131,24 @@ function secAdmHardenNow(hsts) {
 }
 
 function secAdmOpenFirewallTab() {
-  for (const m of windowsRegistry.values()) {
-    if (m.type === 'admin') {
-      m.adminActiveTab = 'firewall';
-      renderAdminHub(m);
-      return;
-    }
-  }
-  if (typeof openAdminWindow === 'function') openAdminWindow('firewall');
+  admNavTo('security', 'firewall');
 }
+
+function admSwitchSecSubTab(subTab) {
+  const meta = Array.from(windowsRegistry.values()).find(m => m.type === 'admin');
+  if (!meta) return;
+  meta.secSubTab = (subTab === 'firewall') ? 'firewall' : 'policy';
+  renderAdminHub(meta);
+}
+window.admSwitchSecSubTab = admSwitchSecSubTab;
+
+function admSwitchMonSubTab(subTab) {
+  const meta = Array.from(windowsRegistry.values()).find(m => m.type === 'admin');
+  if (!meta) return;
+  meta.monSubTab = ['all', 'network', 'fail2ban', 'audit'].includes(subTab) ? subTab : 'all';
+  renderAdminHub(meta);
+}
+window.admSwitchMonSubTab = admSwitchMonSubTab;
 
 function secAdmToggleFirewall(currentlyActive) {
   if (currentlyActive) {
@@ -2144,7 +2214,146 @@ function secAdmSwitchNetworkMode(e, formEl) {
   handleAdminForm(e, formEl);
 }
 
-function renderSecurityAdminTab(d) {
+function secBuildToggleRow(name, checked, title, sub = '') {
+  return `
+    <label class="sec-toggle-row">
+      <div class="sec-toggle-info">
+        <span class="sec-toggle-title">${escHtml(title)}</span>
+        ${sub ? `<span class="sec-toggle-sub">${escHtml(sub)}</span>` : ''}
+      </div>
+      <span class="sec-switch">
+        <input type="checkbox" name="${escHtml(name)}" value="1" ${checked ? 'checked' : ''}>
+        <span class="sec-switch-slider"></span>
+      </span>
+    </label>`;
+}
+
+function renderWebdavSubTab(d) {
+  const wd = (d && d.webdav) || {};
+  const wdUrl = `${window.location.origin}${wd.url_path || '/webdav/'}`;
+  const wdRunning = !!(wd.enabled && wd.active);
+  return `
+    <div class="sec-fw-banner ${wdRunning ? 'is-on' : 'is-off'}">
+      <div class="sec-fw-left">
+        <div class="sec-fw-icon">🌐</div>
+        <div>
+          <div class="sec-fw-title-row">
+            <h3>${escHtml(fwTri('WebDAV Server (HTTPS Network Drive)', 'Serveur WebDAV (Lecteur réseau HTTPS)', 'Servidor WebDAV (Unidad de red HTTPS)'))}</h3>
+            <span class="sec-pill ${wdRunning ? 'ok' : (wd.enabled ? 'warn' : 'err')}">
+              ${wdRunning
+                ? '● ' + escHtml(fwTri('Running', 'Actif', 'Activo'))
+                : (wd.enabled ? '⏳ ' + escHtml(fwTri('Enabled (Stopped)', 'Activé (Arrêté)', 'Activado (Detenido)')) : '● ' + escHtml(fwTri('Disabled', 'Désactivé', 'Desactivado')))}
+            </span>
+            ${wd.read_only ? `<span class="sec-pill warn">👁️ ${escHtml(fwTri('Read-Only', 'Lecture seule', 'Solo lectura'))}</span>` : ''}
+            <span class="sec-pill ${wd.proxy_configured ? 'ok' : ''}">Apache ${wd.proxy_configured ? '✓' : '—'}</span>
+            <span class="sec-pill">🔑 ${Number(wd.app_passwords_total || 0)} ${escHtml(fwTri('app pass', 'mdp app', 'claves app'))}</span>
+          </div>
+          <div class="sec-fw-meta">
+            <span>${escHtml(fwTri('Endpoint URL:', 'URL WebDAV :', 'URL WebDAV:'))} <code>${escHtml(wdUrl)}</code></span>
+          </div>
+        </div>
+      </div>
+      <div class="sec-fw-actions">
+        <button type="button" class="btn-win sec" onclick="secAdmCopyWebdavUrl(${escHtml(JSON.stringify(wdUrl))})">📋 ${escHtml(fwTri('Copy URL', 'Copier URL', 'Copiar URL'))}</button>
+        <a href="/api/security.php?download_win_drive=1&amp;lang=${encodeURIComponent(typeof currentLang !== 'undefined' ? currentLang : 'fr')}" class="btn-win sec" style="text-decoration:none">🪟 IsrBox Drive (Windows)</a>
+      </div>
+    </div>
+
+    <div class="sec-card">
+      <div class="sec-card-head">
+        <h3>⚙️ ${escHtml(fwTri('WebDAV Configuration & Diagnostics', 'Configuration & Diagnostic WebDAV', 'Configuración y Diagnóstico WebDAV'))}</h3>
+      </div>
+      <p style="margin:0;font-size:.82rem;color:var(--win-muted)">
+        ${escHtml(fwTri(
+          'Uses the exact same Samba users, Linux UID/GID permissions, group shares, quotas & Fail2ban protection. 2FA users authenticate via revocable App Passwords.',
+          'Utilise exactement les mêmes utilisateurs Samba, permissions Linux UID/GID, partages de groupes, quotas et protection Fail2ban. Les comptes 2FA utilisent des mots de passe d\'application révocables.',
+          'Usa los mismos usuarios Samba, permisos Linux UID/GID, carpetas de grupo, cuotas y Fail2ban. Usuarios con 2FA usan contraseñas de aplicación revocables.'
+        ))}
+      </p>
+      <form onsubmit="handleAdminForm(event, this)" class="act-stack" style="gap:10px">
+        <input type="hidden" name="sub_action" value="webdav_set">
+        <div class="sec-toggle-list">
+          ${secBuildToggleRow('webdav_enabled', !!wd.enabled,
+            fwTri('Enable WebDAV over HTTPS (/webdav/)', 'Activer WebDAV via HTTPS (/webdav/)', 'Activar WebDAV por HTTPS (/webdav/)'),
+            fwTri('Mounts /Home, /Public and /Groups on Windows, macOS, Linux & Mobile without extra firewall ports', 'Monte /Home, /Public et /Groups sur Windows, macOS, Linux et Mobile sans port supplémentaire', 'Monta /Home, /Public y /Groups en Windows, macOS, Linux y móvil sin puertos adicionales'))}
+          ${secBuildToggleRow('webdav_read_only', !!wd.read_only,
+            fwTri('Global Read-Only Mode', 'Mode lecture seule global', 'Modo solo lectura global'),
+            fwTri('Blocks uploads, edits, moves and deletions over WebDAV for all users', 'Bloque les ajouts, modifications, déplacements et suppressions via WebDAV', 'Bloquea subidas, ediciones, movimientos y borrados por WebDAV'))}
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn-win sec" onclick="secAdmDiagnoseWebdav(this)">🔍 ${escHtml(fwTri('Diagnose WebDAV', 'Diagnostiquer WebDAV', 'Diagnosticar WebDAV'))}</button>
+          <button type="submit" class="btn-win">💾 ${escHtml(fwTri('Apply WebDAV Settings', 'Appliquer WebDAV', 'Aplicar WebDAV'))}</button>
+        </div>
+      </form>
+      <div class="sec-webdav-diag-out" style="display:none;margin-top:8px"></div>
+    </div>`;
+}
+
+function renderFail2banMonitorCard(d, forceFailsOpen = null) {
+  const sec = (d && d.security) || {};
+  const f2b = sec.fail2ban || {};
+  const fails = sec.recent_failures || [];
+  const totalBanned = (f2b.jails || []).reduce((acc, j) => acc + Number(j.currently_banned || 0), 0);
+
+  const jailRows = (f2b.jails || []).map(j => {
+    const ipBadges = (j.banned_ips || []).length
+      ? j.banned_ips.map(ip => `<span class="tag" style="background:rgba(220,38,38,0.18);color:#ef4444;display:inline-flex;align-items:center;gap:4px;margin:2px">${escHtml(ip)} <button type="button" style="border:none;background:transparent;color:inherit;cursor:pointer;font-weight:800;padding:0 2px" title="${escHtml(fwTri('Unban IP', 'Débannir IP', 'Desbanear IP'))}" onclick="secAdmUnban(${escHtml(JSON.stringify(j.name))}, ${escHtml(JSON.stringify(ip))})">✕</button></span>`).join('')
+      : `<small style="color:var(--win-muted)">${escHtml(fwTri('None', 'Aucune', 'Ninguna'))}</small>`;
+    return `<tr>
+      <td><strong>${escHtml(j.name)}</strong></td>
+      <td>${Number(j.currently_failed || 0)} <small style="color:var(--win-muted)">(total ${Number(j.total_failed || 0)})</small></td>
+      <td><strong>${Number(j.currently_banned || 0)}</strong> <small style="color:var(--win-muted)">(total ${Number(j.total_banned || 0)})</small></td>
+      <td>${ipBadges}</td>
+    </tr>`;
+  }).join('') || `<tr><td colspan="4" style="text-align:center;color:var(--win-muted)">${escHtml(f2b.installed ? fwTri('No active Fail2ban jails yet. Configure Fail2ban in Security & Firewall.', 'Aucune jail Fail2ban active. Activez Fail2ban dans Sécurité & Firewall.', 'Sin jails activas. Activa Fail2ban en Seguridad y Firewall.') : fwTri('Fail2ban is not installed yet (auto-installed when enabled in Security & Firewall).', 'Fail2ban n\'est pas encore installé (installation auto depuis Sécurité & Firewall).', 'Fail2ban aún no está instalado.'))}</td></tr>`;
+
+  const failRows = fails.map(f => `<tr>
+    <td><small style="color:var(--win-muted)">${escHtml(f.dt)}</small></td>
+    <td><code>${escHtml(f.ip)}</code></td>
+    <td><strong>${escHtml(f.user)}</strong></td>
+    <td><span class="tag">${escHtml(f.reason)}</span></td>
+  </tr>`).join('') || `<tr><td colspan="4" style="text-align:center;color:var(--win-muted)">${escHtml(fwTri('No recent authentication failures.', 'Aucun échec de connexion récent.', 'Sin fallos de acceso recientes.'))}</td></tr>`;
+
+  const detOpen = (forceFailsOpen !== null) ? forceFailsOpen : (fails.length > 0);
+  return `
+    <div class="sec-card" style="margin-bottom:14px">
+      <div class="sec-card-head">
+        <h3>🛡️ ${escHtml(fwTri('Fail2ban — Active Jails & Banned IPs', 'Fail2ban — Jails actives & IP bannies', 'Fail2ban — Jails activas e IPs baneadas'))}</h3>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+          <span class="sec-pill ${f2b.active ? 'ok' : ''}">${f2b.active ? '● ' + escHtml(fwTri('Running', 'Actif', 'Activo')) : escHtml(fwTri('Inactive', 'Inactif', 'Inactivo'))}</span>
+          <span class="sec-pill ${totalBanned > 0 ? 'err' : 'ok'}">${totalBanned} ${escHtml(fwTri('banned IP(s)', 'IP bannie(s)', 'IP(s) baneada(s)'))}</span>
+          <button type="button" class="btn-win sec" style="padding:4px 9px;font-size:.74rem" onclick="admNavTo('security','policy')">⚙️ ${escHtml(fwTri('Configure', 'Régler', 'Configurar'))}</button>
+        </div>
+      </div>
+      <table class="win-table">
+        <thead>
+          <tr>
+            <th>Jail</th>
+            <th>${escHtml(fwTri('Failures', 'Échecs', 'Fallos'))}</th>
+            <th>${escHtml(fwTri('Banned', 'Bannies', 'Baneadas'))}</th>
+            <th>${escHtml(fwTri('Banned IP list (click ✕ to unban)', 'IP bannies (cliquer ✕ pour débannir)', 'IPs baneadas (clic ✕ para desbanear)'))}</th>
+          </tr>
+        </thead>
+        <tbody>${jailRows}</tbody>
+      </table>
+      <details id="mon-f2b-fails-det" class="sec-details" ${detOpen ? 'open' : ''}>
+        <summary>
+          <span>📋 ${escHtml(fwTri('Recent Auth Failures', 'Derniers échecs de connexion', 'Últimos fallos de acceso'))} <small style="color:var(--win-muted);font-weight:400">(${escHtml(f2b.log_file || '/var/log/isrbox-auth.log')})</small></span>
+          <span class="sec-pill">${fails.length}</span>
+        </summary>
+        <div style="margin-top:8px">
+          <table class="win-table">
+            <thead>
+              <tr><th>Date</th><th>IP</th><th>${escHtml(fwTri('User', 'Utilisateur', 'Usuario'))}</th><th>${escHtml(fwTri('Reason', 'Raison', 'Motivo'))}</th></tr>
+            </thead>
+            <tbody>${failRows}</tbody>
+          </table>
+        </div>
+      </details>
+    </div>`;
+}
+
+function renderSecurityAdminTab(d, meta = null) {
   const sec = d.security || {};
   const cfg = sec.settings || {
     require_2fa_admins: false, require_2fa_all: false,
@@ -2156,7 +2365,6 @@ function renderSecurityAdminTab(d) {
   };
   const tls = sec.tls || {};
   const f2b = sec.fail2ban || {};
-  const fails = sec.recent_failures || [];
   const u2fa = sec.users_2fa || [];
   const tfaCount = u2fa.filter(u => u.enabled).length;
   const totalBanned = (f2b.jails || []).reduce((acc, j) => acc + Number(j.currently_banned || 0), 0);
@@ -2171,37 +2379,7 @@ function renderSecurityAdminTab(d) {
   const net = d.network || { mode: (Number(det.web) === 443 ? 'internet' : 'lan'), web_port: det.web || 8088, lan_ip: '', public_domain: cfg.le_domain || '' };
   const isInternetMode = (net.mode === 'internet');
   const curWebPort = Number(net.web_port || det.web || 8088);
-
-  const swRow = (name, checked, title, sub = '') => `
-    <label class="sec-toggle-row">
-      <div class="sec-toggle-info">
-        <span class="sec-toggle-title">${escHtml(title)}</span>
-        ${sub ? `<span class="sec-toggle-sub">${escHtml(sub)}</span>` : ''}
-      </div>
-      <span class="sec-switch">
-        <input type="checkbox" name="${escHtml(name)}" value="1" ${checked ? 'checked' : ''}>
-        <span class="sec-switch-slider"></span>
-      </span>
-    </label>`;
-
-  const jailRows = (f2b.jails || []).map(j => {
-    const ipBadges = (j.banned_ips || []).length
-      ? j.banned_ips.map(ip => `<span class="tag" style="background:rgba(220,38,38,0.18);color:#ef4444;display:inline-flex;align-items:center;gap:4px;margin:2px">${escHtml(ip)} <button type="button" style="border:none;background:transparent;color:inherit;cursor:pointer;font-weight:800;padding:0 2px" title="${escHtml(fwTri('Unban IP', 'Débannir IP', 'Desbanear IP'))}" onclick="secAdmUnban(${escHtml(JSON.stringify(j.name))}, ${escHtml(JSON.stringify(ip))})">✕</button></span>`).join('')
-      : `<small style="color:var(--win-muted)">${escHtml(fwTri('None', 'Aucune', 'Ninguna'))}</small>`;
-    return `<tr>
-      <td><strong>${escHtml(j.name)}</strong></td>
-      <td>${Number(j.currently_failed || 0)} <small style="color:var(--win-muted)">(total ${Number(j.total_failed || 0)})</small></td>
-      <td><strong>${Number(j.currently_banned || 0)}</strong> <small style="color:var(--win-muted)">(total ${Number(j.total_banned || 0)})</small></td>
-      <td>${ipBadges}</td>
-    </tr>`;
-  }).join('') || `<tr><td colspan="4" style="text-align:center;color:var(--win-muted)">${escHtml(f2b.installed ? fwTri('No active Fail2ban jails yet. Enable Fail2ban above and click Save.', 'Aucune jail Fail2ban active. Activez Fail2ban ci-dessus et enregistrez.', 'Sin jails activas. Activa Fail2ban arriba.') : fwTri('Fail2ban will be auto-installed when enabled.', 'Fail2ban sera installé automatiquement à l\'activation.', 'Fail2ban se instalará automáticamente al activarlo.'))}</td></tr>`;
-
-  const failRows = fails.map(f => `<tr>
-    <td><small style="color:var(--win-muted)">${escHtml(f.dt)}</small></td>
-    <td><code>${escHtml(f.ip)}</code></td>
-    <td><strong>${escHtml(f.user)}</strong></td>
-    <td><span class="tag">${escHtml(f.reason)}</span></td>
-  </tr>`).join('') || `<tr><td colspan="4" style="text-align:center;color:var(--win-muted)">${escHtml(fwTri('No recent authentication failures.', 'Aucun échec de connexion récent.', 'Sin fallos de acceso recientes.'))}</td></tr>`;
+  const secSub = (meta && meta.secSubTab === 'firewall') ? 'firewall' : 'policy';
 
   const user2faRows = u2fa.map(u => `<tr>
     <td><strong>👤 ${escHtml(u.username)}</strong></td>
@@ -2214,44 +2392,49 @@ function renderSecurityAdminTab(d) {
       : `<small style="color:var(--win-muted)">—</small>`}</td>
   </tr>`).join('') || `<tr><td colspan="4" style="text-align:center;color:var(--win-muted)">—</td></tr>`;
 
-  return `
-    <!-- 1. Live Firewall Quick Control Banner -->
-    <div class="sec-fw-banner ${fwActive ? 'is-on' : 'is-off'}">
-      <div class="sec-fw-left">
-        <div class="sec-fw-icon">${fwActive ? '🛡️' : '🔓'}</div>
-        <div>
-          <div class="sec-fw-title-row">
-            <h3>🔥 ${escHtml(fwTri('Server Firewall (iptables)', 'Pare-feu Serveur (Firewall)', 'Cortafuegos del Servidor (Firewall)'))}</h3>
-            <span class="sec-pill ${fwActive ? 'ok' : 'err'}">
-              ${fwActive
-                ? '● ' + escHtml(fwTri('Active (Protected)', 'Actif (Protégé)', 'Activo (Protegido)'))
-                : '● ' + escHtml(fwTri('Disabled (Open)', 'Désactivé (Ouvert)', 'Desactivado (Abierto)'))}
-            </span>
-          </div>
-          <div class="sec-fw-meta">
-            <span>INPUT: <strong>${escHtml(fwPolicy)}</strong></span>
-            <span>&bull;</span>
-            <span>${fwRuleCount} ${escHtml(fwTri('rule(s)', 'règle(s)', 'regla(s)'))}</span>
-            <span>&bull;</span>
-            <span class="tag" style="font-size:.7rem;padding:1px 6px">Web :${escHtml(String(det.web || 8088))}</span>
-            <span class="tag" style="font-size:.7rem;padding:1px 6px">SSH :${escHtml(String(det.ssh || 22))}</span>
-            <span class="tag" style="font-size:.7rem;padding:1px 6px">VPN :${escHtml(String(det.wg || 51820))}</span>
-          </div>
-        </div>
-      </div>
-      <div class="sec-fw-actions">
-        <button type="button" class="btn-win ${fwActive ? 'danger' : ''}" onclick="secAdmToggleFirewall(${fwActive ? 'true' : 'false'})">
-          ${fwActive
-            ? '🔓 ' + escHtml(fwTri('Disable Firewall', 'Désactiver le Firewall', 'Desactivar Firewall'))
-            : '🛡️ ' + escHtml(fwTri('Enable Firewall (Strict)', 'Activer le Firewall', 'Activar Firewall'))}
-        </button>
-        <button type="button" class="btn-win sec" onclick="secAdmOpenFirewallTab()">
-          🔥 ${escHtml(fwTri('View Firewall Rules', 'Voir le Firewall', 'Ver Firewall'))}
-        </button>
-      </div>
+  const headerHtml = `
+    <!-- Unified KPI Summary Strip -->
+    <div class="kpi-grid" style="margin-bottom:14px">
+      <button type="button" class="kpi sec-kpi-btn" onclick="admSwitchSecSubTab('firewall')">
+        <span>🔥 ${escHtml(fwTri('Firewall (iptables)', 'Pare-feu (Firewall)', 'Cortafuegos'))}</span>
+        <strong>${fwActive ? '✅ ' + escHtml(fwTri('Protected', 'Protégé', 'Protegido')) : '🔓 ' + escHtml(fwTri('Open', 'Ouvert', 'Abierto'))}</strong>
+        <small style="color:var(--win-muted)">INPUT: ${escHtml(fwPolicy)} · ${fwRuleCount} ${escHtml(fwTri('rule(s)', 'règle(s)', 'regla(s)'))}</small>
+      </button>
+      <button type="button" class="kpi sec-kpi-btn" onclick="admSwitchSecSubTab('policy')">
+        <span>🌍 ${escHtml(fwTri('Network Mode', 'Mode réseau', 'Modo de red'))}</span>
+        <strong>${isInternetMode ? '🌍 INTERNET' : '🏠 LAN'}</strong>
+        <small style="color:var(--win-muted)">HTTPS :${escHtml(String(curWebPort))} · ${tls.hardened ? (tls.hsts_enabled ? 'TLS 1.2+ & HSTS' : 'TLS 1.2+') : 'Standard'}</small>
+      </button>
+      <button type="button" class="kpi sec-kpi-btn" onclick="admSwitchSecSubTab('policy')">
+        <span>🔒 ${escHtml(fwTri('SSL Certificate', 'Certificat SSL', 'Certificado SSL'))}</span>
+        <strong>${tls.is_letsencrypt ? '✅ Let\'s Encrypt' : '⚠️ Self-Signed'}</strong>
+        <small style="color:var(--win-muted)">${tls.days_left !== null && tls.days_left !== undefined ? `${tls.days_left} ${escHtml(fwTri('days left', 'jours restants', 'días restantes'))}` : escHtml(tls.server_name || 'Local')}</small>
+      </button>
+      <button type="button" class="kpi sec-kpi-btn" onclick="admNavTo('monitoring','fail2ban')">
+        <span>🛡️ ${escHtml(fwTri('Fail2ban & 2FA', 'Fail2ban & 2FA', 'Fail2ban y 2FA'))}</span>
+        <strong>${f2b.active ? `✅ ${totalBanned} ${escHtml(fwTri('banned', 'bannie(s)', 'baneadas'))}` : '⏸️ ' + escHtml(fwTri('Inactive', 'Inactif', 'Inactivo'))}</strong>
+        <small style="color:var(--win-muted)">🔐 2FA: ${tfaCount}/${u2fa.length} · ${escHtml(fwTri('Jails in Monitoring →', 'Jails dans Monitoring →', 'Jails en Monitor →'))}</small>
+      </button>
     </div>
 
-    <!-- 1b. Network Exposure Switcher (LAN <-> Internet) -->
+    <!-- Ergonomic Segmented Sub-Tabs -->
+    <div class="adm-subtabs">
+      <button type="button" class="adm-subtab-btn ${secSub === 'policy' ? 'active' : ''}" onclick="admSwitchSecSubTab('policy')">
+        🔐 ${escHtml(fwTri('Security, 2FA & SSL', 'Sécurité, 2FA & SSL', 'Seguridad, 2FA y SSL'))}
+        <span class="sec-pill ${f2b.active ? 'ok' : ''}">${tfaCount}/${u2fa.length} 2FA</span>
+      </button>
+      <button type="button" class="adm-subtab-btn ${secSub === 'firewall' ? 'active' : ''}" onclick="admSwitchSecSubTab('firewall')">
+        🔥 ${escHtml(fwTri('Firewall Rules & NICs', 'Pare-feu & Cartes réseau', 'Cortafuegos y Red'))}
+        <span class="sec-pill ${fwActive ? 'ok' : 'err'}">${fwActive ? 'DROP' : 'OPEN'} · ${fwRuleCount}</span>
+      </button>
+    </div>`;
+
+  if (secSub === 'firewall') {
+    return headerHtml + renderFirewallTab(d);
+  }
+
+  return headerHtml + `
+    <!-- 1. Network Exposure Switcher (LAN <-> Internet) -->
     <div class="sec-card" style="margin-bottom:14px">
       <div class="sec-card-head">
         <h3>🌍 ${escHtml(fwTri('Network Mode: LAN ↔ Internet', 'Mode d\'exposition réseau : LAN ↔ Internet', 'Modo de red: LAN ↔ Internet'))}</h3>
@@ -2288,7 +2471,7 @@ function renderSecurityAdminTab(d) {
           </label>
         </div>
         <div class="sec-net-wan-opts" style="${isInternetMode ? '' : 'display:none'}">
-          ${swRow('net_require_2fa_admins', cfg.require_2fa_admins,
+          ${secBuildToggleRow('net_require_2fa_admins', cfg.require_2fa_admins,
             fwTri('Require 2FA for administrators (recommended for Internet)', 'Exiger la 2FA pour les administrateurs (recommandé sur Internet)', 'Exigir 2FA para administradores (recomendado en Internet)'),
             fwTri('After switching to Internet, you can issue a free Let\'s Encrypt SSL cert below.', 'Une fois en mode Internet, vous pouvez activer Let\'s Encrypt juste en dessous.', 'Tras cambiar a Internet, puedes emitir un certificado Let\'s Encrypt abajo.'))}
         </div>
@@ -2300,31 +2483,7 @@ function renderSecurityAdminTab(d) {
       </form>
     </div>
 
-    <!-- 2. Compact KPI Summary Strip -->
-    <div class="kpi-grid" style="margin-bottom:14px">
-      <div class="kpi">
-        <span>🔒 ${escHtml(fwTri('SSL / TLS Certificate', 'Certificat SSL / TLS', 'Certificado SSL / TLS'))}</span>
-        <strong>${tls.is_letsencrypt ? '✅ Let\'s Encrypt' : '⚠️ Self-Signed'}</strong>
-        <small style="color:var(--win-muted)">${tls.days_left !== null && tls.days_left !== undefined ? `${tls.days_left} ${escHtml(fwTri('days left', 'jours restants', 'días restantes'))}` : escHtml(tls.server_name || 'Local')}</small>
-      </div>
-      <div class="kpi">
-        <span>🛡️ ${escHtml(fwTri('Apache Hardening', 'Durcissement Apache', 'Endurecimiento Apache'))}</span>
-        <strong>${tls.hardened ? (tls.hsts_enabled ? '✅ TLS 1.2+ & HSTS' : '✅ TLS 1.2+') : '⚠️ Standard'}</strong>
-        <small style="color:var(--win-muted)">${escHtml(fwTri('Headers & version hidden', 'En-têtes & version masquée', 'Cabeceras seguras'))}</small>
-      </div>
-      <div class="kpi">
-        <span>🚫 Fail2ban</span>
-        <strong>${f2b.active ? `✅ ${totalBanned} ${escHtml(fwTri('banned', 'bannie(s)', 'baneadas'))}` : '⏸️ ' + escHtml(fwTri('Inactive', 'Inactif', 'Inactivo'))}</strong>
-        <small style="color:var(--win-muted)">${(f2b.jails || []).length} ${escHtml(fwTri('active jail(s)', 'jail(s) active(s)', 'jail(s) activa(s)'))}</small>
-      </div>
-      <div class="kpi">
-        <span>🔐 ${escHtml(fwTri('2FA Accounts', 'Comptes 2FA', 'Cuentas 2FA'))}</span>
-        <strong>${tfaCount} / ${u2fa.length}</strong>
-        <small style="color:var(--win-muted)">⏱️ ${escHtml(fwTri('Idle logout:', 'Expiration :', 'Inactividad:'))} ${cfg.session_idle_timeout_min > 0 ? cfg.session_idle_timeout_min + ' min' : '∞'}</small>
-      </div>
-    </div>
-
-    <!-- 3. Clean 2-Column Security Policy Form -->
+    <!-- 2. Clean 2-Column Security Policy Form -->
     <form onsubmit="handleAdminForm(event, this)">
       <input type="hidden" name="sub_action" value="sec_set_settings">
       <div class="sec-grid-2">
@@ -2333,16 +2492,16 @@ function renderSecurityAdminTab(d) {
             <h3>🔐 ${escHtml(fwTri('Authentication, 2FA & Web', 'Authentification, 2FA & Web', 'Autenticación, 2FA y Web'))}</h3>
           </div>
           <div class="sec-toggle-list">
-            ${swRow('sec_require_2fa_admins', cfg.require_2fa_admins,
+            ${secBuildToggleRow('sec_require_2fa_admins', cfg.require_2fa_admins,
               fwTri('Require 2FA for Administrators', 'Exiger la 2FA pour les Administrateurs', 'Exigir 2FA para Administradores'),
               fwTri('Mandatory TOTP code on admin sign-in', 'Code TOTP obligatoire à la connexion admin', 'Código TOTP obligatorio para admins'))}
-            ${swRow('sec_require_2fa_all', cfg.require_2fa_all,
+            ${secBuildToggleRow('sec_require_2fa_all', cfg.require_2fa_all,
               fwTri('Require 2FA for all users', 'Exiger la 2FA pour tous les utilisateurs', 'Exigir 2FA para todos los usuarios'),
               fwTri('Prompts users without 2FA to configure it', 'Invite chaque utilisateur à activer la 2FA', 'Solicita activar 2FA a cada usuario'))}
-            ${swRow('sec_hsts', cfg.hsts_enabled,
+            ${secBuildToggleRow('sec_hsts', cfg.hsts_enabled,
               fwTri('Enable HSTS (Strict-Transport-Security)', 'Activer HSTS (HTTPS strict)', 'Activar HSTS (HTTPS estricto)'),
               fwTri('Recommended with a valid Let\'s Encrypt cert', 'Recommandé avec un certificat Let\'s Encrypt', 'Recomendado con Let\'s Encrypt'))}
-            ${swRow('sec_trust_proxy', cfg.trust_proxy_headers,
+            ${secBuildToggleRow('sec_trust_proxy', cfg.trust_proxy_headers,
               fwTri('Trust Reverse Proxy IP headers', 'Lire l\'IP via Reverse Proxy', 'Confiar en cabeceras Reverse Proxy'),
               fwTri('Enable only behind Cloudflare / Nginx', 'Activer uniquement derrière Cloudflare / Nginx', 'Activar solo detrás de Cloudflare / Nginx'))}
           </div>
@@ -2355,13 +2514,16 @@ function renderSecurityAdminTab(d) {
         <div class="sec-card">
           <div class="sec-card-head">
             <h3>🚫 ${escHtml(fwTri('Fail2ban Brute-Force Protection', 'Protection Brute-Force (Fail2ban)', 'Protección Fuerza Bruta (Fail2ban)'))}</h3>
-            <span class="sec-pill ${f2b.active ? 'ok' : ''}">${f2b.active ? '● ' + escHtml(fwTri('Running', 'Actif', 'Activo')) : escHtml(fwTri('Stopped', 'Inactif', 'Detenido'))}</span>
+            <div style="display:flex;gap:6px;align-items:center">
+              <span class="sec-pill ${f2b.active ? 'ok' : ''}">${f2b.active ? '● ' + escHtml(fwTri('Running', 'Actif', 'Activo')) : escHtml(fwTri('Stopped', 'Inactif', 'Detenido'))}</span>
+              <button type="button" class="btn-win sec" style="padding:3px 8px;font-size:.73rem" onclick="admNavTo('monitoring','fail2ban')">📈 ${escHtml(fwTri('Jails', 'Jails', 'Jails'))} (${totalBanned})</button>
+            </div>
           </div>
           <div class="sec-toggle-list">
-            ${swRow('sec_f2b_enabled', cfg.fail2ban_enabled,
+            ${secBuildToggleRow('sec_f2b_enabled', cfg.fail2ban_enabled,
               fwTri('Enable Fail2ban auto-banning', 'Activer le bannissement auto Fail2ban', 'Activar bloqueo automático Fail2ban'),
               fwTri('Automatically installs Fail2ban if missing', 'Installe Fail2ban automatiquement si absent', 'Instala Fail2ban automáticamente si falta'))}
-            ${swRow('sec_f2b_ssh', cfg.fail2ban_protect_ssh !== false,
+            ${secBuildToggleRow('sec_f2b_ssh', cfg.fail2ban_protect_ssh !== false,
               fwTri('Also protect SSH (sshd)', 'Protéger aussi le port SSH (sshd)', 'Proteger también SSH (sshd)'),
               fwTri('Bans repeated SSH login failures', 'Bannit les attaques brute-force sur SSH', 'Bloquea ataques de fuerza bruta en SSH'))}
           </div>
@@ -2392,7 +2554,7 @@ function renderSecurityAdminTab(d) {
       </div>
     </form>
 
-    <!-- 4. SSL Let's Encrypt & Users 2FA Side by Side -->
+    <!-- 3. SSL Let's Encrypt & Users 2FA Side by Side -->
     <div class="sec-grid-2">
       <div class="sec-card">
         <div class="sec-card-head">
@@ -2443,97 +2605,6 @@ function renderSecurityAdminTab(d) {
           <tbody>${user2faRows}</tbody>
         </table>
       </div>
-    </div>
-
-    <!-- 5. WebDAV HTTPS Network Drive Server -->
-    ${(() => {
-      const wd = d.webdav || {};
-      const wdUrl = `${window.location.origin}${wd.url_path || '/webdav/'}`;
-      const wdRunning = !!(wd.enabled && wd.active);
-      return `
-      <div class="sec-card" style="margin-bottom:14px">
-        <div class="sec-card-head">
-          <h3>🌐 ${escHtml(fwTri('WebDAV Server (HTTPS Network Drive)', 'Serveur WebDAV (Lecteur réseau HTTPS)', 'Servidor WebDAV (Unidad de red HTTPS)'))}</h3>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-            <span class="sec-pill ${wdRunning ? 'ok' : (wd.enabled ? 'warn' : '')}">
-              ${wdRunning
-                ? '● ' + escHtml(fwTri('Running', 'Actif', 'Activo'))
-                : (wd.enabled ? '⏳ ' + escHtml(fwTri('Enabled (Stopped)', 'Activé (Arrêté)', 'Activado (Detenido)')) : escHtml(fwTri('Disabled', 'Désactivé', 'Desactivado')))}
-            </span>
-            ${wd.read_only ? `<span class="sec-pill warn">👁️ ${escHtml(fwTri('Read-Only', 'Lecture seule', 'Solo lectura'))}</span>` : ''}
-            <span class="sec-pill ${wd.proxy_configured ? 'ok' : ''}">
-              Apache ${wd.proxy_configured ? '✓' : '—'}
-            </span>
-            <span class="sec-pill">🔑 ${Number(wd.app_passwords_total || 0)} ${escHtml(fwTri('app pass', 'mdp app', 'claves app'))}</span>
-          </div>
-        </div>
-        <div class="sec-cert-box" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-          <div>
-            <strong>${escHtml(fwTri('Endpoint URL:', 'URL WebDAV :', 'URL WebDAV:'))}</strong>
-            <code>${escHtml(wdUrl)}</code>
-            <small style="color:var(--win-muted);display:block;margin-top:2px">
-              ${escHtml(fwTri(
-                'Uses the exact same Samba users, Linux UID/GID permissions, group shares, quotas & Fail2ban protection. 2FA users authenticate via revocable App Passwords.',
-                'Utilise exactement les mêmes utilisateurs Samba, permissions Linux UID/GID, partages de groupes, quotas et protection Fail2ban. Les comptes 2FA utilisent des mots de passe d\'application révocables.',
-                'Usa los mismos usuarios Samba, permisos Linux UID/GID, carpetas de grupo, cuotas y Fail2ban. Usuarios con 2FA usan contraseñas de aplicación revocables.'
-              ))}
-            </small>
-          </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap">
-            <button type="button" class="btn-win sec" style="padding:5px 10px;font-size:.78rem" onclick="secAdmCopyWebdavUrl(${escHtml(JSON.stringify(wdUrl))})">📋 ${escHtml(fwTri('Copy URL', 'Copier URL', 'Copiar URL'))}</button>
-            <a href="/api/security.php?download_win_drive=1&amp;lang=${encodeURIComponent(typeof currentLang !== 'undefined' ? currentLang : 'fr')}" class="btn-win sec" style="padding:5px 10px;font-size:.78rem;text-decoration:none">🪟 ${escHtml(fwTri('IsrBox Drive (Windows)', 'IsrBox Drive (Windows)', 'IsrBox Drive (Windows)'))}</a>
-          </div>
-        </div>
-        <form onsubmit="handleAdminForm(event, this)" class="act-stack" style="gap:10px">
-          <input type="hidden" name="sub_action" value="webdav_set">
-          <div class="sec-toggle-list">
-            ${swRow('webdav_enabled', !!wd.enabled,
-              fwTri('Enable WebDAV over HTTPS (/webdav/)', 'Activer WebDAV via HTTPS (/webdav/)', 'Activar WebDAV por HTTPS (/webdav/)'),
-              fwTri('Mounts /Home, /Public and /Groups on Windows, macOS, Linux & Mobile without extra firewall ports', 'Monte /Home, /Public et /Groups sur Windows, macOS, Linux et Mobile sans port supplémentaire', 'Monta /Home, /Public y /Groups en Windows, macOS, Linux y móvil sin puertos adicionales'))}
-            ${swRow('webdav_read_only', !!wd.read_only,
-              fwTri('Global Read-Only Mode', 'Mode lecture seule global', 'Modo solo lectura global'),
-              fwTri('Blocks uploads, edits, moves and deletions over WebDAV for all users', 'Bloque les ajouts, modifications, déplacements et suppressions via WebDAV', 'Bloquea subidas, ediciones, movimientos y borrados por WebDAV'))}
-          </div>
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-            <button type="button" class="btn-win sec" onclick="secAdmDiagnoseWebdav(this)">🔍 ${escHtml(fwTri('Diagnose WebDAV', 'Diagnostiquer WebDAV', 'Diagnosticar WebDAV'))}</button>
-            <button type="submit" class="btn-win">💾 ${escHtml(fwTri('Apply WebDAV Settings', 'Appliquer WebDAV', 'Aplicar WebDAV'))}</button>
-          </div>
-        </form>
-        <div class="sec-webdav-diag-out" style="display:none;margin-top:8px"></div>
-      </div>`;
-    })()}
-
-    <!-- 6. Fail2ban Jails & Auth Failures -->
-    <div class="sec-card">
-      <div class="sec-card-head">
-        <h3>🛡️ ${escHtml(fwTri('Fail2ban Active Jails & Banned IPs', 'Fail2ban — Jails actives & IP bannies', 'Fail2ban — Jails activas e IPs baneadas'))}</h3>
-        <span class="sec-pill ${totalBanned > 0 ? 'err' : 'ok'}">${totalBanned} ${escHtml(fwTri('banned IP(s)', 'IP bannie(s)', 'IP(s) baneada(s)'))}</span>
-      </div>
-      <table class="win-table">
-        <thead>
-          <tr>
-            <th>Jail</th>
-            <th>${escHtml(fwTri('Failures', 'Échecs', 'Fallos'))}</th>
-            <th>${escHtml(fwTri('Banned', 'Bannies', 'Baneadas'))}</th>
-            <th>${escHtml(fwTri('Banned IP list (click ✕ to unban)', 'IP bannies (cliquer ✕ pour débannir)', 'IPs baneadas (clic ✕ para desbanear)'))}</th>
-          </tr>
-        </thead>
-        <tbody>${jailRows}</tbody>
-      </table>
-      <details class="sec-details" ${fails.length ? 'open' : ''}>
-        <summary>
-          <span>📋 ${escHtml(fwTri('Recent Auth Failures', 'Derniers échecs de connexion', 'Últimos fallos de acceso'))} <small style="color:var(--win-muted);font-weight:400">(${escHtml(f2b.log_file || '/var/log/isrbox-auth.log')})</small></span>
-          <span class="sec-pill">${fails.length}</span>
-        </summary>
-        <div style="margin-top:8px">
-          <table class="win-table">
-            <thead>
-              <tr><th>Date</th><th>IP</th><th>${escHtml(fwTri('User', 'Utilisateur', 'Usuario'))}</th><th>${escHtml(fwTri('Reason', 'Raison', 'Motivo'))}</th></tr>
-            </thead>
-            <tbody>${failRows}</tbody>
-          </table>
-        </div>
-      </details>
     </div>`;
 }
 

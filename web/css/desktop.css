@@ -1858,6 +1858,30 @@ button.submit-btn:active { transform:translateY(0); }
   padding:11px 15px; border-radius:11px; margin-bottom:14px;
   background:var(--win-layer); border:1px solid var(--win-border);
 }
+.adm-subtabs {
+  display:inline-flex; flex-wrap:wrap; align-items:center; gap:5px;
+  padding:4px; border-radius:11px; margin-bottom:14px;
+  background:var(--win-layer); border:1px solid var(--win-border);
+}
+.adm-subtab-btn {
+  display:inline-flex; align-items:center; gap:7px;
+  padding:7px 14px; border-radius:8px; border:1px solid transparent;
+  background:transparent; color:var(--win-muted); font-size:.82rem; font-weight:600;
+  cursor:pointer; transition:background .15s, color .15s, border-color .15s, box-shadow .15s;
+}
+.adm-subtab-btn:hover { color:var(--win-text); background:rgba(128,128,140,0.12); }
+.adm-subtab-btn.active {
+  background:var(--win-card); color:var(--win-text);
+  border-color:var(--win-border); box-shadow:0 2px 6px rgba(0,0,0,0.12);
+}
+.kpi.sec-kpi-btn {
+  cursor:pointer; text-align:left; font:inherit; color:inherit;
+  transition:border-color .15s, transform .12s, box-shadow .15s;
+}
+.kpi.sec-kpi-btn:hover {
+  border-color:var(--win-accent); transform:translateY(-1px);
+  box-shadow:0 4px 12px rgba(0,0,0,0.12);
+}
 
 .sec-cert-box {
   padding:10px 12px; border-radius:9px; background:var(--win-layer);
