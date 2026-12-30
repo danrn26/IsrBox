@@ -1754,8 +1754,247 @@ function addDesktopShortcutsFromItems(srcShare, items) {
 
 function removeDesktopShortcut(share, rel) {
   const list = getDesktopShortcuts().filter(x => !(x.share === share && x.rel === rel));
+  try {
+    const pos = loadDesktopIconPositions();
+    delete pos['sc:' + share + '::' + rel];
+    saveDesktopIconPositions(pos);
+  } catch (e) {}
   saveDesktopShortcuts(list);
 }
+
+/* ── Desktop Icon Snap-to-Grid & Drag Persistence ───────────────────────── */
+const DESK_ICON_POS_KEY = 'isrbox_desk_pos_' + (typeof CUR_USER !== 'undefined' ? CUR_USER : 'user');
+const DESK_CELL_W = 112;
+const DESK_CELL_H = 104;
+const DESK_PAD_X = 16;
+const DESK_PAD_Y = 16;
+let __deskGridBound = false;
+let __deskJustDragged = false;
+let __deskResizeTimer = null;
+
+function loadDesktopIconPositions() {
+  try {
+    const raw = localStorage.getItem(DESK_ICON_POS_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function saveDesktopIconPositions(posMap) {
+  try {
+    localStorage.setItem(DESK_ICON_POS_KEY, JSON.stringify(posMap || {}));
+  } catch (e) {}
+}
+
+function getDesktopGridBounds() {
+  const desk = document.getElementById('desktop-area');
+  const w = desk ? desk.clientWidth : window.innerWidth;
+  const h = desk ? desk.clientHeight : (window.innerHeight - 50);
+  return {
+    maxCols: Math.max(1, Math.floor((w - DESK_PAD_X * 2) / DESK_CELL_W)),
+    maxRows: Math.max(1, Math.floor((h - DESK_PAD_Y * 2) / DESK_CELL_H))
+  };
+}
+
+function deskCellToPx(col, row) {
+  return {
+    left: DESK_PAD_X + col * DESK_CELL_W,
+    top: DESK_PAD_Y + row * DESK_CELL_H
+  };
+}
+
+function deskPxToCell(left, top, bounds) {
+  const b = bounds || getDesktopGridBounds();
+  const col = Math.max(0, Math.min(b.maxCols - 1, Math.round((left - DESK_PAD_X) / DESK_CELL_W)));
+  const row = Math.max(0, Math.min(b.maxRows - 1, Math.round((top - DESK_PAD_Y) / DESK_CELL_H)));
+  return { col, row };
+}
+
+function layoutDesktopIcons() {
+  const desk = document.getElementById('desktop-area');
+  if (!desk) return;
+  const icons = Array.from(desk.querySelectorAll('.desktop-icon'));
+  const bounds = getDesktopGridBounds();
+  const saved = loadDesktopIconPositions();
+  const occupied = new Set();
+
+  const findFreeCell = () => {
+    for (let c = 0; c < Math.max(bounds.maxCols, 32); c++) {
+      for (let r = 0; r < bounds.maxRows; r++) {
+        const key = `${c},${r}`;
+        if (!occupied.has(key)) return { col: c, row: r };
+      }
+    }
+    return { col: 0, row: 0 };
+  };
+
+  // First pass: place icons that already have a valid saved cell (clamped inside viewport)
+  const unplaced = [];
+  icons.forEach((el, idx) => {
+    const id = el.dataset.deskId || ('icon_' + idx);
+    el.dataset.deskId = id;
+    const p = saved[id];
+    if (p && Number.isInteger(p.col) && Number.isInteger(p.row) && p.col >= 0 && p.row >= 0) {
+      const col = Math.min(p.col, bounds.maxCols - 1);
+      const row = Math.min(p.row, bounds.maxRows - 1);
+      const key = `${col},${row}`;
+      if (!occupied.has(key)) {
+        occupied.add(key);
+        const px = deskCellToPx(col, row);
+        el.style.left = px.left + 'px';
+        el.style.top = px.top + 'px';
+        el.dataset.gridCol = String(col);
+        el.dataset.gridRow = String(row);
+        return;
+      }
+    }
+    unplaced.push(el);
+  });
+
+  // Second pass: neatly fill remaining icons column-by-column, top-to-bottom
+  unplaced.forEach(el => {
+    const cell = findFreeCell();
+    occupied.add(`${cell.col},${cell.row}`);
+    const px = deskCellToPx(cell.col, cell.row);
+    el.style.left = px.left + 'px';
+    el.style.top = px.top + 'px';
+    el.dataset.gridCol = String(cell.col);
+    el.dataset.gridRow = String(cell.row);
+  });
+}
+
+function resetDesktopIconPositions() {
+  try { localStorage.removeItem(DESK_ICON_POS_KEY); } catch (e) {}
+  layoutDesktopIcons();
+  if (typeof showToast === 'function') {
+    const msg = (typeof currentLang !== 'undefined' && currentLang === 'en')
+      ? 'Desktop icons aligned.'
+      : ((typeof currentLang !== 'undefined' && currentLang === 'es') ? 'Iconos del escritorio alineados.' : 'Icônes du Bureau réorganisées et alignées.');
+    showToast(msg, 'ok');
+  }
+}
+window.resetDesktopIconPositions = resetDesktopIconPositions;
+
+function initDesktopIconsGrid() {
+  const desk = document.getElementById('desktop-area');
+  if (!desk) return;
+  layoutDesktopIcons();
+  if (__deskGridBound) return;
+  __deskGridBound = true;
+
+  const ghost = document.getElementById('desk-grid-ghost');
+
+  // Block click opening app right after dragging an icon
+  desk.addEventListener('click', (e) => {
+    if (__deskJustDragged) {
+      e.preventDefault();
+      e.stopPropagation();
+      __deskJustDragged = false;
+    }
+  }, true);
+
+  desk.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    if (e.target.closest('.d-del-btn')) return;
+    const iconEl = e.target.closest('.desktop-icon');
+    if (!iconEl || !desk.contains(iconEl)) return;
+
+    const deskRect = desk.getBoundingClientRect();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const origLeft = parseFloat(iconEl.style.left) || (iconEl.getBoundingClientRect().left - deskRect.left);
+    const origTop = parseFloat(iconEl.style.top) || (iconEl.getBoundingClientRect().top - deskRect.top);
+    const origCol = parseInt(iconEl.dataset.gridCol || '0', 10) || 0;
+    const origRow = parseInt(iconEl.dataset.gridRow || '0', 10) || 0;
+    let dragging = false;
+    let targetCell = { col: origCol, row: origRow };
+
+    const onMove = (ev) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!dragging && Math.hypot(dx, dy) < 6) return;
+      if (!dragging) {
+        dragging = true;
+        iconEl.classList.add('is-dragging');
+        if (ghost) ghost.classList.add('visible');
+      }
+      const curLeft = Math.max(0, Math.min(deskRect.width - 104, origLeft + dx));
+      const curTop = Math.max(0, Math.min(deskRect.height - 98, origTop + dy));
+      iconEl.style.left = curLeft + 'px';
+      iconEl.style.top = curTop + 'px';
+
+      const bounds = getDesktopGridBounds();
+      targetCell = deskPxToCell(curLeft, curTop, bounds);
+      if (ghost) {
+        const gPx = deskCellToPx(targetCell.col, targetCell.row);
+        ghost.style.left = gPx.left + 'px';
+        ghost.style.top = gPx.top + 'px';
+      }
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      if (!dragging) return;
+
+      __deskJustDragged = true;
+      setTimeout(() => { __deskJustDragged = false; }, 120);
+      iconEl.classList.remove('is-dragging');
+      if (ghost) ghost.classList.remove('visible');
+
+      const icons = Array.from(desk.querySelectorAll('.desktop-icon'));
+      const posMap = loadDesktopIconPositions();
+      // Persist current positions of all icons first so unmoved icons keep their exact cells
+      icons.forEach(ic => {
+        const id = ic.dataset.deskId;
+        if (id && !posMap[id]) {
+          posMap[id] = {
+            col: parseInt(ic.dataset.gridCol || '0', 10) || 0,
+            row: parseInt(ic.dataset.gridRow || '0', 10) || 0
+          };
+        }
+      });
+
+      const draggedId = iconEl.dataset.deskId;
+      // If another icon occupies targetCell, swap it into the dragged icon's original cell
+      const occupant = icons.find(ic =>
+        ic !== iconEl &&
+        parseInt(ic.dataset.gridCol || '-1', 10) === targetCell.col &&
+        parseInt(ic.dataset.gridRow || '-1', 10) === targetCell.row
+      );
+      if (occupant && occupant.dataset.deskId) {
+        posMap[occupant.dataset.deskId] = { col: origCol, row: origRow };
+        const oPx = deskCellToPx(origCol, origRow);
+        occupant.style.left = oPx.left + 'px';
+        occupant.style.top = oPx.top + 'px';
+        occupant.dataset.gridCol = String(origCol);
+        occupant.dataset.gridRow = String(origRow);
+      }
+
+      posMap[draggedId] = { col: targetCell.col, row: targetCell.row };
+      const tPx = deskCellToPx(targetCell.col, targetCell.row);
+      iconEl.style.left = tPx.left + 'px';
+      iconEl.style.top = tPx.top + 'px';
+      iconEl.dataset.gridCol = String(targetCell.col);
+      iconEl.dataset.gridRow = String(targetCell.row);
+      saveDesktopIconPositions(posMap);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  });
+
+  window.addEventListener('resize', () => {
+    clearTimeout(__deskResizeTimer);
+    __deskResizeTimer = setTimeout(() => layoutDesktopIcons(), 80);
+  });
+}
+window.initDesktopIconsGrid = initDesktopIconsGrid;
+window.layoutDesktopIcons = layoutDesktopIcons;
 
 function renderDesktopShortcuts() {
   const container = document.getElementById('desktop-shortcuts-container');
@@ -1766,6 +2005,7 @@ function renderDesktopShortcuts() {
   list.forEach(sc => {
     const el = document.createElement('div');
     el.className = 'desktop-icon';
+    el.dataset.deskId = 'sc:' + sc.share + '::' + sc.rel;
     el.title = `${sc.share} / ${sc.rel}`;
     const ico = getFileIcon(sc.name, sc.is_dir);
 
@@ -1800,6 +2040,8 @@ function renderDesktopShortcuts() {
 
     container.appendChild(el);
   });
+
+  if (typeof layoutDesktopIcons === 'function') layoutDesktopIcons();
 }
 
 function triggerCreateDesktopShortcutSelected() {

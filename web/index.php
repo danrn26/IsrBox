@@ -611,66 +611,67 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
 
 <div id="desktop-area" class="desktop-area">
   <div class="desktop-drop-banner" data-i18n="desk_drop_hint">🔗 Relâcher sur le Bureau pour créer un raccourci</div>
+  <div id="desk-grid-ghost" class="desk-grid-ghost"></div>
 
-  <div class="desktop-icon" onclick="openExplorerWindow('home', '', null)">
+  <div class="desktop-icon" data-desk-id="app:explorer" onclick="openExplorerWindow('home', '', null)">
     <span class="d-ico" data-app-icon="explorer" data-icon-size="lg">📁</span>
     <span class="d-lbl" data-i18n="desk_explorer">Explorateur</span>
   </div>
 
-  <div class="desktop-icon" onclick="openNotepadWindow()">
+  <div class="desktop-icon" data-desk-id="app:notepad" onclick="openNotepadWindow()">
     <span class="d-ico" data-app-icon="notepad" data-icon-size="lg">📝</span>
     <span class="d-lbl" data-i18n="desk_notepad">Bloc-notes Pro</span>
   </div>
 
-  <div class="desktop-icon" onclick="openEpubEditor()">
+  <div class="desktop-icon" data-desk-id="app:epub" onclick="openEpubEditor()">
     <span class="d-ico" data-app-icon="epub" data-icon-size="lg">📖</span>
     <span class="d-lbl" data-i18n="desk_epub">Éditeur EPUB</span>
   </div>
 
-  <div class="desktop-icon" onclick="openPhotoEditorWindow()">
+  <div class="desktop-icon" data-desk-id="app:photo" onclick="openPhotoEditorWindow()">
     <span class="d-ico" data-app-icon="photo" data-icon-size="lg">🎨</span>
     <span class="d-lbl" data-i18n="desk_photo">Éditeur Photo</span>
   </div>
 
-  <div class="desktop-icon" onclick="openPdfEditorWindow()">
+  <div class="desktop-icon" data-desk-id="app:pdf" onclick="openPdfEditorWindow()">
     <span class="d-ico" data-app-icon="pdf" data-icon-size="lg">📕</span>
     <span class="d-lbl" data-i18n="desk_pdf">Éditeur PDF</span>
   </div>
 
-  <div class="desktop-icon" onclick="openArchiveWindow()">
+  <div class="desktop-icon" data-desk-id="app:archive" onclick="openArchiveWindow()">
     <span class="d-ico" data-app-icon="archive" data-icon-size="lg">📦</span>
     <span class="d-lbl" data-i18n="desk_archive">Archiveur</span>
   </div>
 
-  <div class="desktop-icon" onclick="openOfficeWindow()">
+  <div class="desktop-icon" data-desk-id="app:office" onclick="openOfficeWindow()">
     <span class="d-ico" data-app-icon="office" data-icon-size="lg">📊</span>
     <span class="d-lbl" data-i18n="desk_office">IsrBox Office</span>
   </div>
 
-  <div class="desktop-icon" onclick="openMailWindow()">
+  <div class="desktop-icon" data-desk-id="app:mail" onclick="openMailWindow()">
     <span class="d-ico" data-app-icon="mail" data-icon-size="lg">📧</span>
     <span class="d-lbl" data-i18n="desk_mail">Messagerie</span>
   </div>
 
   <?php if ($firefox_allowed): ?>
-  <div class="desktop-icon" onclick="openFirefoxWindow()">
+  <div class="desktop-icon" data-desk-id="app:firefox" onclick="openFirefoxWindow()">
     <span class="d-ico" data-app-icon="firefox" data-icon-size="lg">🦊</span>
     <span class="d-lbl" data-i18n="desk_firefox">Firefox</span>
   </div>
   <?php endif; ?>
 
-  <div class="desktop-icon" onclick="openCalculatorWindow()">
+  <div class="desktop-icon" data-desk-id="app:calculator" onclick="openCalculatorWindow()">
     <span class="d-ico" data-app-icon="calculator" data-icon-size="lg">🧮</span>
     <span class="d-lbl" data-i18n="desk_calc">Calculatrice</span>
   </div>
 
-  <div class="desktop-icon" onclick="openSettingsWindow()">
+  <div class="desktop-icon" data-desk-id="app:settings" onclick="openSettingsWindow()">
     <span class="d-ico" data-app-icon="settings" data-icon-size="lg">⚙️</span>
     <span class="d-lbl" data-i18n="desk_settings">Paramètres</span>
   </div>
 
   <?php if ($is_admin): ?>
-  <div class="desktop-icon" onclick="openAdminWindow('overview')">
+  <div class="desktop-icon" data-desk-id="app:admin" onclick="openAdminWindow('overview')">
     <span class="d-ico" data-app-icon="admin" data-icon-size="lg">🛡️</span>
     <span class="d-lbl" data-i18n="desk_admin">Administration</span>
   </div>
@@ -1395,6 +1396,7 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
   <button type="button" class="ctx-item" onclick="hideContextMenus(); pickSambaWallpaper()">📁 <span data-i18n="wp_pick_samba">Depuis IsrBox</span></button>
   <div class="ctx-sep"></div>
   <button type="button" class="ctx-item" onclick="hideContextMenus(); openExplorerWindow('home', '', null)">📂 <span data-i18n="sm_new_exp">Nouvelle fenêtre Explorateur</span></button>
+  <button type="button" class="ctx-item" onclick="hideContextMenus(); resetDesktopIconPositions()">📐 <span data-i18n="desk_ctx_arrange">Réorganiser les icônes</span></button>
   <button type="button" class="ctx-item" onclick="hideContextMenus(); tileOpenWindows()">🪟 <span data-i18n="btn_tile">Mosaïque automatique</span></button>
 </div>
 
@@ -1493,6 +1495,7 @@ initAppearance();
 updateClock();
 setInterval(updateClock, 15000);
 renderDesktopShortcuts();
+if (typeof initDesktopIconsGrid === 'function') initDesktopIconsGrid();
 restoreOpenWindowsSession(<?= json_encode($init_share, $jsonFlags) ?>, <?= json_encode($init_path, $jsonFlags) ?>);
 
 const initFlash = document.getElementById('desktop-flash');
