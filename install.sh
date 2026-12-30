@@ -5,46 +5,228 @@ REPO_URL="https://github.com/danrn26/IsrBox.git"
 APP_BASE="/opt/samba-manager"
 DATA_DIR="/data"
 BACKUP_DIR="/mnt/backup-data"
-WEB_PORT="8088"
 
 if [[ $EUID -ne 0 ]]; then
   echo "❌ Please run this script as root (sudo bash)."
   exit 1
 fi
 
+# Helper: trilingual output (FR / EN / ES)
+UI_LANG="fr"
+msg() {
+  local fr="$1" en="$2" es="$3"
+  case "$UI_LANG" in
+    en) printf '%s' "$en" ;;
+    es) printf '%s' "$es" ;;
+    *)  printf '%s' "$fr" ;;
+  esac
+}
+
+# Helper: read from /dev/tty so "curl ... | sudo bash" stays interactive
+tty_read() {
+  local prompt="$1" varname="$2" default_val="${3:-}" val=""
+  if [[ -r /dev/tty ]]; then
+    read -rp "$prompt" val < /dev/tty || val="$default_val"
+  else
+    val="$default_val"
+  fi
+  printf -v "$varname" '%s' "${val:-$default_val}"
+}
+
+tty_read_secret() {
+  local prompt="$1" varname="$2" val=""
+  if [[ -r /dev/tty ]]; then
+    read -rsp "$prompt" val < /dev/tty || val=""
+    echo "" > /dev/tty
+  fi
+  printf -v "$varname" '%s' "$val"
+}
+
+is_yes() {
+  [[ "${1:-}" =~ ^[YyOoSs] ]]
+}
+
+clear 2>/dev/null || true
 echo "============================================================"
-echo "   IsrBox / Samba Manager — Full Installer (Ubuntu / Debian)"
+echo "     🛡️  IsrBox — Interactive Installer (Ubuntu / Debian)"
 echo "============================================================"
 echo ""
 
-# Lecture interactive compatible avec "curl ... | sudo bash"
-read -rp "Default UI language [en/fr/es] (default: en): " UI_LANG < /dev/tty || UI_LANG="en"
-UI_LANG="${UI_LANG:-en}"
-[[ "$UI_LANG" != "fr" && "$UI_LANG" != "es" ]] && UI_LANG="en"
+# ------------------------------------------------------------
+# 1. LANGUAGE / LANGUE / IDIOMA
+# ------------------------------------------------------------
+echo "1) Choisissez la langue / Choose language / Elige el idioma:"
+echo "   [1] Français (défaut)"
+echo "   [2] English"
+echo "   [3] Español"
+tty_read "   👉 Choix [1/2/3] (défaut: 1): " LANG_CHOICE "1"
+case "${LANG_CHOICE,,}" in
+  2|en|english)  UI_LANG="en" ;;
+  3|es|spanish|espanol|español) UI_LANG="es" ;;
+  *)             UI_LANG="fr" ;;
+esac
+echo ""
 
-read -rp "First admin username (default: admin): " ADMIN_USER < /dev/tty || ADMIN_USER="admin"
-ADMIN_USER="${ADMIN_USER:-admin}"
+# ------------------------------------------------------------
+# 2. EXPOSURE MODE: LAN vs INTERNET
+# ------------------------------------------------------------
+echo "2) $(msg \
+  "Où sera utilisé ce serveur ?" \
+  "Where will this server be deployed?" \
+  "¿Dónde se utilizará este servidor?")"
+echo "   [1] $(msg \
+  "LAN — Réseau local / bureau privé (port 8088, SMB local ouvert, pare-feu standard)" \
+  "LAN — Local / private network (port 8088, local SMB open, standard firewall)" \
+  "LAN — Red local / oficina privada (puerto 8088, SMB local abierto, cortafuegos estándar)")"
+echo "   [2] $(msg \
+  "Internet — Serveur exposé publiquement (port 443, pare-feu strict, WebDAV HTTPS, Let's Encrypt optionnel)" \
+  "Internet — Publicly exposed server (port 443, strict firewall, HTTPS WebDAV, optional Let's Encrypt)" \
+  "Internet — Servidor expuesto a Internet (puerto 443, cortafuegos estricto, WebDAV HTTPS, Let's Encrypt opcional)")"
 
+tty_read "   👉 $(msg "Choix [1/2] (défaut: 1): " "Choice [1/2] (default: 1): " "Opción [1/2] (predeterminado: 1): ")" NET_CHOICE "1"
+if [[ "${NET_CHOICE,,}" == "2" || "${NET_CHOICE,,}" == "internet" || "${NET_CHOICE,,}" == "wan" || "${NET_CHOICE,,}" == "public" ]]; then
+  NET_MODE="internet"
+  DEFAULT_PORT="443"
+else
+  NET_MODE="lan"
+  DEFAULT_PORT="8088"
+fi
+echo ""
+
+# ------------------------------------------------------------
+# 3. ADMIN USERNAME & PASSWORD
+# ------------------------------------------------------------
+echo "3) $(msg \
+  "Compte administrateur principal :" \
+  "Primary administrator account:" \
+  "Cuenta de administrador principal:")"
 while true; do
-  read -rsp "Password for ${ADMIN_USER} (min 4 chars): " ADMIN_PASS < /dev/tty
-  echo ""
-  if [[ ${#ADMIN_PASS} -ge 4 ]]; then
+  tty_read "   👉 $(msg "Nom de l'administrateur (défaut: admin): " "Admin username (default: admin): " "Nombre del administrador (predeterminado: admin): ")" ADMIN_USER "admin"
+  ADMIN_USER="$(printf '%s' "$ADMIN_USER" | tr -d '[:space:]')"
+  if [[ "$ADMIN_USER" == "root" ]]; then
+    echo "   ⚠️  $(msg "Utilisez un autre nom que 'root'." "Please choose a username other than 'root'." "Elige un nombre distinto de 'root'.")"
+    continue
+  fi
+  if [[ "$ADMIN_USER" =~ ^[a-zA-Z][a-zA-Z0-9._-]{1,31}$ ]]; then
     break
   fi
-  echo "⚠️  Password must be at least 4 characters."
+  echo "   ⚠️  $(msg "Nom invalide (lettres, chiffres, '.', '_' ou '-', 2 à 32 caractères)." "Invalid username (letters, digits, '.', '_' or '-', 2-32 chars)." "Nombre inválido (letras, dígitos, '.', '_' o '-', 2-32 caracteres).")"
 done
 
-read -rp "Web HTTPS port (default: 8088, or 443 for public domain): " INP_PORT < /dev/tty || INP_PORT="8088"
-INP_PORT="${INP_PORT:-8088}"
+while true; do
+  tty_read_secret "   🔑 $(msg "Mot de passe pour ${ADMIN_USER} (min 4 caractères): " "Password for ${ADMIN_USER} (min 4 chars): " "Contraseña para ${ADMIN_USER} (mín. 4 caracteres): ")" ADMIN_PASS
+  if [[ ${#ADMIN_PASS} -lt 4 ]]; then
+    echo "   ⚠️  $(msg "Le mot de passe doit contenir au moins 4 caractères." "Password must be at least 4 characters." "La contraseña debe tener al menos 4 caracteres.")"
+    continue
+  fi
+  tty_read_secret "   🔑 $(msg "Confirmez le mot de passe: " "Confirm password: " "Confirma la contraseña: ")" ADMIN_PASS2
+  if [[ "$ADMIN_PASS" == "$ADMIN_PASS2" ]]; then
+    break
+  fi
+  echo "   ⚠️  $(msg "Les mots de passe ne correspondent pas. Réessayez." "Passwords do not match. Please try again." "Las contraseñas no coinciden. Inténtalo de nuevo.")"
+done
+echo ""
+
+# ------------------------------------------------------------
+# 4. SERVER NAME (HOSTNAME)
+# ------------------------------------------------------------
+CUR_HOST="$(hostname 2>/dev/null || echo 'isrbox')"
+[[ -z "$CUR_HOST" ]] && CUR_HOST="isrbox"
+echo "4) $(msg \
+  "Nom du serveur (hostname réseau, ex: isrbox ou nas.mondomaine.com) :" \
+  "Server name (network hostname, e.g. isrbox or nas.mydomain.com):" \
+  "Nombre del servidor (hostname de red, ej: isrbox o nas.midominio.com):")"
+while true; do
+  tty_read "   👉 $(msg "Nom du serveur (défaut: ${CUR_HOST}): " "Server name (default: ${CUR_HOST}): " "Nombre del servidor (predeterminado: ${CUR_HOST}): ")" SERVER_NAME "${CUR_HOST}"
+  SERVER_NAME="$(printf '%s' "$SERVER_NAME" | tr -d '[:space:]')"
+  if [[ "$SERVER_NAME" =~ ^[a-zA-Z0-9]([a-zA-Z0-9.-]{0,61}[a-zA-Z0-9])?$ && "$SERVER_NAME" != *".."* ]]; then
+    break
+  fi
+  echo "   ⚠️  $(msg "Nom de serveur invalide (lettres, chiffres, '-' et '.')." "Invalid server name (letters, digits, '-' and '.')." "Nombre de servidor inválido (letras, dígitos, '-' y '.').")"
+done
+SERVER_SHORT="${SERVER_NAME%%.*}"
+# Samba NetBIOS name max 15 chars uppercase-safe
+NETBIOS_NAME="$(printf '%s' "${SERVER_SHORT}" | tr -cd 'a-zA-Z0-9-' | cut -c1-15)"
+[[ -z "$NETBIOS_NAME" ]] && NETBIOS_NAME="ISRBOX"
+echo ""
+
+# ------------------------------------------------------------
+# 5. NETWORK PORT, TLS & OPTIONAL MODULES
+# ------------------------------------------------------------
+tty_read "🌐 $(msg "Port HTTPS Web (défaut: ${DEFAULT_PORT}): " "Web HTTPS port (default: ${DEFAULT_PORT}): " "Puerto HTTPS Web (predeterminado: ${DEFAULT_PORT}): ")" INP_PORT "${DEFAULT_PORT}"
+WEB_PORT="${DEFAULT_PORT}"
 if [[ "$INP_PORT" =~ ^[0-9]+$ ]] && (( INP_PORT >= 1 && INP_PORT <= 65535 )); then
   WEB_PORT="$INP_PORT"
 fi
 
-read -rp "Install Calibre for EPUB <-> DOCX/MOBI/AZW3 conversion? [Y/n]: " INSTALL_CALIBRE < /dev/tty || INSTALL_CALIBRE="y"
-INSTALL_CALIBRE="${INSTALL_CALIBRE:-y}"
+PUBLIC_DOMAIN=""
+LE_EMAIL=""
+REQUIRE_2FA_ADMINS="false"
+if [[ "$NET_MODE" == "internet" ]]; then
+  DEFAULT_DOM=""
+  [[ "$SERVER_NAME" == *.* ]] && DEFAULT_DOM="$SERVER_NAME"
+  tty_read "🌍 $(msg "Nom de domaine public pour Let's Encrypt (laisser vide pour auto-signé${DEFAULT_DOM:+, défaut: $DEFAULT_DOM}): " "Public domain for Let's Encrypt (leave blank for self-signed${DEFAULT_DOM:+, default: $DEFAULT_DOM}): " "Dominio público para Let's Encrypt (vacío para autofirmado${DEFAULT_DOM:+, pred.: $DEFAULT_DOM}): ")" PUBLIC_DOMAIN "${DEFAULT_DOM}"
+  PUBLIC_DOMAIN="$(printf '%s' "$PUBLIC_DOMAIN" | tr -d '[:space:]')"
+  if [[ -n "$PUBLIC_DOMAIN" ]]; then
+    tty_read "📧 $(msg "Email pour le certificat Let's Encrypt (laisser vide pour ignorer): " "Email for Let's Encrypt certificate (leave blank to skip): " "Email para el certificado Let's Encrypt (vacío para omitir): ")" LE_EMAIL ""
+    LE_EMAIL="$(printf '%s' "$LE_EMAIL" | tr -d '[:space:]')"
+  fi
+  tty_read "🔐 $(msg "Exiger la 2FA (Authenticator) pour les administrateurs ? [O/n]: " "Require 2FA (Authenticator) for administrators? [Y/n]: " "¿Exigir 2FA (Authenticator) para administradores? [S/n]: ")" INP_2FA "y"
+  if is_yes "$INP_2FA"; then
+    REQUIRE_2FA_ADMINS="true"
+  fi
+fi
 
+tty_read "📖 $(msg "Installer Calibre (conversion EPUB ↔ DOCX/MOBI) ? [O/n]: " "Install Calibre (EPUB <-> DOCX/MOBI conversion)? [Y/n]: " "¿Instalar Calibre (conversión EPUB <-> DOCX/MOBI)? [S/n]: ")" INSTALL_CALIBRE "y"
+tty_read "📊 $(msg "Installer IsrBox Office / Collabora Online maintenant (~450 Mo) ? [o/N]: " "Install IsrBox Office / Collabora Online now (~450 MB)? [y/N]: " "¿Instalar IsrBox Office / Collabora Online ahora (~450 MB)? [s/N]: ")" INSTALL_OFFICE "n"
+
+# ------------------------------------------------------------
+# SUMMARY & CONFIRMATION
+# ------------------------------------------------------------
 echo ""
-echo "📦 [1/6] Installing system dependencies..."
+echo "============================================================"
+echo "  📋 $(msg "Récapitulatif de l'installation IsrBox" "IsrBox Installation Summary" "Resumen de instalación de IsrBox")"
+echo "============================================================"
+echo "  1. $(msg "Langue" "Language" "Idioma")            : ${UI_LANG^^}"
+echo "  2. $(msg "Exposition" "Network mode" "Modo de red")        : ${NET_MODE^^} ($(msg "Pare-feu" "Firewall" "Cortafuegos"): $([[ "$NET_MODE" == "internet" ]] && echo "STRICT + WebDAV" || echo "STANDARD LAN"))"
+echo "  3. $(msg "Administrateur" "Admin user" "Administrador")    : ${ADMIN_USER}"
+echo "  4. $(msg "Nom du serveur" "Server name" "Servidor")    : ${SERVER_NAME}"
+echo "     $(msg "Port HTTPS Web" "Web HTTPS port" "Puerto HTTPS")    : ${WEB_PORT}"
+if [[ -n "$PUBLIC_DOMAIN" ]]; then
+  echo "     $(msg "Domaine public" "Public domain" "Dominio público")    : ${PUBLIC_DOMAIN} $([[ -n "$LE_EMAIL" ]] && echo "(Let's Encrypt: ${LE_EMAIL})" || echo "(TLS self-signed)")"
+fi
+echo "     Calibre           : $(is_yes "$INSTALL_CALIBRE" && echo "ON" || echo "OFF")"
+echo "     IsrBox Office     : $(is_yes "$INSTALL_OFFICE" && echo "ON" || echo "OFF ($(msg "installable en 1 clic dans Admin" "1-click install in Admin" "instalable en 1 clic en Admin"))")"
+echo "============================================================"
+tty_read "🚀 $(msg "Lancer l'installation ? [O/n]: " "Start installation? [Y/n]: " "¿Iniciar la instalación? [S/n]: ")" CONFIRM_GO "y"
+if ! is_yes "$CONFIRM_GO"; then
+  echo "$(msg "Installation annulée." "Installation cancelled." "Instalación cancelada.")"
+  exit 0
+fi
+
+# ------------------------------------------------------------
+# APPLY SERVER HOSTNAME
+# ------------------------------------------------------------
+echo ""
+echo "🏷️  [0/6] $(msg "Configuration du nom du serveur (${SERVER_NAME})..." "Configuring server hostname (${SERVER_NAME})..." "Configurando el nombre del servidor (${SERVER_NAME})...")"
+if command -v hostnamectl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
+  hostnamectl set-hostname "${SERVER_NAME}" || true
+else
+  echo "${SERVER_NAME}" > /etc/hostname
+  hostname "${SERVER_NAME}" 2>/dev/null || true
+fi
+if [[ -f /etc/hosts ]]; then
+  if grep -Eq '^127\.0\.1\.1[[:space:]]' /etc/hosts; then
+    sed -i -E "s|^127\.0\.1\.1[[:space:]].*|127.0.1.1\t${SERVER_NAME} ${SERVER_SHORT}|" /etc/hosts
+  else
+    printf '127.0.1.1\t%s %s\n' "${SERVER_NAME}" "${SERVER_SHORT}" >> /etc/hosts
+  fi
+fi
+
+# ------------------------------------------------------------
+# STEP 1: DEPENDENCIES
+# ------------------------------------------------------------
+echo "📦 [1/6] $(msg "Installation des dépendances système..." "Installing system dependencies..." "Instalando dependencias del sistema...")"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 PKGS=(
@@ -55,12 +237,15 @@ PKGS=(
   python3 python3-pymysql python3-fitz python3-pil ghostscript unattended-upgrades fail2ban
   wireguard wireguard-tools qrencode
 )
-if [[ "$INSTALL_CALIBRE" =~ ^[YyOo]$ ]]; then
+if is_yes "$INSTALL_CALIBRE"; then
   PKGS+=(calibre)
 fi
 apt-get install -y -qq "${PKGS[@]}"
 
-echo "📁 [2/6] Deploying Samba Manager into ${APP_BASE}..."
+# ------------------------------------------------------------
+# STEP 2: DEPLOY FILES
+# ------------------------------------------------------------
+echo "📁 [2/6] $(msg "Déploiement d'IsrBox dans ${APP_BASE}..." "Deploying IsrBox into ${APP_BASE}..." "Desplegando IsrBox en ${APP_BASE}...")"
 mkdir -p "${APP_BASE}" "${APP_BASE}/config" "${APP_BASE}/tmp" \
          "${DATA_DIR}/global" "${DATA_DIR}/users" "${DATA_DIR}/groups" \
          "${BACKUP_DIR}"
@@ -74,7 +259,7 @@ cp -r "${TMP_CLONE}/web" "${APP_BASE}/"
 [[ -d "${TMP_CLONE}/clients" ]] && cp -r "${TMP_CLONE}/clients" "${APP_BASE}/"
 cp "${TMP_CLONE}/VERSION" "${APP_BASE}/VERSION"
 
-# Appliquer la langue par défaut choisie
+# Apply chosen default UI language
 sed -i "s/const DEFAULT_UI_LANG = '[^']*';/const DEFAULT_UI_LANG = '${UI_LANG}';/" "${APP_BASE}/web/index.php"
 
 groupadd -f smbusers
@@ -93,7 +278,10 @@ chmod 770 "${APP_BASE}/tmp"
 chown root:smbusers "${DATA_DIR}/global"
 chmod 2775 "${DATA_DIR}/global"
 
-echo "🗄️  [3/6] Configuring MariaDB..."
+# ------------------------------------------------------------
+# STEP 3: MARIADB
+# ------------------------------------------------------------
+echo "🗄️  [3/6] $(msg "Configuration de MariaDB..." "Configuring MariaDB..." "Configurando MariaDB...")"
 systemctl enable --now mariadb
 
 DB_NAME="samba_manager"
@@ -124,7 +312,10 @@ CFG
 chown root:root "${APP_BASE}/config/mariadb.cnf"
 chmod 600 "${APP_BASE}/config/mariadb.cnf"
 
-echo "🌐 [4/6] Configuring Apache2 on port ${WEB_PORT}..."
+# ------------------------------------------------------------
+# STEP 4: APACHE2 & TLS
+# ------------------------------------------------------------
+echo "🌐 [4/6] $(msg "Configuration d'Apache2 HTTPS sur le port ${WEB_PORT}..." "Configuring Apache2 HTTPS on port ${WEB_PORT}..." "Configurando Apache2 HTTPS en el puerto ${WEB_PORT}...")"
 PHP_VER="$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')"
 cat <<PHPINI > "/etc/php/${PHP_VER}/apache2/conf.d/99-samba-manager.ini"
 upload_max_filesize = 2G
@@ -145,17 +336,22 @@ fi
 
 a2enmod ssl headers deflate expires proxy proxy_http proxy_wstunnel rewrite >/dev/null
 SERVER_IP_TLS="$(hostname -I | awk '{print $1}')"
+SAN_LIST="DNS:${SERVER_NAME},DNS:${SERVER_SHORT}.local,DNS:localhost,IP:127.0.0.1"
+[[ -n "${SERVER_IP_TLS}" ]] && SAN_LIST="${SAN_LIST},IP:${SERVER_IP_TLS}"
+[[ -n "${PUBLIC_DOMAIN}" && "${PUBLIC_DOMAIN}" != "${SERVER_NAME}" ]] && SAN_LIST="DNS:${PUBLIC_DOMAIN},${SAN_LIST}"
+
 if [[ ! -f /etc/ssl/certs/samba-manager.crt ]]; then
   openssl req -x509 -nodes -days 3650 -newkey rsa:2048 \
     -keyout /etc/ssl/private/samba-manager.key \
     -out /etc/ssl/certs/samba-manager.crt \
-    -subj "/CN=$(hostname)" \
-    -addext "subjectAltName=DNS:$(hostname),DNS:localhost,IP:127.0.0.1,IP:${SERVER_IP_TLS}" >/dev/null 2>&1
+    -subj "/CN=${PUBLIC_DOMAIN:-${SERVER_NAME}}" \
+    -addext "subjectAltName=${SAN_LIST}" >/dev/null 2>&1
   chmod 600 /etc/ssl/private/samba-manager.key
 fi
 
 cat <<VHOST > /etc/apache2/sites-available/samba-manager.conf
 <VirtualHost *:${WEB_PORT}>
+    ServerName ${PUBLIC_DOMAIN:-${SERVER_NAME}}
     DocumentRoot ${APP_BASE}/web
     SSLEngine on
     SSLCertificateFile /etc/ssl/certs/samba-manager.crt
@@ -193,7 +389,7 @@ cat <<VHOST > /etc/apache2/sites-available/samba-manager.conf
     </Location>
     ProxyPass /webdav/ http://127.0.0.1:8089/webdav/ flushpackets=on timeout=3600 disablereuse=On
     ProxyPassReverse /webdav/ http://127.0.0.1:8089/webdav/
-    ProxyPassMatch ^(/webdav)$ http://127.0.0.1:8089$1/ flushpackets=on timeout=3600 disablereuse=On
+    ProxyPassMatch ^(/webdav)$ http://127.0.0.1:8089\$1/ flushpackets=on timeout=3600 disablereuse=On
     # End IsrBox WebDAV Proxy
     ErrorLog \${APACHE_LOG_DIR}/samba-manager-error.log
     CustomLog \${APACHE_LOG_DIR}/samba-manager-access.log combined
@@ -204,7 +400,10 @@ a2ensite samba-manager.conf >/dev/null
 systemctl enable --now apache2
 systemctl reload apache2
 
-echo "⚙️  [5/6] Installing systemd API daemon & Samba..."
+# ------------------------------------------------------------
+# STEP 5: SYSTEMD UNITS & SAMBA
+# ------------------------------------------------------------
+echo "⚙️  [5/6] $(msg "Installation des services systemd & Samba (${NETBIOS_NAME})..." "Installing systemd services & Samba (${NETBIOS_NAME})..." "Instalando servicios systemd y Samba (${NETBIOS_NAME})...")"
 cat <<UNIT > /etc/systemd/system/samba-manager-api.service
 [Unit]
 Description=Samba Manager Socket API Daemon
@@ -258,10 +457,11 @@ UNIT
 
 groupadd -f smbusers
 cp -n /etc/samba/smb.conf /etc/samba/smb.conf.orig 2>/dev/null || true
-cat << 'SMBCONF' > /etc/samba/smb.conf
+cat << SMBCONF > /etc/samba/smb.conf
 [global]
    workgroup = WORKGROUP
-   server string = %h Samba Server
+   netbios name = ${NETBIOS_NAME}
+   server string = ${SERVER_NAME} IsrBox Server
    server role = standalone server
    security = user
    map to guest = Bad User
@@ -300,15 +500,29 @@ SMBCONF
 
 systemctl daemon-reload
 systemctl enable --now smbd nmbd || systemctl enable --now smbd
+systemctl enable --now avahi-daemon wsdd-server >/dev/null 2>&1 || true
 systemctl enable --now samba-manager-api.service
 
 sleep 2
 
-echo "👤 [6/6] Creating initial admin user (${ADMIN_USER})..."
+# ------------------------------------------------------------
+# STEP 6: ADMIN USER, SECURITY, FIREWALL, FIREFOX & OPTIONAL OFFICE
+# ------------------------------------------------------------
+echo "👤 [6/6] $(msg "Création du compte admin (${ADMIN_USER}) et sécurisation (${NET_MODE^^})..." "Creating admin user (${ADMIN_USER}) & applying ${NET_MODE^^} profile..." "Creando administrador (${ADMIN_USER}) y aplicando perfil ${NET_MODE^^}...")"
 
 WG_PORT="51820"
 WG_SUBNET="10.66.66"
-WG_HOST="$(curl -4 -fsS --max-time 5 https://api.ipify.org 2>/dev/null || curl -4 -fsS --max-time 5 https://ifconfig.me 2>/dev/null || ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}' | head -n1)"
+LAN_IP="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}' | head -n1)"
+[[ -z "$LAN_IP" ]] && LAN_IP="$(hostname -I | awk '{print $1}')"
+if [[ "$NET_MODE" == "internet" ]]; then
+  if [[ -n "$PUBLIC_DOMAIN" ]]; then
+    WG_HOST="$PUBLIC_DOMAIN"
+  else
+    WG_HOST="$(curl -4 -fsS --max-time 5 https://api.ipify.org 2>/dev/null || curl -4 -fsS --max-time 5 https://ifconfig.me 2>/dev/null || echo "${LAN_IP}")"
+  fi
+else
+  WG_HOST="${LAN_IP:-127.0.0.1}"
+fi
 WG_HOST="${WG_HOST:-127.0.0.1}"
 
 if ! id "${ADMIN_USER}" >/dev/null 2>&1; then
@@ -325,32 +539,50 @@ python3 "${APP_BASE}/bin/samba-manager-db.py" --api-add-user "${ADMIN_USER}" "${
 usermod -aG smbusers "${ADMIN_USER}" || true
 python3 "${APP_BASE}/bin/samba-manager-db.py" --api-set-admins "${ADMIN_USER}" || true
 
-echo "🦊 Installing native Firefox & noVNC runtime (on-demand browser)..."
+echo "🦊 $(msg "Installation de Firefox natif & TigerVNC/noVNC..." "Installing native Firefox & TigerVNC/noVNC..." "Instalando Firefox nativo y TigerVNC/noVNC...")"
 python3 -c "import sys; sys.path.insert(0, '${APP_BASE}/bin'); import firefox_manager as fm; fm.firefox_install()" || echo "⚠️ Firefox auto-install will complete automatically on first launch."
 
-echo "🛡️ Applying Apache TLS hardening & Fail2ban protection..."
-python3 "${APP_BASE}/bin/samba-manager-db.py" --api-sec-set-settings '{"require_2fa_admins":false,"require_2fa_all":false,"session_idle_timeout_min":60,"hsts_enabled":false,"fail2ban_enabled":true,"fail2ban_maxretry":5,"fail2ban_findtime_min":15,"fail2ban_bantime_min":60,"fail2ban_protect_ssh":true,"trust_proxy_headers":false}' >/dev/null 2>&1 || echo "⚠️ Security hardening can be configured anytime in Admin -> Security."
-
-# Ouvrir les ports dans UFW si actif
-if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
-  ufw allow "${WEB_PORT}/tcp" >/dev/null || true
-  ufw allow from 10.0.0.0/8 to any port 445 proto tcp >/dev/null || true
-  ufw allow from 172.16.0.0/12 to any port 445 proto tcp >/dev/null || true
-  ufw allow from 192.168.0.0/16 to any port 445 proto tcp >/dev/null || true
-  ufw allow 51820/udp >/dev/null || true
+if is_yes "$INSTALL_OFFICE"; then
+  echo "📊 $(msg "Installation de Collabora Online (IsrBox Office)..." "Installing Collabora Online (IsrBox Office)..." "Instalando Collabora Online (IsrBox Office)...")"
+  python3 "${APP_BASE}/bin/samba-manager-db.py" --api-office-install >/dev/null 2>&1 || echo "⚠️ Office install can be retried anytime in Admin -> Office."
 fi
 
-SERVER_IP="$(hostname -I | awk '{print $1}')"
-echo ""
-echo "============================================================"
-echo "✅ Samba Manager installed successfully!"
-echo "============================================================"
-echo "🌐 Web Desktop : https://${SERVER_IP}:${WEB_PORT}"
-echo "👤 Admin user  : ${ADMIN_USER}"
-echo "📁 Data path   : ${DATA_DIR}"
-echo "💾 Backups     : ${BACKUP_DIR}"
-echo "🔌 Ports       : ${WEB_PORT}/tcp (Web), 445/tcp (SMB), 51820/udp (WireGuard)"
-echo "============================================================"
+HSTS_VAL="false"
+if [[ "$NET_MODE" == "internet" && -n "$PUBLIC_DOMAIN" && -n "$LE_EMAIL" ]]; then
+  echo "🔐 $(msg "Demande du certificat Let's Encrypt pour ${PUBLIC_DOMAIN}..." "Requesting Let's Encrypt certificate for ${PUBLIC_DOMAIN}..." "Solicitando certificado Let's Encrypt para ${PUBLIC_DOMAIN}...")"
+  if python3 "${APP_BASE}/bin/samba-manager-db.py" --api-sec-letsencrypt "${PUBLIC_DOMAIN}" "${LE_EMAIL}" "standalone" >/dev/null 2>&1; then
+    HSTS_VAL="true"
+  else
+    echo "⚠️ $(msg "Let's Encrypt a échoué (DNS ou port 80 non prêt) — certificat auto-signé conservé, réessayable dans Admin -> Sécurité." "Let's Encrypt failed (DNS/port 80 not ready) — keeping self-signed cert; retry anytime in Admin -> Security." "Let's Encrypt falló (DNS/puerto 80 no listo) — se mantiene autofirmado; reintenta en Admin -> Seguridad.")"
+  fi
+fi
+
+echo "🛡️ $(msg "Application du durcissement Apache, Fail2ban & Pare-feu (${NET_MODE^^})..." "Applying Apache hardening, Fail2ban & Firewall (${NET_MODE^^})..." "Aplicando seguridad Apache, Fail2ban y Cortafuegos (${NET_MODE^^})...")"
+SEC_JSON="{\"require_2fa_admins\":${REQUIRE_2FA_ADMINS},\"require_2fa_all\":false,\"session_idle_timeout_min\":60,\"hsts_enabled\":${HSTS_VAL},\"fail2ban_enabled\":true,\"fail2ban_maxretry\":5,\"fail2ban_findtime_min\":15,\"fail2ban_bantime_min\":60,\"fail2ban_protect_ssh\":true,\"trust_proxy_headers\":false}"
+python3 "${APP_BASE}/bin/samba-manager-db.py" --api-sec-set-settings "${SEC_JSON}" >/dev/null 2>&1 || true
+
+if [[ "$NET_MODE" == "internet" ]]; then
+  python3 "${APP_BASE}/bin/samba-manager-db.py" --api-webdav-set 1 0 >/dev/null 2>&1 || true
+  python3 "${APP_BASE}/bin/samba-manager-db.py" --api-fw-defaults strict >/dev/null 2>&1 || true
+  if [[ "$HSTS_VAL" == "true" ]]; then
+    iptables -I INPUT 3 -p tcp --dport 80 -m comment --comment "Let's Encrypt ACME" -j ACCEPT >/dev/null 2>&1 || true
+    iptables-save > /etc/iptables/rules.v4 2>/dev/null || true
+  fi
+else
+  python3 "${APP_BASE}/bin/samba-manager-db.py" --api-fw-defaults standard >/dev/null 2>&1 || true
+fi
+
+# Also open ports in UFW if UFW is active
+if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
+  ufw allow "${WEB_PORT}/tcp" >/dev/null || true
+  [[ "$HSTS_VAL" == "true" ]] && ufw allow 80/tcp >/dev/null || true
+  if [[ "$NET_MODE" == "lan" ]]; then
+    ufw allow from 10.0.0.0/8 to any port 445 proto tcp >/dev/null || true
+    ufw allow from 172.16.0.0/12 to any port 445 proto tcp >/dev/null || true
+    ufw allow from 192.168.0.0/16 to any port 445 proto tcp >/dev/null || true
+  fi
+  ufw allow 51820/udp >/dev/null || true
+fi
 
 sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1 || true
 cat << 'WG_SYSCTL' > /etc/sysctl.d/99-wg-forward.conf
@@ -366,3 +598,25 @@ ExecStartPost=/usr/bin/python3 -c 'import importlib.util; s=importlib.util.spec_
 WG_DROPIN
   systemctl daemon-reload
 fi
+
+DISPLAY_HOST="${PUBLIC_DOMAIN:-${LAN_IP:-127.0.0.1}}"
+URL_PORT_SUFFIX=":${WEB_PORT}"
+[[ "${WEB_PORT}" == "443" ]] && URL_PORT_SUFFIX=""
+
+echo ""
+echo "============================================================"
+echo "✅ $(msg "IsrBox installé avec succès !" "IsrBox installed successfully!" "¡IsrBox instalado correctamente!")"
+echo "============================================================"
+echo "🌐 $(msg "Bureau Web" "Web Desktop" "Escritorio Web") : https://${DISPLAY_HOST}${URL_PORT_SUFFIX}"
+echo "🏷️  $(msg "Serveur" "Server" "Servidor")    : ${SERVER_NAME} (NetBIOS: ${NETBIOS_NAME})"
+echo "🌍 $(msg "Mode" "Mode" "Modo")       : ${NET_MODE^^}"
+echo "👤 $(msg "Admin" "Admin" "Admin")      : ${ADMIN_USER}"
+echo "📁 $(msg "Données" "Data path" "Datos")    : ${DATA_DIR}"
+echo "💾 $(msg "Sauvegardes" "Backups" "Copias") : ${BACKUP_DIR}"
+if [[ "$NET_MODE" == "internet" ]]; then
+  echo "🌐 WebDAV     : https://${DISPLAY_HOST}${URL_PORT_SUFFIX}/webdav/"
+  echo "🔌 $(msg "Ports WAN" "WAN Ports" "Puertos WAN")  : ${WEB_PORT}/tcp (HTTPS/WebDAV), 51820/udp (WireGuard) — SMB 445 $(msg "bloqué sur WAN" "blocked on WAN" "bloqueado en WAN")"
+else
+  echo "🔌 $(msg "Ports LAN" "LAN Ports" "Puertos LAN")  : ${WEB_PORT}/tcp (Web), 445/tcp (SMB LAN), 51820/udp (WireGuard)"
+fi
+echo "============================================================"
