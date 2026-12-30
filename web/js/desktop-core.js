@@ -70,7 +70,7 @@ function saveOpenWindowsSession() {
   if (__restoringWinSession) return;
   try {
     const persistableTypes = new Set([
-      'explorer', 'admin', 'settings', 'calculator', 'solitaire', 'mail',
+      'explorer', 'admin', 'settings', 'calculator', 'solitaire', 'photos', 'mail',
       'notepad', 'epub', 'photo', 'pdf', 'archive', 'office', 'firefox', 'viewer'
     ]);
     const list = Array.from(windowsRegistry.values())
@@ -139,6 +139,9 @@ function restoreOpenWindowsSession(initShare = 'home', initPath = '') {
             break;
           case 'solitaire':
             if (typeof openSolitaireWindow === 'function') meta = openSolitaireWindow();
+            break;
+          case 'photos':
+            if (typeof openPhotosWindow === 'function') meta = openPhotosWindow();
             break;
           case 'mail':
             if (typeof openMailWindow === 'function') meta = openMailWindow();
@@ -1167,6 +1170,42 @@ const WIN_TUTORIALS = {
         'Elige 1 o 3 cartas, 4 temas de tapete, Deshacer (Ctrl+Z), Pista (H) y Autocompletar.'
       ],
       tip: 'Tu partida actual y tus récords se guardan automáticamente.'
+    }
+  },
+  photos: {
+    icon: '🖼️',
+    fr: {
+      title: 'Photos IsrBox',
+      desc: 'Visionnez, triez, classez par date et organisez toute votre photothèque en albums et favoris.',
+      steps: [
+        'Parcourez toutes vos photos par chronologie mensuelle, dossier, album, étiquette, favoris ou doublons.',
+        'Cliquez sur une photo pour ouvrir la visionneuse cinéma (zoom, diaporama, rotation, infos EXIF, note ★, tags).',
+        'Cochez plusieurs photos pour les ajouter à un album, les déplacer, les compresser ou les supprimer en lot.',
+        'Utilisez ✨ Classer pour ranger automatiquement un dossier en sous-dossiers Année/Mois selon la date EXIF.'
+      ],
+      tip: 'Raccourcis visionneuse : ← / → naviguer, Espace diaporama, F favori, R pivoter, I infos EXIF.'
+    },
+    en: {
+      title: 'IsrBox Photos',
+      desc: 'Browse, sort, auto-organize by date and manage your entire photo library with albums and favorites.',
+      steps: [
+        'Browse all your photos by monthly timeline, folder, album, tags, favorites or exact duplicate detector.',
+        'Click any photo to open the cinema viewer (zoom, slideshow, rotate, EXIF info, ★ rating, tags).',
+        'Check multiple photos to batch-add to albums, move, compress or delete them.',
+        'Use ✨ Auto-Sort to organize any folder into clean Year/Month subfolders by EXIF date.'
+      ],
+      tip: 'Viewer shortcuts: ← / → navigate, Space slideshow, F favorite, R rotate, I EXIF info.'
+    },
+    es: {
+      title: 'Fotos IsrBox',
+      desc: 'Visualiza, ordena por fecha y organiza toda tu fototeca con álbumes y favoritos.',
+      steps: [
+        'Explora tus fotos por cronología mensual, carpeta, álbum, etiquetas, favoritos o detector de duplicados.',
+        'Haz clic en una foto para abrir el visor cine (zoom, presentación, rotar, datos EXIF, ★ y etiquetas).',
+        'Selecciona varias fotos para añadirlas a un álbum, moverlas, comprimirlas o eliminarlas en lote.',
+        'Usa ✨ Clasificar para ordenar carpetas automáticamente por Año/Mes según fecha EXIF.'
+      ],
+      tip: 'Atajos del visor: ← / → navegar, Espacio presentación, F favorito, R rotar, I info EXIF.'
     }
   },
   notepad: {

@@ -149,7 +149,21 @@
         <text x="23" y="18.5" fill="#0f172a" font-size="6.2" font-weight="800" font-family="system-ui,sans-serif">A</text>
         <text x="28" y="27.5" text-anchor="middle" fill="#0f172a" font-size="11.5" font-weight="800" font-family="system-ui,sans-serif">♠</text>
       </g>
-    `, '#6ee7b7')
+    `, '#6ee7b7'),
+
+    photos: () => squircle('#ffffff', '#e2e8f0', `
+      <g opacity="0.92">
+        <rect x="20.5" y="9.5" width="7" height="13" rx="3.5" fill="#f97316"/>
+        <rect x="20.5" y="25.5" width="7" height="13" rx="3.5" fill="#3b82f6"/>
+        <rect x="9.5" y="20.5" width="13" height="7" rx="3.5" fill="#ec4899"/>
+        <rect x="25.5" y="20.5" width="13" height="7" rx="3.5" fill="#22c55e"/>
+        <rect x="20.5" y="9.5" width="7" height="13" rx="3.5" fill="#facc15" transform="rotate(45 24 24)"/>
+        <rect x="20.5" y="25.5" width="7" height="13" rx="3.5" fill="#a855f7" transform="rotate(45 24 24)"/>
+        <rect x="9.5" y="20.5" width="13" height="7" rx="3.5" fill="#ef4444" transform="rotate(45 24 24)"/>
+        <rect x="25.5" y="20.5" width="13" height="7" rx="3.5" fill="#06b6d4" transform="rotate(45 24 24)"/>
+      </g>
+      <circle cx="24" cy="24" r="3.4" fill="#ffffff"/>
+    `, '#bae6fd')
   };
 
   function renderAppIcon(key, size = 'md') {

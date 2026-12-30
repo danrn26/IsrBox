@@ -4488,6 +4488,289 @@ def dispatch_command(argv, conn):
                 shutil.rmtree(tmp_dir, ignore_errors=True)
 
         raise RuntimeError(f"Unknown archive command: {cmd}")
+    elif cmd.startswith("--api-photos-"):
+        if BIN_DIR not in sys.path:
+            sys.path.insert(0, BIN_DIR)
+        import photos_manager as phm
+
+        def _safe_photos_payload(username, token):
+            u_clean = re.sub(r"[^a-zA-Z0-9._-]", "_", username)
+            if not re.match(rf"^ph_req_{re.escape(u_clean)}_[a-f0-9]{{16}}\.json$", token or ""):
+                raise RuntimeError("Invalid photos payload token.")
+            base_real = os.path.realpath(UPLOAD_TMP_DIR)
+            full = os.path.realpath(os.path.join(base_real, token))
+            if not full.startswith(base_real + os.sep) or not os.path.isfile(full):
+                raise RuntimeError("Photos payload not found.")
+            try:
+                with open(full, "r", encoding="utf-8") as f:
+                    return json.load(f)
+            finally:
+                try:
+                    os.unlink(full)
+                except OSError:
+                    pass
+
+        if cmd == "--api-photos-scan":
+            u = argv[2]
+            sh_filter = argv[3] if len(argv) > 3 else ""
+            roots = get_user_allowed_roots(conn, u)
+            return json.dumps(phm.photos_scan(u, roots, share_filter=sh_filter))
+
+        elif cmd == "--api-photos-thumb":
+            u, sh, rel = argv[2], argv[3], argv[4]
+            dim = int(argv[5]) if len(argv) > 5 and str(argv[5]).isdigit() else 420
+            info, _, target_p = resolve_safe_path(conn, u, sh, rel)
+            if not os.path.isfile(target_p):
+                raise RuntimeError("Photo not found.")
+            _assert_user_can_read(u, info["group"], target_p)
+            return json.dumps(phm.photos_get_or_create_thumb(u, target_p, max_dim=dim))
+
+        elif cmd == "--api-photos-meta":
+            u, op, tok = argv[2], argv[3], argv[4]
+            payload = _safe_photos_payload(u, tok)
+            return json.dumps(phm.photos_library_action(u, op, payload))
+
+        elif cmd == "--api-photos-rotate":
+            u, sh, rel = argv[2], argv[3], argv[4]
+            deg = int(argv[5]) if len(argv) > 5 else 90
+            info, _, target_p = resolve_safe_path(conn, u, sh, rel)
+            if not os.path.isfile(target_p):
+                raise RuntimeError("Photo not found.")
+            _assert_user_can_read(u, info["group"], target_p)
+            tmp_dir = tempfile.mkdtemp(prefix="isr_ph_rot_")
+            try:
+                tmp_out = os.path.join(tmp_dir, os.path.basename(target_p))
+                res = phm.photos_rotate_file(target_p, tmp_out, degrees=deg)
+                src_fd = os.open(tmp_out, os.O_RDONLY)
+                parent_dir = os.path.dirname(target_p)
+                try:
+                    def _do_write():
+                        tmp_dst = os.path.join(parent_dir, f".isrph_tmp_{os.getpid()}_{os.urandom(4).hex()}")
+                        try:
+                            os.lseek(src_fd, 0, os.SEEK_SET)
+                            with open(tmp_dst, "wb") as out_f:
+                                while True:
+                                    ch = os.read(src_fd, 65536)
+                                    if not ch:
+                                        break
+                                    out_f.write(ch)
+                            os.replace(tmp_dst, target_p)
+                        except Exception:
+                            try:
+                                if os.path.exists(tmp_dst):
+                                    os.unlink(tmp_dst)
+                            except OSError:
+                                pass
+                            raise
+                    run_as_user_task(u, info["group"], _do_write)
+                finally:
+                    os.close(src_fd)
+                return json.dumps(res)
+            finally:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+
+        elif cmd == "--api-photos-rename":
+            u, sh, rel, new_name = argv[2], argv[3], argv[4], argv[5]
+            clean_name = re.sub(r"[/\\\x00]", "", (new_name or "").strip())
+            if not clean_name or clean_name in (".", ".."):
+                raise RuntimeError("Invalid filename.")
+            info, base_real, src_p = resolve_safe_path(conn, u, sh, rel)
+            if not os.path.isfile(src_p):
+                raise RuntimeError("Photo not found.")
+            parent_rel = os.path.dirname(rel.strip("/"))
+            dst_rel = f"{parent_rel}/{clean_name}" if parent_rel else clean_name
+            _, _, dst_p = resolve_safe_path(conn, u, sh, dst_rel)
+            if os.path.exists(dst_p):
+                raise RuntimeError("A file with that name already exists.")
+            def _do_ren():
+                os.rename(src_p, dst_p)
+            run_as_user_task(u, info["group"], _do_ren)
+            phm.photos_remap_ids(u, {f"{sh}::{rel.strip('/')}": f"{sh}::{dst_rel}"})
+            return json.dumps({"ok": True, "new_rel": dst_rel, "new_name": clean_name})
+
+        elif cmd == "--api-photos-move":
+            u, tok = argv[2], argv[3]
+            payload = _safe_photos_payload(u, tok)
+            items = payload.get("items") or []
+            dst_sh = normalize_share_key(str(payload.get("dst_share") or "home"))
+            dst_dir = str(payload.get("dst_dir") or "").strip().strip("/")
+            if not items:
+                raise RuntimeError("No photos selected.")
+            dst_info, _, dst_dir_abs = resolve_safe_path(conn, u, dst_sh, dst_dir)
+            moved = 0
+            remap = {}
+            for it in items:
+                src_sh = normalize_share_key(str(it.get("share") or ""))
+                src_rel = str(it.get("rel") or "").strip().lstrip("/")
+                src_info, _, src_p = resolve_safe_path(conn, u, src_sh, src_rel)
+                if not os.path.isfile(src_p):
+                    continue
+                _assert_user_can_read(u, src_info["group"], src_p)
+                fname = os.path.basename(src_p)
+                cand_rel = f"{dst_dir}/{fname}" if dst_dir else fname
+                if src_sh == dst_sh and src_rel == cand_rel:
+                    continue
+                _, _, cand_abs = resolve_safe_path(conn, u, dst_sh, cand_rel)
+                if os.path.exists(cand_abs):
+                    stem, ext = os.path.splitext(fname)
+                    for i in range(1, 500):
+                        alt_name = f"{stem}_{i}{ext}"
+                        cand_rel = f"{dst_dir}/{alt_name}" if dst_dir else alt_name
+                        _, _, cand_abs = resolve_safe_path(conn, u, dst_sh, cand_rel)
+                        if not os.path.exists(cand_abs):
+                            break
+                src_fd = os.open(src_p, os.O_RDONLY)
+                try:
+                    def _do_copy():
+                        os.makedirs(dst_dir_abs, exist_ok=True)
+                        tmp_dst = os.path.join(dst_dir_abs, f".isrph_mv_{os.getpid()}_{os.urandom(4).hex()}")
+                        try:
+                            os.lseek(src_fd, 0, os.SEEK_SET)
+                            with open(tmp_dst, "wb") as out_f:
+                                while True:
+                                    ch = os.read(src_fd, 65536)
+                                    if not ch:
+                                        break
+                                    out_f.write(ch)
+                            os.replace(tmp_dst, cand_abs)
+                        except Exception:
+                            if os.path.exists(tmp_dst):
+                                try:
+                                    os.unlink(tmp_dst)
+                                except OSError:
+                                    pass
+                            raise
+                    run_as_user_task(u, dst_info["group"], _do_copy)
+                finally:
+                    os.close(src_fd)
+                def _do_rm_src():
+                    if os.path.exists(src_p):
+                        os.unlink(src_p)
+                run_as_user_task(u, src_info["group"], _do_rm_src)
+                remap[f"{src_sh}::{src_rel}"] = f"{dst_sh}::{cand_rel}"
+                moved += 1
+            if remap:
+                phm.photos_remap_ids(u, remap)
+            return json.dumps({"ok": True, "moved": moved})
+
+        elif cmd == "--api-photos-delete":
+            u, tok = argv[2], argv[3]
+            payload = _safe_photos_payload(u, tok)
+            items = payload.get("items") or []
+            deleted = 0
+            removed_ids = []
+            for it in items:
+                sh = normalize_share_key(str(it.get("share") or ""))
+                rel = str(it.get("rel") or "").strip().lstrip("/")
+                info, _, src_p = resolve_safe_path(conn, u, sh, rel)
+                if not os.path.isfile(src_p):
+                    continue
+                def _do_del():
+                    if os.path.exists(src_p):
+                        os.unlink(src_p)
+                run_as_user_task(u, info["group"], _do_del)
+                removed_ids.append(f"{sh}::{rel}")
+                deleted += 1
+            if removed_ids:
+                phm.photos_prune_ids(u, removed_ids)
+            return json.dumps({"ok": True, "deleted": deleted})
+
+        elif cmd == "--api-photos-duplicates":
+            u = argv[2]
+            sh_filter = argv[3] if len(argv) > 3 else ""
+            roots = get_user_allowed_roots(conn, u)
+            return json.dumps(phm.photos_find_duplicates(roots, share_filter=sh_filter))
+
+        elif cmd == "--api-photos-organize":
+            u, tok = argv[2], argv[3]
+            payload = _safe_photos_payload(u, tok)
+            sh = normalize_share_key(str(payload.get("share") or "home"))
+            src_dir = str(payload.get("dir") or "").strip().strip("/")
+            recursive = bool(payload.get("recursive", False))
+            pattern = str(payload.get("pattern") or "YYYY/YYYY-MM")
+            dry_run = bool(payload.get("dry_run", True))
+            info, base_real, _ = resolve_safe_path(conn, u, sh, src_dir)
+            plan = phm.photos_plan_organize_by_date(base_real, src_dir_rel=src_dir, recursive=recursive, pattern=pattern)
+            if dry_run:
+                return json.dumps({"ok": True, "dry_run": True, "count": len(plan), "sample": plan[:12]})
+            moved = 0
+            remap = {}
+            for step in plan:
+                _, _, s_abs = resolve_safe_path(conn, u, sh, step["src_rel"])
+                d_rel = step["dst_rel"]
+                _, _, d_abs = resolve_safe_path(conn, u, sh, d_rel)
+                if not os.path.isfile(s_abs):
+                    continue
+                if os.path.exists(d_abs):
+                    stem, ext = os.path.splitext(os.path.basename(d_rel))
+                    tdir = step["target_dir"]
+                    for i in range(1, 500):
+                        d_rel = f"{tdir}/{stem}_{i}{ext}"
+                        _, _, d_abs = resolve_safe_path(conn, u, sh, d_rel)
+                        if not os.path.exists(d_abs):
+                            break
+                def _do_mv():
+                    os.makedirs(os.path.dirname(d_abs), exist_ok=True)
+                    os.rename(s_abs, d_abs)
+                run_as_user_task(u, info["group"], _do_mv)
+                remap[f"{sh}::{step['src_rel']}"] = f"{sh}::{d_rel}"
+                moved += 1
+            if remap:
+                phm.photos_remap_ids(u, remap)
+            return json.dumps({"ok": True, "dry_run": False, "moved": moved})
+
+        elif cmd == "--api-photos-upload":
+            u, sh, dst_dir, staged_tok, orig_name = argv[2], argv[3], argv[4], argv[5], argv[6]
+            u_clean = re.sub(r"[^a-zA-Z0-9._-]", "_", u)
+            if not re.match(rf"^ph_up_{re.escape(u_clean)}_[a-f0-9]{{16}}\.[a-z0-9]{{1,8}}$", staged_tok or ""):
+                raise RuntimeError("Invalid staged upload token.")
+            base_tmp = os.path.realpath(UPLOAD_TMP_DIR)
+            staged_p = os.path.realpath(os.path.join(base_tmp, staged_tok))
+            if not staged_p.startswith(base_tmp + os.sep) or not os.path.isfile(staged_p):
+                raise RuntimeError("Staged upload missing.")
+            clean_name = re.sub(r"[/\\\x00]", "", os.path.basename(orig_name or "photo.jpg")).strip() or "photo.jpg"
+            clean_dir = (dst_dir or "").strip().strip("/")
+            dst_rel = f"{clean_dir}/{clean_name}" if clean_dir else clean_name
+            info, _, dst_abs = resolve_safe_path(conn, u, sh, dst_rel)
+            if os.path.exists(dst_abs):
+                stem, ext = os.path.splitext(clean_name)
+                for i in range(1, 500):
+                    alt = f"{stem}_{i}{ext}"
+                    dst_rel = f"{clean_dir}/{alt}" if clean_dir else alt
+                    _, _, dst_abs = resolve_safe_path(conn, u, sh, dst_rel)
+                    if not os.path.exists(dst_abs):
+                        break
+            src_fd = os.open(staged_p, os.O_RDONLY)
+            try:
+                def _do_up():
+                    os.makedirs(os.path.dirname(dst_abs), exist_ok=True)
+                    tmp_dst = os.path.join(os.path.dirname(dst_abs), f".isrph_up_{os.getpid()}_{os.urandom(4).hex()}")
+                    try:
+                        os.lseek(src_fd, 0, os.SEEK_SET)
+                        with open(tmp_dst, "wb") as out_f:
+                            while True:
+                                ch = os.read(src_fd, 65536)
+                                if not ch:
+                                    break
+                                out_f.write(ch)
+                        os.replace(tmp_dst, dst_abs)
+                    except Exception:
+                        if os.path.exists(tmp_dst):
+                            try:
+                                os.unlink(tmp_dst)
+                            except OSError:
+                                pass
+                        raise
+                run_as_user_task(u, info["group"], _do_up)
+            finally:
+                os.close(src_fd)
+                try:
+                    os.unlink(staged_p)
+                except OSError:
+                    pass
+            return json.dumps({"ok": True, "share": normalize_share_key(sh), "rel": dst_rel})
+
+        raise RuntimeError(f"Unknown photos command: {cmd}")
     elif cmd == "--api-wg-user-config":
         return json.dumps(api_wg_user_config(conn, argv[2]))
     elif cmd == "--api-wg-regen":

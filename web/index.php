@@ -602,6 +602,7 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
 <link rel="stylesheet" href="/css/pdf-studio.css?v=<?= htmlspecialchars($app_version) ?>">
 <link rel="stylesheet" href="/css/archive-app.css?v=<?= htmlspecialchars($app_version) ?>">
 <link rel="stylesheet" href="/css/solitaire-app.css?v=<?= htmlspecialchars($app_version) ?>">
+<link rel="stylesheet" href="/css/photos-app.css?v=<?= htmlspecialchars($app_version) ?>">
 </head>
 <body>
 
@@ -627,6 +628,11 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
   <div class="desktop-icon" data-desk-id="app:epub" onclick="openEpubEditor()">
     <span class="d-ico" data-app-icon="epub" data-icon-size="lg">📖</span>
     <span class="d-lbl" data-i18n="desk_epub">Éditeur EPUB</span>
+  </div>
+
+  <div class="desktop-icon" data-desk-id="app:photos" onclick="openPhotosWindow()">
+    <span class="d-ico" data-app-icon="photos" data-icon-size="lg">🖼️</span>
+    <span class="d-lbl" data-i18n="desk_photos">Photos</span>
   </div>
 
   <div class="desktop-icon" data-desk-id="app:photo" onclick="openPhotoEditorWindow()">
@@ -725,6 +731,10 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
     <button type="button" class="start-app-tile" data-kw="epub livre ebook book studio" onclick="toggleStartMenu(false); openEpubEditor()">
       <span class="st-ico" data-app-icon="epub" data-icon-size="md">📖</span>
       <span class="st-lbl" data-i18n="desk_epub">Éditeur EPUB</span>
+    </button>
+    <button type="button" class="start-app-tile" data-kw="photos galerie albums images diaporama trier visionner gallery" onclick="toggleStartMenu(false); openPhotosWindow()">
+      <span class="st-ico" data-app-icon="photos" data-icon-size="md">🖼️</span>
+      <span class="st-lbl" data-i18n="desk_photos">Photos</span>
     </button>
     <button type="button" class="start-app-tile" data-kw="photo image retouche studio dessin" onclick="toggleStartMenu(false); openPhotoEditorWindow()">
       <span class="st-ico" data-app-icon="photo" data-icon-size="md">🎨</span>
@@ -1491,6 +1501,7 @@ function updateClock() {
 <script src="/js/notepad-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/epub-studio.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/photo-studio.js?v=<?= htmlspecialchars($app_version) ?>"></script>
+<script src="/js/photos-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/pdf-studio.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/archive-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/solitaire-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
