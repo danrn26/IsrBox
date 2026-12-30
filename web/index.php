@@ -286,8 +286,19 @@ if (empty($_SESSION['smb_user'])) {
         <button id="btn-sub" class="submit-btn" type="submit">Se connecter</button>
       </form>
     <?php endif; ?>
+    <div style="margin-top:14px;text-align:center;font-size:.82rem">
+      <a href="/m/" onclick="localStorage.removeItem('isrbox_prefer_desktop')" style="color:var(--win-accent,#38bdf8);text-decoration:none;font-weight:600">📱 IsrBox Mobile (PWA)</a>
+    </div>
   </div>
 <script>
+(function(){
+  var q = new URLSearchParams(window.location.search);
+  if (q.get('desktop') === '1') { localStorage.setItem('isrbox_prefer_desktop', '1'); return; }
+  var isPhone = /Android.+Mobile|iPhone|iPod|Windows Phone|Mobile/i.test(navigator.userAgent || '') && window.innerWidth <= 768;
+  if (isPhone && localStorage.getItem('isrbox_prefer_desktop') !== '1' && !q.has('logout')) {
+    window.location.replace('/m/' + (q.get('idle') ? '?idle=1' : ''));
+  }
+})();
 const DEF_LANG = <?= json_encode(DEFAULT_UI_LANG) ?>;
 const IS_2FA_STEP = <?= json_encode($is_2fa_step) ?>;
 const PENDING_2FA_USER = <?= json_encode((string)($_SESSION['pending_2fa_user'] ?? '')) ?>;
@@ -417,8 +428,10 @@ if (isset($_GET['download_file'])) {
             $ext = strtolower(pathinfo((string)$meta['name'], PATHINFO_EXTENSION));
             $mimeMap = [
                 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png',
-                'gif' => 'image/gif', 'webp' => 'image/webp',
-                'bmp' => 'image/bmp', 'pdf' => 'application/pdf'
+                'gif' => 'image/gif', 'webp' => 'image/webp', 'bmp' => 'image/bmp',
+                'pdf' => 'application/pdf',
+                'mp4' => 'video/mp4', 'm4v' => 'video/mp4', 'webm' => 'video/webm', 'mov' => 'video/quicktime',
+                'mp3' => 'audio/mpeg', 'wav' => 'audio/wav', 'ogg' => 'audio/ogg', 'm4a' => 'audio/mp4', 'flac' => 'audio/flac',
             ];
             if (isset($mimeMap[$ext])) {
                 $mime = $mimeMap[$ext];
@@ -428,10 +441,40 @@ if (isset($_GET['download_file'])) {
         }
         while (ob_get_level() > 0) { @ob_end_clean(); }
         $disp = $inline ? 'inline' : 'attachment';
+        $fileSize = (int)$meta['size'];
         header('Content-Type: ' . $mime);
         header('Cache-Control: no-store, private');
         header('Content-Disposition: ' . $disp . '; filename="' . str_replace(['"', "\r", "\n"], '', (string)$meta['name']) . '"');
-        header('Content-Length: ' . (int)$meta['size']);
+        header('Accept-Ranges: bytes');
+        $rangeHdr = (string)($_SERVER['HTTP_RANGE'] ?? '');
+        if ($inline && $fileSize > 0 && preg_match('/^bytes=(\d*)-(\d*)$/', trim($rangeHdr), $rm)) {
+            $start = ($rm[1] !== '') ? (int)$rm[1] : 0;
+            $end = ($rm[2] !== '') ? (int)$rm[2] : ($fileSize - 1);
+            if ($start >= $fileSize || $end < $start) {
+                http_response_code(416);
+                header("Content-Range: bytes */{$fileSize}");
+                exit;
+            }
+            if ($end >= $fileSize) $end = $fileSize - 1;
+            $len = $end - $start + 1;
+            http_response_code(206);
+            header("Content-Range: bytes {$start}-{$end}/{$fileSize}");
+            header('Content-Length: ' . $len);
+            $fp = @fopen($stagedPath, 'rb');
+            if ($fp) {
+                fseek($fp, $start);
+                $rem = $len;
+                while ($rem > 0 && !feof($fp)) {
+                    $chunk = fread($fp, min(65536, $rem));
+                    if ($chunk === false || $chunk === '') break;
+                    echo $chunk;
+                    $rem -= strlen($chunk);
+                }
+                fclose($fp);
+            }
+            exit;
+        }
+        header('Content-Length: ' . $fileSize);
         readfile($stagedPath);
         exit;
     }
@@ -530,8 +573,17 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Samba Desktop — <?= htmlspecialchars($hostname) ?></title>
+<link rel="manifest" href="/m/manifest.json">
+<link rel="apple-touch-icon" href="/m/icons/icon-192.png">
 <script>
 (function() {
+  var q = new URLSearchParams(window.location.search);
+  if (q.get('desktop') === '1') { localStorage.setItem('isrbox_prefer_desktop', '1'); }
+  var isPhone = /Android.+Mobile|iPhone|iPod|Windows Phone|Mobile/i.test(navigator.userAgent || '') && window.innerWidth <= 768;
+  if (isPhone && localStorage.getItem('isrbox_prefer_desktop') !== '1' && !q.has('download_file') && !q.has('download_wg')) {
+    window.location.replace('/m/');
+    return;
+  }
   const map = { 'win11-light': 'light', 'win11-dark': 'dark', light: 'light', mid: 'mid', dark: 'dark' };
   const raw = localStorage.getItem('win_explorer_theme') || 'dark';
   const norm = map[raw] || 'dark';
@@ -705,6 +757,7 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
       <span id="tray-pill-smb" class="tray-pill">SMB : …</span>
       <span id="tray-pill-vpn" class="tray-pill" style="cursor:pointer" onclick="openAdminWindow('vpn')">VPN : …</span>
     <?php endif; ?>
+    <a href="/m/" onclick="localStorage.removeItem('isrbox_prefer_desktop')" class="tray-theme-btn" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center" title="IsrBox Mobile (PWA)">📱</a>
     <button type="button" id="tray-theme-btn" class="tray-theme-btn" onclick="toggleAppearancePopover()" title="Thème &amp; Fond d'écran / Theme &amp; Wallpaper">🎨</button>
     <button type="button" id="tray-lang-toggle" class="tray-lang-btn" onclick="toggleLanguage()" title="Switch language / Changer de langue">FR</button>
     <span class="tray-pill" style="cursor:pointer" onclick="openSettingsWindow()">👤 <?= htmlspecialchars($cur_user) ?></span>
