@@ -261,7 +261,7 @@ sync_system_clock() {
 
 wait_for_apt_lock() {
   local waited=0
-  while fuser /var/lib/apt/lists/lock /var/lib/dpkg/lock /var/lib/dpkg/lock-frontend >/dev/null 2>&1 \
+  while (command -v fuser >/dev/null 2>&1 && fuser /var/lib/apt/lists/lock /var/lib/dpkg/lock /var/lib/dpkg/lock-frontend >/dev/null 2>&1) \
      || pgrep -x "apt-get|apt|dpkg|unattended-upgr" >/dev/null 2>&1; do
     if (( waited == 0 )); then
       echo "⏳ $(msg "Un autre processus APT/mise à jour Ubuntu est en cours — attente de la fin..." "Another Ubuntu APT update is running in background — waiting for lock..." "Otro proceso APT de Ubuntu está en curso — esperando liberación...")"
@@ -296,7 +296,7 @@ wait_for_apt_lock
 apt-get "${APT_LOCK_OPT[@]}" upgrade -y -qq -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold"
 
 PKGS=(
-  git curl rsync quota iptables
+  git curl ca-certificates openssl rsync quota iptables iproute2
   samba smbclient wsdd-server avahi-daemon
   mariadb-server
   apache2 php libapache2-mod-php php-mysql php-mbstring php-xml php-zip
@@ -316,7 +316,7 @@ apt-get "${APT_LOCK_OPT[@]}" install -y -qq "${PKGS[@]}"
 echo "📁 [2/6] $(msg "Déploiement d'IsrBox dans ${APP_BASE}..." "Deploying IsrBox into ${APP_BASE}..." "Desplegando IsrBox en ${APP_BASE}...")"
 mkdir -p "${APP_BASE}" "${APP_BASE}/config" "${APP_BASE}/tmp" \
          "${DATA_DIR}/global" "${DATA_DIR}/users" "${DATA_DIR}/groups" \
-         "${BACKUP_DIR}"
+         "${BACKUP_DIR}" /etc/iptables /var/lib/isrbox-photos
 
 GIT_REPO_DIR="/root/samba-manager"
 if [[ -d "${GIT_REPO_DIR}/.git" ]]; then
@@ -341,16 +341,35 @@ chown -R root:root "${APP_BASE}/bin"
 chown -R www-data:www-data "${APP_BASE}/web"
 [[ -d "${APP_BASE}/clients" ]] && chown -R root:www-data "${APP_BASE}/clients" && chmod -R u=rwX,go=rX "${APP_BASE}/clients"
 chown root:www-data "${APP_BASE}/tmp"
-for pyf in samba-manager-db.py samba-manager-socketd.py firefox_manager.py pdf_manager.py security_manager.py mail_helper.py epub_helper.py webdav_manager.py webdav_server.py office_manager.py office_wopi_server.py quickconnect_manager.py; do
-  [[ -f "${APP_BASE}/bin/${pyf}" ]] && chmod 750 "${APP_BASE}/bin/${pyf}"
-done
+chmod 750 "${APP_BASE}/bin/"*.py
 for shf in smb-dfree.sh samba-manager publish-release.sh; do
   [[ -f "${APP_BASE}/bin/${shf}" ]] && chmod 755 "${APP_BASE}/bin/${shf}"
 done
+[[ -f "${APP_BASE}/bin/samba-manager" ]] && ln -sf "${APP_BASE}/bin/samba-manager" /usr/local/sbin/samba-manager
 chmod -R u=rwX,go=rX "${APP_BASE}/web"
 chmod 770 "${APP_BASE}/tmp"
+chmod 750 /var/lib/isrbox-photos
 chown root:smbusers "${DATA_DIR}/global"
 chmod 2775 "${DATA_DIR}/global"
+
+# Safely enable disk quotas on DATA_DIR filesystem when supported
+MOUNT_PT="$(df -P "${DATA_DIR}" | awk 'NR==2 {print $6}')"
+if [[ -n "$MOUNT_PT" && -f /etc/fstab ]] && ! grep -E "^[^#]+[[:space:]]+${MOUNT_PT}[[:space:]]+" /etc/fstab | grep -q "usrquota"; then
+  if grep -E "^[^#]+[[:space:]]+${MOUNT_PT}[[:space:]]+(ext4|ext3|ext2|xfs)" /etc/fstab >/dev/null 2>&1; then
+    cp /etc/fstab "/etc/fstab.bak.$(date +%F_%H%M%S)"
+    awk -v mp="$MOUNT_PT" '
+      $0 !~ /^#/ && $2 == mp {
+        if ($4 !~ /usrquota/) $4 = $4 ",usrquota"
+        if ($4 !~ /grpquota/) $4 = $4 ",grpquota"
+      }
+      { print }
+    ' /etc/fstab > /etc/fstab.tmp && mv /etc/fstab.tmp /etc/fstab
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    mount -o remount "$MOUNT_PT" >/dev/null 2>&1 || true
+  fi
+fi
+quotacheck -cugm "$MOUNT_PT" >/dev/null 2>&1 || true
+quotaon -ug "$MOUNT_PT" >/dev/null 2>&1 || true
 
 # ------------------------------------------------------------
 # STEP 3: MARIADB
@@ -546,6 +565,10 @@ cat << SMBCONF > /etc/samba/smb.conf
    server role = standalone server
    security = user
    map to guest = Bad User
+   server min protocol = SMB2_10
+   smb encrypt = desired
+   load printers = no
+   disable spoolss = yes
    log file = /var/log/samba/log.%m
    max log size = 1000
    logging = file
@@ -615,6 +638,7 @@ if ! id "${ADMIN_USER}" >/dev/null 2>&1; then
 fi
 
 python3 "${APP_BASE}/bin/samba-manager-db.py" --init-db >/dev/null 2>&1 || true
+python3 "${APP_BASE}/bin/samba-manager-db.py" --apply-timers >/dev/null 2>&1 || true
 python3 "${APP_BASE}/bin/samba-manager-db.py" --api-wg-settings "${WG_HOST}" "${WG_PORT}" "${WG_SUBNET}.0/24" "1.1.1.1" >/dev/null 2>&1 || true
 ADMIN_USER="${ADMIN_USER}" ADMIN_PASS="${ADMIN_PASS}" python3 -c 'import json,os; print(json.dumps(["--api-add-user", os.environ["ADMIN_USER"], os.environ["ADMIN_PASS"], "0"]))' | python3 "${APP_BASE}/bin/samba-manager-db.py" --stdin-json
 usermod -aG smbusers "${ADMIN_USER}" || true
@@ -694,6 +718,7 @@ echo "============================================================"
 echo "✅ $(msg "IsrBox installé avec succès !" "IsrBox installed successfully!" "¡IsrBox instalado correctamente!")"
 echo "============================================================"
 echo "🌐 $(msg "Bureau Web" "Web Desktop" "Escritorio Web") : https://${DISPLAY_HOST}${URL_PORT_SUFFIX}"
+echo "📱 $(msg "App Mobile" "Mobile PWA" "App Móvil") : https://${DISPLAY_HOST}${URL_PORT_SUFFIX}/m/"
 echo "🏷️  $(msg "Serveur" "Server" "Servidor")    : ${SERVER_NAME} (NetBIOS: ${NETBIOS_NAME})"
 echo "🌍 $(msg "Mode" "Mode" "Modo")       : ${NET_MODE^^} ($(msg "modifiable plus tard dans Admin -> Sécurité" "switchable anytime in Admin -> Security" "cambiable en Admin -> Seguridad"))"
 echo "👤 $(msg "Admin" "Admin" "Admin")      : ${ADMIN_USER}"
