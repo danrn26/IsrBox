@@ -220,6 +220,1157 @@ function restoreOpenWindowsSession(initShare = 'home', initPath = '') {
 
 window.addEventListener('beforeunload', () => saveOpenWindowsSession());
 
+/* ── Contextual Window Tutorials (? badge in every window title bar) ─────── */
+function _winTutoLang() {
+  const raw = (typeof CUR_LANG !== 'undefined' && CUR_LANG)
+    ? CUR_LANG
+    : (localStorage.getItem('win_ui_lang') || 'fr');
+  return raw === 'en' ? 'en' : (raw === 'es' ? 'es' : 'fr');
+}
+
+const WIN_TUTORIALS = {
+  explorer: {
+    icon: '📁',
+    fr: {
+      title: 'Explorateur de fichiers',
+      desc: 'Parcourez, organisez et partagez vos dossiers personnels et partagés IsrBox.',
+      steps: [
+        'Ouvrez plusieurs dossiers côte à côte grâce aux onglets en haut.',
+        'Glissez-déposez des fichiers depuis votre ordinateur pour les envoyer directement.',
+        'Faites un clic droit sur un fichier pour renommer, copier, compresser, éditer ou partager.',
+        'Double-cliquez sur un document, une photo ou un PDF pour l\'ouvrir dans son studio dédié.'
+      ],
+      tip: 'Double-cliquez sur la barre de titre pour agrandir ou réduire la fenêtre.'
+    },
+    en: {
+      title: 'File Explorer',
+      desc: 'Browse, organize and share your personal and shared IsrBox folders.',
+      steps: [
+        'Open multiple folders side by side using the top tab bar.',
+        'Drag and drop files from your computer to upload them directly.',
+        'Right-click any item to rename, copy, zip, edit or share.',
+        'Double-click documents, photos or PDFs to open them in their built-in app.'
+      ],
+      tip: 'Double-click the window title bar to maximize or restore.'
+    },
+    es: {
+      title: 'Explorador de archivos',
+      desc: 'Explora, organiza y comparte tus carpetas personales y compartidas de IsrBox.',
+      steps: [
+        'Abre varias carpetas a la vez con las pestañas superiores.',
+        'Arrastra y suelta archivos desde tu equipo para subirlos al instante.',
+        'Haz clic derecho para renombrar, copiar, comprimir, editar o compartir.',
+        'Haz doble clic en documentos, fotos o PDF para abrirlos en su app integrada.'
+      ],
+      tip: 'Haz doble clic en la barra de título para maximizar o restaurar.'
+    }
+  },
+  admin: {
+    icon: '🛡️',
+    fr: {
+      title: 'Administration IsrBox',
+      desc: 'Pilotez tout votre serveur : comptes, disques, sécurité, VPN et modules.',
+      steps: [
+        'Utilisez la barre latérale ou le filtre de recherche pour accéder vite à chaque section.',
+        'Les pastilles de couleur indiquent en direct l\'état de chaque service.',
+        'Survolez ? sur n\'importe quel onglet pour afficher l\'aide dédiée à cette section.'
+      ],
+      tip: 'Astuce : la plupart des réglages s\'appliquent sans redémarrer le serveur.'
+    },
+    en: {
+      title: 'IsrBox Administration',
+      desc: 'Control your entire server: accounts, storage, security, VPN and modules.',
+      steps: [
+        'Use the left sidebar or search filter to jump straight to any section.',
+        'Colored status dots show live service health at a glance.',
+        'Hover ? on any tab to view guidance tailored to that section.'
+      ],
+      tip: 'Tip: most settings apply live without rebooting the server.'
+    },
+    es: {
+      title: 'Administración de IsrBox',
+      desc: 'Gestiona todo tu servidor: cuentas, almacenamiento, seguridad, VPN y módulos.',
+      steps: [
+        'Usa la barra lateral o el buscador para ir rápido a cada sección.',
+        'Los puntos de color muestran el estado en vivo de cada servicio.',
+        'Pasa el ratón por ? en cualquier pestaña para ver ayuda específica.'
+      ],
+      tip: 'Consejo: la mayoría de los cambios se aplican sin reiniciar el servidor.'
+    },
+    tabs: {
+      overview: {
+        fr: {
+          badge: 'Vue d\'ensemble',
+          desc: 'Tableau de bord en temps réel de votre serveur IsrBox et de ses services.',
+          steps: [
+            'Surveillez CPU, RAM, espace disque et nombre d\'utilisateurs actifs.',
+            'Cliquez sur une carte de service pour accéder directement à sa configuration.',
+            'Installez ou mettez à jour les modules optionnels (Firefox, Office, Calibre) en 1 clic.'
+          ],
+          tip: 'Utilisez les Actions rapides en bas pour lancer une sauvegarde ou changer de mode réseau.'
+        },
+        en: {
+          badge: 'Overview',
+          desc: 'Real-time health dashboard for your IsrBox server and services.',
+          steps: [
+            'Monitor CPU, RAM, disk capacity and active users at a glance.',
+            'Click any service card to jump straight to its configuration.',
+            'Install optional modules (Firefox, Office, Calibre) in one click.'
+          ],
+          tip: 'Use Quick Actions at the bottom to trigger a backup or switch network mode.'
+        },
+        es: {
+          badge: 'Resumen',
+          desc: 'Panel en tiempo real de tu servidor IsrBox y sus servicios.',
+          steps: [
+            'Supervisa CPU, RAM, disco y usuarios activos de un vistazo.',
+            'Haz clic en cualquier tarjeta de servicio para ir a su configuración.',
+            'Instala módulos opcionales (Firefox, Office, Calibre) en un clic.'
+          ],
+          tip: 'Usa las Acciones rápidas abajo para crear una copia o cambiar el modo de red.'
+        }
+      },
+      users: {
+        fr: {
+          badge: 'Utilisateurs',
+          desc: 'Créez et gérez les comptes Samba, WebDAV, Office et Mobile.',
+          steps: [
+            'Créez un utilisateur avec son mot de passe et son quota disque (en Go).',
+            'Activez le rôle Admin uniquement pour les personnes de confiance.',
+            'Un même compte fonctionne automatiquement sur le bureau web, Samba, WebDAV et Mobile.'
+          ],
+          tip: 'Vous pouvez réinitialiser un mot de passe ou ajuster un quota à tout moment.'
+        },
+        en: {
+          badge: 'Users',
+          desc: 'Create and manage unified Samba, WebDAV, Office and Mobile accounts.',
+          steps: [
+            'Create users with their password and storage quota (in GB).',
+            'Grant Admin privileges only to trusted operators.',
+            'Each account works seamlessly across Web Desktop, Samba, WebDAV and Mobile.'
+          ],
+          tip: 'You can reset passwords or adjust quotas at any time.'
+        },
+        es: {
+          badge: 'Usuarios',
+          desc: 'Crea y gestiona cuentas unificadas de Samba, WebDAV, Office y Móvil.',
+          steps: [
+            'Crea usuarios con su contraseña y cuota de disco (en GB).',
+            'Asigna permisos de Admin solo a personas de confianza.',
+            'Una misma cuenta sirve para escritorio web, Samba, WebDAV y móvil.'
+          ],
+          tip: 'Puedes restablecer contraseñas o cambiar cuotas en cualquier momento.'
+        }
+      },
+      groups: {
+        fr: {
+          badge: 'Groupes & Partages',
+          desc: 'Créez des dossiers partagés d\'équipe et contrôlez qui y accède.',
+          steps: [
+            'Créez un groupe pour générer automatiquement son dossier partagé.',
+            'Ajoutez ou retirez des membres pour donner ou révoquer l\'accès en lecture/écriture.',
+            'Définissez un quota global par dossier partagé pour éviter de saturer le disque.'
+          ],
+          tip: 'Les dossiers partagés apparaissent instantanément dans l\'Explorateur et WebDAV.'
+        },
+        en: {
+          badge: 'Groups & Shares',
+          desc: 'Create shared team folders and control who can access them.',
+          steps: [
+            'Create a group to automatically provision its shared folder.',
+            'Add or remove members to grant or revoke read/write access.',
+            'Set a folder quota to prevent any share from filling up the disk.'
+          ],
+          tip: 'Shared folders appear immediately in File Explorer and WebDAV.'
+        },
+        es: {
+          badge: 'Grupos y Carpetas',
+          desc: 'Crea carpetas compartidas de equipo y controla quién accede.',
+          steps: [
+            'Crea un grupo para generar automáticamente su carpeta compartida.',
+            'Añade o quita miembros para dar o revocar acceso.',
+            'Define una cuota por carpeta para evitar llenar el disco.'
+          ],
+          tip: 'Las carpetas compartidas aparecen al instante en el Explorador y WebDAV.'
+        }
+      },
+      disk: {
+        fr: {
+          badge: 'Stockage & Disques',
+          desc: 'Gérez le montage du disque /data et surveillez l\'espace disponible.',
+          steps: [
+            'Vérifiez l\'occupation des partitions et l\'état de vos disques détectés.',
+            'Formatez ou montez un disque dédié pour stocker vos données IsrBox.',
+            'Contrôlez la répartition d\'espace entre les utilisateurs et les groupes.'
+          ],
+          tip: 'Pensez à conserver au moins 15 % d\'espace libre pour les sauvegardes et mises à jour.'
+        },
+        en: {
+          badge: 'Storage & Disks',
+          desc: 'Manage your /data drive mount and monitor free capacity.',
+          steps: [
+            'Inspect partition usage and detected physical drives.',
+            'Mount or attach a dedicated data disk for IsrBox storage.',
+            'Review space distribution across users and shared groups.'
+          ],
+          tip: 'Keep at least 15% free space for backups and updates.'
+        },
+        es: {
+          badge: 'Discos y Almacenamiento',
+          desc: 'Gestiona el montaje de /data y supervisa el espacio libre.',
+          steps: [
+            'Revisa el uso de particiones y los discos detectados.',
+            'Monta o asigna un disco dedicado para los datos de IsrBox.',
+            'Controla el espacio ocupado por usuarios y grupos.'
+          ],
+          tip: 'Mantén al menos un 15 % de espacio libre para copias y actualizaciones.'
+        }
+      },
+      backups: {
+        fr: {
+          badge: 'Sauvegardes',
+          desc: 'Protégez vos données avec des snapshots manuels ou planifiés.',
+          steps: [
+            'Lancez une sauvegarde immédiate avant toute opération sensible.',
+            'Configurez une planification automatique (quotidienne ou hebdomadaire) et la rétention.',
+            'Restaurez un instantané précédent en cas d\'erreur ou de suppression accidentelle.'
+          ],
+          tip: 'Les sauvegardes incluent la base IsrBox, la configuration et les dossiers.'
+        },
+        en: {
+          badge: 'Backups',
+          desc: 'Protect your data with manual or scheduled snapshots.',
+          steps: [
+            'Run a manual backup before making major changes.',
+            'Configure automatic scheduling (daily/weekly) and retention count.',
+            'Restore any previous snapshot in case of accidental deletion.'
+          ],
+          tip: 'Backups cover the IsrBox database, configuration and folders.'
+        },
+        es: {
+          badge: 'Copias de seguridad',
+          desc: 'Protege tus datos con instantáneas manuales o programadas.',
+          steps: [
+            'Crea una copia manual antes de cambios importantes.',
+            'Programa copias automáticas (diarias o semanales) y su retención.',
+            'Restaura cualquier instantánea anterior ante un borrado accidental.'
+          ],
+          tip: 'Las copias incluyen la base de datos IsrBox, ajustes y carpetas.'
+        }
+      },
+      security: {
+        fr: {
+          badge: 'Sécurité & Accès',
+          desc: 'Configurez HTTPS, Fail2Ban, 2FA, WebDAV et le mode LAN / Internet.',
+          steps: [
+            'Basculez entre le mode LAN local et le mode Internet exposé (avec certificat Let\'s Encrypt).',
+            'Activez Fail2Ban et HSTS pour bloquer les attaques par force brute et imposer HTTPS.',
+            'Activez WebDAV pour monter IsrBox comme lecteur réseau sur Windows, Linux ou macOS.'
+          ],
+          tip: 'Chaque utilisateur peut activer sa propre double authentification (2FA) dans Paramètres.'
+        },
+        en: {
+          badge: 'Security & Access',
+          desc: 'Configure HTTPS, Fail2Ban, 2FA, WebDAV and LAN / Internet mode.',
+          steps: [
+            'Switch between private LAN mode and Internet-exposed mode (with Let\'s Encrypt SSL).',
+            'Enable Fail2Ban and HSTS to block brute-force logins and enforce HTTPS.',
+            'Enable WebDAV to mount IsrBox as a network drive on Windows, Linux or macOS.'
+          ],
+          tip: 'Users can enable personal 2FA Authenticator in their own Settings window.'
+        },
+        es: {
+          badge: 'Seguridad y Acceso',
+          desc: 'Configura HTTPS, Fail2Ban, 2FA, WebDAV y el modo LAN / Internet.',
+          steps: [
+            'Cambia entre modo LAN local y modo Internet (con certificado Let\'s Encrypt).',
+            'Activa Fail2Ban y HSTS para bloquear fuerza bruta y forzar HTTPS.',
+            'Activa WebDAV para montar IsrBox como unidad de red en Windows, Linux o macOS.'
+          ],
+          tip: 'Cada usuario puede activar su 2FA personal en la ventana de Configuración.'
+        }
+      },
+      firewall: {
+        fr: {
+          badge: 'Pare-feu',
+          desc: 'Contrôlez précisément quels ports réseau sont ouverts ou bloqués.',
+          steps: [
+            'Activez le pare-feu strict (DROP) pour bloquer tout trafic non autorisé par défaut.',
+            'Les règles actives apparaissent clairement avec leur port, protocole et source.',
+            'Ajoutez ou supprimez une règle personnalisée sans jamais couper votre accès web.'
+          ],
+          tip: 'Les ports essentiels (SSH et interface web IsrBox) sont protégés contre l\'auto-blocage.'
+        },
+        en: {
+          badge: 'Firewall',
+          desc: 'Control exactly which network ports are allowed or blocked.',
+          steps: [
+            'Enable strict mode (DROP) to block all unapproved inbound traffic by default.',
+            'Active rules clearly display port, protocol and allowed source.',
+            'Add or remove custom rules safely without locking yourself out.'
+          ],
+          tip: 'Essential management ports (SSH and IsrBox Web UI) are protected against lockout.'
+        },
+        es: {
+          badge: 'Cortafuegos',
+          desc: 'Controla exactamente qué puertos de red están permitidos o bloqueados.',
+          steps: [
+            'Activa el modo estricto (DROP) para bloquear tráfico no autorizado por defecto.',
+            'Las reglas activas muestran claramente puerto, protocolo y origen.',
+            'Añade o elimina reglas personalizadas sin perder acceso al panel.'
+          ],
+          tip: 'Los puertos esenciales (SSH e interfaz web) están protegidos contra bloqueos.'
+        }
+      },
+      vpn: {
+        fr: {
+          badge: 'QuickConnect & VPN',
+          desc: 'Accédez à une box en LAN depuis l\'extérieur ou créez un VPN WireGuard.',
+          steps: [
+            '⚡ QuickConnect : reliez une box LAN à un serveur Hub pour obtenir une adresse HTTPS + QR mobile, sans installer d\'app VPN.',
+            '🔒 WireGuard VPN : créez un tunnel chiffré classique avec QR code pour les appareils mobiles ou PC.',
+            'Sur un serveur Hub, vous pouvez générer un code d\'activation en 1 clic et limiter le débit si besoin.'
+          ],
+          tip: 'QuickConnect est la solution la plus simple pour les utilisateurs sur téléphone.'
+        },
+        en: {
+          badge: 'QuickConnect & VPN',
+          desc: 'Reach a LAN box from anywhere or run a private WireGuard VPN.',
+          steps: [
+            '⚡ QuickConnect: link a LAN box to a Hub server for an instant HTTPS URL + mobile QR code, with zero VPN app needed.',
+            '🔒 WireGuard VPN: create classic encrypted VPN tunnels with QR codes for phones and PCs.',
+            'On a Hub server, generate 1-click activation codes and optional Mbps rate limits.'
+          ],
+          tip: 'QuickConnect is the easiest option for everyday mobile users.'
+        },
+        es: {
+          badge: 'QuickConnect y VPN',
+          desc: 'Accede a una caja en LAN desde fuera o usa una VPN WireGuard.',
+          steps: [
+            '⚡ QuickConnect: enlaza una caja LAN con un Hub para tener URL HTTPS + QR móvil sin instalar app VPN.',
+            '🔒 WireGuard VPN: crea túneles cifrados clásicos con código QR para móviles y PC.',
+            'En un servidor Hub puedes generar códigos de activación y limitar el ancho de banda.'
+          ],
+          tip: 'QuickConnect es la opción más sencilla para usuarios en teléfono.'
+        }
+      },
+      office: {
+        fr: {
+          badge: 'Suite Office',
+          desc: 'Gérez Collabora Online pour éditer Word, Excel et PowerPoint dans le navigateur.',
+          steps: [
+            'Activez le service pour ouvrir directement vos fichiers .docx, .xlsx, .pptx et .odt.',
+            'Réglez la taille maximale des fichiers et le mode lecture seule si souhaité.',
+            'Utilisez le bouton Diagnostic pour vérifier Collabora et le pont WOPI en un clic.'
+          ],
+          tip: 'Collabora nécessite environ 1 à 2 Go de RAM libre pour un confort optimal.'
+        },
+        en: {
+          badge: 'Office Suite',
+          desc: 'Manage Collabora Online to edit Word, Excel and PowerPoint in the browser.',
+          steps: [
+            'Enable the service to open .docx, .xlsx, .pptx and .odt files directly.',
+            'Configure maximum file size and optional read-only mode.',
+            'Use the Diagnostic button to verify Collabora and WOPI health in one click.'
+          ],
+          tip: 'Collabora runs best with at least 1–2 GB of available RAM.'
+        },
+        es: {
+          badge: 'Suite Office',
+          desc: 'Gestiona Collabora Online para editar Word, Excel y PowerPoint en el navegador.',
+          steps: [
+            'Activa el servicio para abrir directamente .docx, .xlsx, .pptx y .odt.',
+            'Ajusta el tamaño máximo de archivo y el modo de solo lectura si lo deseas.',
+            'Usa el botón Diagnóstico para comprobar Collabora y el puente WOPI.'
+          ],
+          tip: 'Collabora funciona mejor con al menos 1–2 GB de RAM disponible.'
+        }
+      },
+      firefox: {
+        fr: {
+          badge: 'Firefox Distant',
+          desc: 'Configurez le navigateur Firefox isolé accessible directement dans IsrBox.',
+          steps: [
+            'Activez ou limitez le nombre de sessions simultanées et les ressources (RAM/CPU).',
+            'Surveillez les sessions ouvertes et fermez une session bloquée si nécessaire.',
+            'Lancez le Diagnostic pour tester Xvfb, x11vnc, websockify et le proxy WebSocket.'
+          ],
+          tip: 'Utile pour naviguer sur votre réseau interne ou consulter des sites isolés.'
+        },
+        en: {
+          badge: 'Remote Firefox',
+          desc: 'Configure the isolated Firefox browser running inside IsrBox.',
+          steps: [
+            'Enable or cap concurrent sessions and resource limits (RAM/CPU).',
+            'Monitor active sessions and stop any stuck session cleanly.',
+            'Run Diagnostics to verify Xvfb, x11vnc, websockify and WebSocket proxy.'
+          ],
+          tip: 'Great for browsing internal LAN services or isolated web pages.'
+        },
+        es: {
+          badge: 'Firefox Remoto',
+          desc: 'Configura el navegador Firefox aislado dentro de IsrBox.',
+          steps: [
+            'Activa o limita las sesiones simultáneas y los recursos (RAM/CPU).',
+            'Supervisa sesiones activas y cierra cualquiera bloqueada.',
+            'Ejecuta el Diagnóstico para probar Xvfb, x11vnc, websockify y WebSocket.'
+          ],
+          tip: 'Útil para acceder a servicios internos de tu LAN o navegar aislado.'
+        }
+      },
+      monitoring: {
+        fr: {
+          badge: 'Monitoring & Journaux',
+          desc: 'Suivez les performances système, les sessions actives et l\'historique d\'audit.',
+          steps: [
+            'Consultez les métriques en direct (CPU, RAM, réseau et connexions Samba).',
+            'Filtrez le journal d\'audit pour vérifier qui a effectué quelle action.',
+            'Vérifiez les mises à jour IsrBox disponibles et mettez à jour en 1 clic.'
+          ],
+          tip: 'Les graphiques se rafraîchissent automatiquement tant que cet onglet est ouvert.'
+        },
+        en: {
+          badge: 'Monitoring & Logs',
+          desc: 'Track live system performance, active sessions and audit history.',
+          steps: [
+            'Inspect live CPU, RAM, network and active Samba session metrics.',
+            'Filter the audit log to verify who performed each action.',
+            'Check for IsrBox updates and apply them in one click.'
+          ],
+          tip: 'Metrics refresh automatically while this tab stays open.'
+        },
+        es: {
+          badge: 'Monitor y Registros',
+          desc: 'Sigue el rendimiento del sistema, sesiones activas e historial de auditoría.',
+          steps: [
+            'Consulta métricas en vivo de CPU, RAM, red y sesiones Samba.',
+            'Filtra el registro de auditoría para ver quién hizo cada acción.',
+            'Comprueba actualizaciones de IsrBox y aplícalas en un clic.'
+          ],
+          tip: 'Las métricas se actualizan automáticamente mientras esta pestaña está abierta.'
+        }
+      }
+    }
+  },
+  settings: {
+    icon: '⚙️',
+    fr: {
+      title: 'Paramètres utilisateur',
+      desc: 'Personnalisez votre bureau, sécurisez votre compte et connectez vos appareils.',
+      steps: [
+        'Changez la langue, le thème (Clair / Gris / Sombre) et le fond d\'écran.',
+        'Activez la double authentification (2FA) ou modifiez votre mot de passe.',
+        'Connectez Windows/Linux en WebDAV, téléchargez votre VPN ou consultez vos quotas.'
+      ],
+      tip: 'Vos préférences d\'affichage sont mémorisées automatiquement.'
+    },
+    en: {
+      title: 'User Settings',
+      desc: 'Personalize your desktop, secure your account and connect your devices.',
+      steps: [
+        'Switch language, theme (Light / Gray / Dark) and desktop wallpaper.',
+        'Enable two-factor authentication (2FA) or update your password.',
+        'Mount WebDAV on Windows/Linux, download your VPN config or check quotas.'
+      ],
+      tip: 'Your appearance preferences are saved automatically.'
+    },
+    es: {
+      title: 'Configuración de usuario',
+      desc: 'Personaliza tu escritorio, protege tu cuenta y conecta tus dispositivos.',
+      steps: [
+        'Cambia el idioma, el tema (Claro / Gris / Oscuro) y el fondo de pantalla.',
+        'Activa la autenticación en dos pasos (2FA) o cambia tu contraseña.',
+        'Conecta WebDAV en Windows/Linux, descarga tu VPN o revisa tus cuotas.'
+      ],
+      tip: 'Tus preferencias visuales se guardan automáticamente.'
+    },
+    tabs: {
+      appearance: {
+        fr: {
+          badge: 'Apparence',
+          desc: 'Adaptez la langue et le style visuel de votre bureau IsrBox.',
+          steps: [
+            'Choisissez entre Français, English ou Español.',
+            'Sélectionnez le thème Clair, Gris intermédiaire ou Sombre.',
+            'Réinitialisez la position des fenêtres si besoin.'
+          ],
+          tip: 'Le changement de thème s\'applique instantanément à toutes les fenêtres.'
+        },
+        en: {
+          badge: 'Appearance',
+          desc: 'Tailor the language and visual theme of your IsrBox desktop.',
+          steps: [
+            'Switch between Français, English or Español.',
+            'Pick Light, Mid Gray or Dark theme.',
+            'Reset saved window positions if needed.'
+          ],
+          tip: 'Theme changes apply immediately to all open windows.'
+        },
+        es: {
+          badge: 'Apariencia',
+          desc: 'Adapta el idioma y el estilo visual de tu escritorio IsrBox.',
+          steps: [
+            'Elige entre Français, English o Español.',
+            'Selecciona el tema Claro, Gris o Oscuro.',
+            'Restablece la posición de las ventanas si lo necesitas.'
+          ],
+          tip: 'El cambio de tema se aplica al instante en todas las ventanas.'
+        }
+      },
+      wallpaper: {
+        fr: {
+          badge: 'Fond d\'écran',
+          desc: 'Personnalisez l\'arrière-plan de votre bureau.',
+          steps: [
+            'Cliquez sur un modèle prédéfini pour l\'appliquer aussitôt.',
+            'Importez une image depuis votre PC ou choisissez-en une dans vos fichiers IsrBox.',
+            'Ajustez le cadrage (Remplir, Ajuster ou Centrer).'
+          ],
+          tip: 'Les images HD en format paysage (16:9) offrent le meilleur rendu.'
+        },
+        en: {
+          badge: 'Wallpaper',
+          desc: 'Customize your desktop background image.',
+          steps: [
+            'Click any preset wallpaper to apply it immediately.',
+            'Upload an image from your PC or pick one from your IsrBox files.',
+            'Adjust fit mode (Cover, Contain or Center).'
+          ],
+          tip: 'Landscape HD images (16:9) look sharpest across all screen sizes.'
+        },
+        es: {
+          badge: 'Fondo de pantalla',
+          desc: 'Personaliza la imagen de fondo de tu escritorio.',
+          steps: [
+            'Haz clic en una plantilla para aplicarla de inmediato.',
+            'Sube una imagen desde tu PC o elige una de tus archivos en IsrBox.',
+            'Ajusta el encuadre (Rellenar, Ajustar o Centrar).'
+          ],
+          tip: 'Las imágenes HD horizontales (16:9) ofrecen el mejor resultado.'
+        }
+      },
+      account: {
+        fr: {
+          badge: 'Compte & 2FA',
+          desc: 'Sécurisez l\'accès à votre compte personnel.',
+          steps: [
+            'Modifiez votre mot de passe (mis à jour pour le Web, Samba et WebDAV).',
+            'Activez la 2FA en scannant le QR code avec Google Authenticator ou Authy.',
+            'Conservez votre clé de secours en lieu sûr.'
+          ],
+          tip: 'Une fois la 2FA activée, créez un mot de passe d\'application pour WebDAV.'
+        },
+        en: {
+          badge: 'Account & 2FA',
+          desc: 'Keep your personal account strongly protected.',
+          steps: [
+            'Update your password (syncs across Web, Samba and WebDAV).',
+            'Enable 2FA by scanning the QR code with Google Authenticator or Authy.',
+            'Store your recovery secret in a safe place.'
+          ],
+          tip: 'With 2FA enabled, use an App Password in the WebDAV tab for network drives.'
+        },
+        es: {
+          badge: 'Cuenta y 2FA',
+          desc: 'Mantén tu cuenta personal protegida.',
+          steps: [
+            'Cambia tu contraseña (se sincroniza en Web, Samba y WebDAV).',
+            'Activa el 2FA escaneando el QR con Google Authenticator o Authy.',
+            'Guarda la clave de recuperación en un lugar seguro.'
+          ],
+          tip: 'Con 2FA activo, crea una contraseña de aplicación en la pestaña WebDAV.'
+        }
+      },
+      webdav: {
+        fr: {
+          badge: 'WebDAV & Lecteur réseau',
+          desc: 'Accédez à vos dossiers IsrBox comme un disque dur local sur votre PC.',
+          steps: [
+            'Sur Windows : téléchargez et lancez l\'assistant 1-clic pour monter votre lecteur réseau.',
+            'Sur Linux / macOS : utilisez l\'adresse davs:// ou https:// affichée avec vos identifiants.',
+            'Si la 2FA est active, générez un mot de passe d\'application dédié ici.'
+          ],
+          tip: 'Vos permissions et quotas IsrBox s\'appliquent exactement à l\'identique en WebDAV.'
+        },
+        en: {
+          badge: 'WebDAV Drive',
+          desc: 'Access your IsrBox folders like a local hard drive on your computer.',
+          steps: [
+            'On Windows: download and run the 1-click helper to map your network drive.',
+            'On Linux / macOS: connect using the displayed davs:// or https:// address.',
+            'If 2FA is enabled, generate a dedicated App Password right here.'
+          ],
+          tip: 'All your IsrBox folder permissions and quotas apply identically over WebDAV.'
+        },
+        es: {
+          badge: 'Unidad WebDAV',
+          desc: 'Accede a tus carpetas IsrBox como un disco local en tu ordenador.',
+          steps: [
+            'En Windows: descarga y ejecuta el asistente 1 clic para montar la unidad.',
+            'En Linux / macOS: conéctate con la dirección davs:// o https:// mostrada.',
+            'Si tienes 2FA activo, genera aquí una contraseña de aplicación.'
+          ],
+          tip: 'Tus permisos y cuotas de IsrBox se aplican igual en WebDAV.'
+        }
+      },
+      vpn: {
+        fr: {
+          badge: 'Mon VPN WireGuard',
+          desc: 'Connectez votre téléphone ou PC portable à votre réseau IsrBox à distance.',
+          steps: [
+            'Installez l\'application officielle WireGuard sur votre appareil.',
+            'Scannez le QR code (mobile) ou téléchargez le fichier .conf (PC).',
+            'Activez le tunnel dès que vous êtes hors de chez vous.'
+          ],
+          tip: 'Si l\'administrateur a activé QuickConnect, vous n\'avez même pas besoin du VPN sur mobile.'
+        },
+        en: {
+          badge: 'My WireGuard VPN',
+          desc: 'Connect your phone or laptop back to your IsrBox network remotely.',
+          steps: [
+            'Install the official WireGuard app on your device.',
+            'Scan the QR code (mobile) or download the .conf file (PC).',
+            'Toggle the tunnel on whenever you are away from home.'
+          ],
+          tip: 'If your admin enabled QuickConnect, you don\'t even need a VPN app on mobile.'
+        },
+        es: {
+          badge: 'Mi VPN WireGuard',
+          desc: 'Conecta tu móvil o portátil a tu red IsrBox de forma remota.',
+          steps: [
+            'Instala la app oficial de WireGuard en tu dispositivo.',
+            'Escanea el código QR (móvil) o descarga el archivo .conf (PC).',
+            'Activa el túnel cuando estés fuera de casa.'
+          ],
+          tip: 'Si tu admin activó QuickConnect, ni siquiera necesitas VPN en el móvil.'
+        }
+      },
+      quotas: {
+        fr: {
+          badge: 'Quotas disque',
+          desc: 'Consultez l\'espace utilisé dans votre dossier personnel et vos groupes.',
+          steps: [
+            'Vérifiez la jauge de remplissage de votre espace privé.',
+            'Consultez la consommation des dossiers partagés dont vous êtes membre.',
+            'Libérez de l\'espace dans l\'Explorateur si une barre approche des 90 %.'
+          ],
+          tip: 'Contactez votre administrateur si vous avez besoin d\'augmenter votre quota.'
+        },
+        en: {
+          badge: 'Storage Quotas',
+          desc: 'Check disk usage across your private folder and shared groups.',
+          steps: [
+            'Check the usage bar for your personal storage quota.',
+            'Review capacity used by each shared group folder you belong to.',
+            'Free up space in File Explorer if a bar approaches 90%.'
+          ],
+          tip: 'Ask your administrator if you need a larger quota.'
+        },
+        es: {
+          badge: 'Cuotas de disco',
+          desc: 'Consulta el espacio usado en tu carpeta personal y tus grupos.',
+          steps: [
+            'Comprueba la barra de uso de tu espacio personal.',
+            'Revisa el consumo de las carpetas compartidas de las que eres miembro.',
+            'Libera espacio en el Explorador si alguna barra se acerca al 90 %.'
+          ],
+          tip: 'Pide a tu administrador ampliar la cuota si necesitas más espacio.'
+        }
+      }
+    }
+  },
+  mail: {
+    icon: '✉️',
+    fr: {
+      title: 'Courrier, Contacts & Agenda',
+      desc: 'Gérez tous vos comptes e-mail IMAP/SMTP, vos contacts et votre calendrier.',
+      steps: [
+        'Ajoutez un ou plusieurs comptes e-mail via le bouton Comptes / Paramètres.',
+        'Basculez entre Courrier, Contacts et Agenda depuis la barre supérieure.',
+        'Cliquez sur Nouveau message pour ouvrir une fenêtre de rédaction indépendante.',
+        'Enregistrez des pièces jointes directement dans vos dossiers IsrBox.'
+      ],
+      tip: 'Vous pouvez rédiger plusieurs e-mails en même temps tout en lisant votre boîte.'
+    },
+    en: {
+      title: 'Mail, Contacts & Calendar',
+      desc: 'Manage all your IMAP/SMTP email accounts, contacts and calendar.',
+      steps: [
+        'Add one or more email accounts using the Accounts / Settings button.',
+        'Switch between Mail, Contacts and Calendar from the top bar.',
+        'Click Compose to open a standalone message window.',
+        'Save attachments directly into your IsrBox folders.'
+      ],
+      tip: 'You can draft multiple emails at once while browsing your inbox.'
+    },
+    es: {
+      title: 'Correo, Contactos y Agenda',
+      desc: 'Gestiona tus cuentas de correo IMAP/SMTP, contactos y calendario.',
+      steps: [
+        'Añade una o varias cuentas desde el botón Cuentas / Ajustes.',
+        'Alterna entre Correo, Contactos y Agenda en la barra superior.',
+        'Haz clic en Redactar para abrir una ventana independiente.',
+        'Guarda archivos adjuntos directamente en tus carpetas IsrBox.'
+      ],
+      tip: 'Puedes redactar varios correos a la vez mientras lees tu bandeja.'
+    }
+  },
+  mail_compose: {
+    icon: '📝',
+    fr: {
+      title: 'Rédaction d\'e-mail',
+      desc: 'Composez un e-mail enrichi avec pièces jointes depuis votre PC ou IsrBox.',
+      steps: [
+        'Renseignez le destinataire, l\'objet et choisissez le compte d\'envoi.',
+        'Mettez en forme votre texte (gras, listes, liens, couleurs) via la barre d\'outils.',
+        'Joignez des fichiers depuis votre ordinateur ou directement depuis IsrBox.'
+      ],
+      tip: 'Cette fenêtre est déplaçable : consultez d\'autres fenêtres sans perdre votre brouillon.'
+    },
+    en: {
+      title: 'Compose Email',
+      desc: 'Write rich formatted emails with attachments from your PC or IsrBox.',
+      steps: [
+        'Enter recipients, subject and select the sending account.',
+        'Format text (bold, lists, links, colors) using the rich toolbar.',
+        'Attach files from your computer or straight from IsrBox.'
+      ],
+      tip: 'This window moves freely so you can reference other windows while writing.'
+    },
+    es: {
+      title: 'Redactar correo',
+      desc: 'Escribe correos con formato enriquecido y adjuntos desde tu PC o IsrBox.',
+      steps: [
+        'Indica destinatarios, asunto y la cuenta de envío.',
+        'Da formato al texto (negrita, listas, enlaces) con la barra superior.',
+        'Adjunta archivos desde tu PC o directamente desde IsrBox.'
+      ],
+      tip: 'Puedes mover esta ventana libremente para consultar otras mientras escribes.'
+    }
+  },
+  firefox: {
+    icon: '🦊',
+    fr: {
+      title: 'Firefox Distant',
+      desc: 'Un vrai navigateur Firefox exécuté de manière isolée directement sur votre serveur.',
+      steps: [
+        'Naviguez normalement : l\'affichage s\'adapte automatiquement quand vous agrandissez ou réduisez la fenêtre.',
+        'Utilisez la barre d\'outils en haut pour reconnecter, passer en plein écran ou copier/coller.',
+        'Idéal pour accéder aux interfaces de votre réseau local (routeur, NAS, caméras) depuis l\'extérieur.'
+      ],
+      tip: 'Chaque utilisateur dispose de sa propre session isolée.'
+    },
+    en: {
+      title: 'Remote Firefox',
+      desc: 'A full isolated Firefox browser running directly on your IsrBox server.',
+      steps: [
+        'Browse normally: screen resolution adapts automatically when you resize the window.',
+        'Use the top toolbar to reconnect, toggle fullscreen or sync clipboard.',
+        'Ideal for reaching internal LAN devices (router, NAS, cameras) from anywhere.'
+      ],
+      tip: 'Each user gets their own isolated browser session.'
+    },
+    es: {
+      title: 'Firefox Remoto',
+      desc: 'Un navegador Firefox aislado ejecutándose directamente en tu servidor IsrBox.',
+      steps: [
+        'Navega con normalidad: la resolución se adapta automáticamente al redimensionar la ventana.',
+        'Usa la barra superior para reconectar, pantalla completa o portapapeles.',
+        'Ideal para abrir dispositivos de tu LAN (router, NAS, cámaras) desde fuera.'
+      ],
+      tip: 'Cada usuario dispone de su propia sesión aislada.'
+    }
+  },
+  office: {
+    icon: '📄',
+    fr: {
+      title: 'IsrBox Office (Collabora)',
+      desc: 'Éditez vos documents Word, Excel et PowerPoint directement dans le navigateur.',
+      steps: [
+        'Modifiez vos fichiers .docx, .xlsx, .pptx et .odt avec la mise en page complète.',
+        'Cliquez sur Enregistrer (ou Ctrl+S) : le fichier est sauvegardé directement dans IsrBox.',
+        'Exportez facilement en PDF ou téléchargez une copie depuis le menu Fichier.'
+      ],
+      tip: 'Pensez à enregistrer avant de fermer la fenêtre après une modification.'
+    },
+    en: {
+      title: 'IsrBox Office (Collabora)',
+      desc: 'Edit Word, Excel and PowerPoint documents right inside your browser.',
+      steps: [
+        'Edit .docx, .xlsx, .pptx and .odt files with full formatting support.',
+        'Click Save (or Ctrl+S): changes save directly back to IsrBox.',
+        'Export to PDF or download a copy anytime from the File menu.'
+      ],
+      tip: 'Remember to save before closing the window after making edits.'
+    },
+    es: {
+      title: 'IsrBox Office (Collabora)',
+      desc: 'Edita documentos de Word, Excel y PowerPoint directamente en el navegador.',
+      steps: [
+        'Edita archivos .docx, .xlsx, .pptx y .odt con formato completo.',
+        'Pulsa Guardar (o Ctrl+S): los cambios se guardan directamente en IsrBox.',
+        'Exporta a PDF o descarga una copia desde el menú Archivo.'
+      ],
+      tip: 'Recuerda guardar antes de cerrar la ventana tras editar.'
+    }
+  },
+  photo: {
+    icon: '🎨',
+    fr: {
+      title: 'Studio Photo',
+      desc: 'Retouchez, recadrez, redimensionnez et convertissez vos images en un clin d\'œil.',
+      steps: [
+        'Ajustez luminosité, contraste, saturation ou appliquez des filtres visuels.',
+        'Recadrez, pivotez ou redimensionnez l\'image aux dimensions exactes voulues.',
+        'Enregistrez par-dessus l\'original ou exportez en PNG, JPG ou WebP dans IsrBox.'
+      ],
+      tip: 'Vous pouvez aussi ouvrir n\'importe quelle image depuis l\'Explorateur par clic droit.'
+    },
+    en: {
+      title: 'Photo Studio',
+      desc: 'Retouch, crop, resize and convert your images effortlessly.',
+      steps: [
+        'Adjust brightness, contrast, saturation or apply visual filters.',
+        'Crop, rotate or resize images to exact pixel dimensions.',
+        'Overwrite the original or export as PNG, JPG or WebP back into IsrBox.'
+      ],
+      tip: 'You can also right-click any image in File Explorer to open it here.'
+    },
+    es: {
+      title: 'Estudio de Fotos',
+      desc: 'Retoca, recorta, redimensiona y convierte tus imágenes al instante.',
+      steps: [
+        'Ajusta brillo, contraste, saturación o aplica filtros visuales.',
+        'Recorta, rota o redimensiona a dimensiones exactas.',
+        'Guarda sobre el original o exporta en PNG, JPG o WebP en IsrBox.'
+      ],
+      tip: 'También puedes abrir cualquier imagen desde el Explorador con clic derecho.'
+    }
+  },
+  pdf: {
+    icon: '📕',
+    fr: {
+      title: 'Studio PDF',
+      desc: 'Annotez, signez, fusionnez et organisez vos fichiers PDF sans logiciel externe.',
+      steps: [
+        'Ajoutez du texte, des surlignages, des tampons ou votre signature manuscrite.',
+        'Fusionnez plusieurs PDF, réordonnez ou supprimez des pages facilement.',
+        'Enregistrez le PDF final directement dans le dossier IsrBox de votre choix.'
+      ],
+      tip: 'Utilisez le zoom en haut pour placer précisément vos textes et signatures.'
+    },
+    en: {
+      title: 'PDF Studio',
+      desc: 'Annotate, sign, merge and organize PDF files right in your browser.',
+      steps: [
+        'Add text, highlights, stamps or your handwritten signature.',
+        'Merge multiple PDFs, reorder or delete pages easily.',
+        'Save the finished PDF straight into any IsrBox folder.'
+      ],
+      tip: 'Use the top zoom controls to place text and signatures accurately.'
+    },
+    es: {
+      title: 'Estudio PDF',
+      desc: 'Anota, firma, combina y organiza archivos PDF sin instalar nada.',
+      steps: [
+        'Añade texto, resaltados, sellos o tu firma manuscrita.',
+        'Combina varios PDF, reordena o elimina páginas fácilmente.',
+        'Guarda el PDF final directamente en cualquier carpeta de IsrBox.'
+      ],
+      tip: 'Usa el zoom superior para colocar texto y firmas con precisión.'
+    }
+  },
+  notepad: {
+    icon: '🗒️',
+    fr: {
+      title: 'Bloc-notes',
+      desc: 'Éditeur léger pour vos notes, fichiers texte, scripts et configurations.',
+      steps: [
+        'Modifiez vos fichiers .txt, .md, .json, .csv ou scripts directement.',
+        'Cliquez sur Enregistrer (ou Ctrl+S) pour écrire vos modifications sur le serveur.',
+        'Créez un nouveau fichier texte à la volée dans le dossier courant.'
+      ],
+      tip: 'Parfait pour éditer rapidement un fichier de configuration ou une note.'
+    },
+    en: {
+      title: 'Notepad',
+      desc: 'Lightweight editor for plain notes, text files, scripts and configs.',
+      steps: [
+        'Edit .txt, .md, .json, .csv or script files directly.',
+        'Click Save (or Ctrl+S) to persist changes straight to the server.',
+        'Create new text files on the fly in any folder.'
+      ],
+      tip: 'Great for quick notes or editing configuration files.'
+    },
+    es: {
+      title: 'Bloc de notas',
+      desc: 'Editor ligero para notas, archivos de texto, scripts y configuraciones.',
+      steps: [
+        'Edita archivos .txt, .md, .json, .csv o scripts directamente.',
+        'Pulsa Guardar (o Ctrl+S) para guardar los cambios en el servidor.',
+        'Crea nuevos archivos de texto al instante en cualquier carpeta.'
+      ],
+      tip: 'Perfecto para notas rápidas o archivos de configuración.'
+    }
+  },
+  epub: {
+    icon: '📚',
+    fr: {
+      title: 'Studio EPUB & Livres',
+      desc: 'Lisez, éditez et convertissez vos livres numériques (EPUB, PDF, MOBI...).',
+      steps: [
+        'Ouvrez un livre EPUB depuis vos dossiers IsrBox pour le lire confortablement.',
+        'Modifiez les métadonnées (titre, auteur, couverture) ou convertissez via Calibre.',
+        'Enregistrez le fichier converti directement dans votre bibliothèque IsrBox.'
+      ],
+      tip: 'Si Calibre n\'est pas encore installé, activez-le en 1 clic dans Administration → Vue d\'ensemble.'
+    },
+    en: {
+      title: 'EPUB & Ebook Studio',
+      desc: 'Read, edit and convert digital books (EPUB, PDF, MOBI...).',
+      steps: [
+        'Open any EPUB book from your IsrBox folders for comfortable reading.',
+        'Edit book metadata (title, author, cover) or convert formats via Calibre.',
+        'Save converted books straight back to your IsrBox library.'
+      ],
+      tip: 'If Calibre is not installed yet, enable it in 1 click under Admin → Overview.'
+    },
+    es: {
+      title: 'Estudio EPUB y Libros',
+      desc: 'Lee, edita y convierte libros digitales (EPUB, PDF, MOBI...).',
+      steps: [
+        'Abre cualquier libro EPUB desde tus carpetas IsrBox para leerlo cómodamente.',
+        'Edita metadatos (título, autor, portada) o convierte formatos con Calibre.',
+        'Guarda el archivo convertido directamente en tu biblioteca IsrBox.'
+      ],
+      tip: 'Si Calibre aún no está instalado, actívalo en 1 clic en Administración → Resumen.'
+    }
+  },
+  viewer: {
+    icon: '👁️',
+    fr: {
+      title: 'Visionneuse rapide',
+      desc: 'Prévisualisez vos images, PDF, vidéos et fichiers audio sans téléchargement.',
+      steps: [
+        'Consultez le fichier en grand format ou agrandissez la fenêtre pour plus de confort.',
+        'Utilisez les boutons en haut pour télécharger ou ouvrir dans un éditeur si disponible.',
+        'Les vidéos et audios se lisent en streaming direct (avance rapide incluse).'
+      ],
+      tip: 'Double-cliquez sur la barre de titre pour passer en mode plein écran.'
+    },
+    en: {
+      title: 'Quick Viewer',
+      desc: 'Preview images, PDFs, videos and audio instantly without downloading.',
+      steps: [
+        'Inspect files comfortably and maximize the window for full detail.',
+        'Use the top buttons to download or open in an editor when available.',
+        'Videos and audio stream smoothly with full seeking support.'
+      ],
+      tip: 'Double-click the title bar to expand to full screen.'
+    },
+    es: {
+      title: 'Visor rápido',
+      desc: 'Previsualiza imágenes, PDF, vídeos y audio sin descargar nada.',
+      steps: [
+        'Visualiza el archivo en grande o maximiza la ventana para mayor comodidad.',
+        'Usa los botones superiores para descargar o abrir en un editor.',
+        'Los vídeos y audios se reproducen en streaming con avance rápido.'
+      ],
+      tip: 'Haz doble clic en la barra de título para ver a pantalla completa.'
+    }
+  },
+  calculator: {
+    icon: '🧮',
+    fr: {
+      title: 'Calculatrice',
+      desc: 'Effectuez des calculs rapides à la souris ou directement au clavier.',
+      steps: [
+        'Tapez vos chiffres et opérateurs (+, -, *, /, Entrée) directement au clavier.',
+        'Utilisez %, √, x² et 1/x pour les opérations rapides.',
+        'Touche Échap ou C pour tout effacer, Retour arrière pour corriger un chiffre.'
+      ],
+      tip: 'Gardez-la ouverte à côté de l\'Explorateur ou d\'Office pendant vos calculs.'
+    },
+    en: {
+      title: 'Calculator',
+      desc: 'Perform quick calculations with mouse or keyboard.',
+      steps: [
+        'Type numbers and operators (+, -, *, /, Enter) directly on your keyboard.',
+        'Use %, √, x² and 1/x for quick math functions.',
+        'Press Esc or C to clear all, Backspace to fix the last digit.'
+      ],
+      tip: 'Keep it open beside Explorer or Office while crunching numbers.'
+    },
+    es: {
+      title: 'Calculadora',
+      desc: 'Realiza cálculos rápidos con el ratón o el teclado.',
+      steps: [
+        'Escribe números y operadores (+, -, *, /, Enter) directamente en tu teclado.',
+        'Usa %, √, x² y 1/x para operaciones rápidas.',
+        'Pulsa Esc o C para borrar todo, o Retroceso para corregir.'
+      ],
+      tip: 'Mantenla abierta junto al Explorador u Office mientras calculas.'
+    }
+  },
+  generic: {
+    icon: '💡',
+    fr: {
+      title: 'Fenêtre IsrBox',
+      desc: 'Gérez librement vos fenêtres comme sur un vrai bureau.',
+      steps: [
+        'Déplacez la fenêtre en glissant sa barre de titre.',
+        'Redimensionnez depuis le coin inférieur droit ou double-cliquez la barre de titre pour agrandir.',
+        'Réduisez dans la barre des tâches en bas pour y revenir plus tard.'
+      ],
+      tip: 'Vos fenêtres ouvertes sont restaurées automatiquement si vous actualisez la page.'
+    },
+    en: {
+      title: 'IsrBox Window',
+      desc: 'Arrange your windows freely just like a desktop operating system.',
+      steps: [
+        'Drag the title bar to move the window anywhere.',
+        'Resize from the bottom-right corner or double-click the title bar to maximize.',
+        'Minimize to the bottom taskbar to resume later.'
+      ],
+      tip: 'Open windows are automatically restored when you refresh the page.'
+    },
+    es: {
+      title: 'Ventana IsrBox',
+      desc: 'Organiza tus ventanas libremente como en un escritorio real.',
+      steps: [
+        'Arrastra la barra de título para mover la ventana.',
+        'Redimensiona desde la esquina inferior derecha o haz doble clic en el título para maximizar.',
+        'Minimiza a la barra de tareas inferior para volver más tarde.'
+      ],
+      tip: 'Las ventanas abiertas se restauran automáticamente al recargar la página.'
+    }
+  }
+};
+
+let __winTutoPop = null;
+let __winTutoShowTimer = null;
+let __winTutoHideTimer = null;
+let __winTutoActiveBtn = null;
+let __winTutoPinned = false;
+
+function _ensureWinTutoPopover() {
+  if (__winTutoPop) return __winTutoPop;
+  const pop = document.createElement('div');
+  pop.id = 'os-win-tuto-popover';
+  pop.setAttribute('role', 'tooltip');
+  document.body.appendChild(pop);
+
+  pop.addEventListener('mouseenter', () => {
+    if (__winTutoHideTimer) { clearTimeout(__winTutoHideTimer); __winTutoHideTimer = null; }
+  });
+  pop.addEventListener('mouseleave', () => {
+    if (!__winTutoPinned) _scheduleHideWinTuto(180);
+  });
+  document.addEventListener('mousedown', (e) => {
+    if (!__winTutoPop || !__winTutoPop.classList.contains('visible')) return;
+    if (e.target.closest('#os-win-tuto-popover') || e.target.closest('.os-win-help-btn')) return;
+    hideWinTutorial();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && __winTutoPop && __winTutoPop.classList.contains('visible')) {
+      hideWinTutorial();
+    }
+  });
+  window.addEventListener('resize', () => {
+    if (__winTutoPop && __winTutoPop.classList.contains('visible')) hideWinTutorial();
+  });
+
+  __winTutoPop = pop;
+  return pop;
+}
+
+function _resolveWinTutorial(meta) {
+  const lang = _winTutoLang();
+  const base = WIN_TUTORIALS[meta?.type] || WIN_TUTORIALS.generic;
+  const loc = base[lang] || base.fr;
+  let tabLoc = null;
+  if (meta?.type === 'admin' && base.tabs && meta.adminActiveTab && base.tabs[meta.adminActiveTab]) {
+    tabLoc = base.tabs[meta.adminActiveTab][lang] || base.tabs[meta.adminActiveTab].fr;
+  } else if (meta?.type === 'settings' && base.tabs && meta.settingsActiveTab && base.tabs[meta.settingsActiveTab]) {
+    tabLoc = base.tabs[meta.settingsActiveTab][lang] || base.tabs[meta.settingsActiveTab].fr;
+  }
+  return {
+    icon: base.icon || '💡',
+    title: loc.title,
+    badge: tabLoc?.badge || '',
+    desc: tabLoc?.desc || loc.desc,
+    steps: tabLoc?.steps || loc.steps || [],
+    tip: tabLoc?.tip || loc.tip || ''
+  };
+}
+
+function showWinTutorial(meta, anchorBtn, pin = false) {
+  if (!anchorBtn || !document.body.contains(anchorBtn)) return;
+  if (__winTutoShowTimer) { clearTimeout(__winTutoShowTimer); __winTutoShowTimer = null; }
+  if (__winTutoHideTimer) { clearTimeout(__winTutoHideTimer); __winTutoHideTimer = null; }
+
+  const pop = _ensureWinTutoPopover();
+  const data = _resolveWinTutorial(meta);
+  const tipPrefix = _winTutoLang() === 'en' ? 'Tip:' : (_winTutoLang() === 'es' ? 'Consejo:' : 'Astuce :');
+
+  pop.innerHTML = `
+    <div class="tuto-head">
+      <div class="tuto-head-main">
+        <span class="tuto-head-ico">${data.icon}</span>
+        <span>${escHtml(data.title)}</span>
+      </div>
+      ${data.badge ? `<span class="tuto-badge">${escHtml(data.badge)}</span>` : ''}
+    </div>
+    <p class="tuto-desc">${escHtml(data.desc)}</p>
+    ${data.steps.length ? `<ul class="tuto-steps">${data.steps.map((s, i) => `<li><span class="tuto-step-dot">${i + 1}</span><span>${escHtml(s)}</span></li>`).join('')}</ul>` : ''}
+    ${data.tip ? `<div class="tuto-tip"><span>💡</span><span><strong>${escHtml(tipPrefix)}</strong> ${escHtml(data.tip.replace(/^(Astuce\s*:\s*|Tip\s*:\s*|Consejo\s*:\s*)/i, ''))}</span></div>` : ''}
+  `;
+
+  if (__winTutoActiveBtn && __winTutoActiveBtn !== anchorBtn) {
+    __winTutoActiveBtn.classList.remove('is-open');
+  }
+  __winTutoActiveBtn = anchorBtn;
+  __winTutoPinned = !!pin;
+  anchorBtn.classList.add('is-open');
+
+  // Measure and clamp inside viewport (never clipped by window overflow or taskbar)
+  pop.style.left = '-9999px';
+  pop.style.top = '-9999px';
+  pop.classList.add('visible');
+  const popW = pop.offsetWidth || 336;
+  const popH = pop.offsetHeight || 220;
+  const rect = anchorBtn.getBoundingClientRect();
+  const margin = 12;
+  const left = Math.max(margin, Math.min(window.innerWidth - popW - margin, rect.left - 12));
+  let top = rect.bottom + 8;
+  if (top + popH > window.innerHeight - 54) {
+    top = Math.max(margin, rect.top - popH - 8);
+  }
+  pop.style.left = Math.round(left) + 'px';
+  pop.style.top = Math.round(top) + 'px';
+}
+
+function hideWinTutorial(onlyForBtn = null) {
+  if (onlyForBtn && __winTutoActiveBtn !== onlyForBtn) return;
+  if (__winTutoShowTimer) { clearTimeout(__winTutoShowTimer); __winTutoShowTimer = null; }
+  if (__winTutoHideTimer) { clearTimeout(__winTutoHideTimer); __winTutoHideTimer = null; }
+  if (__winTutoPop) __winTutoPop.classList.remove('visible');
+  if (__winTutoActiveBtn) {
+    __winTutoActiveBtn.classList.remove('is-open');
+    __winTutoActiveBtn = null;
+  }
+  __winTutoPinned = false;
+}
+
+function _scheduleHideWinTuto(delayMs = 220) {
+  if (__winTutoShowTimer) { clearTimeout(__winTutoShowTimer); __winTutoShowTimer = null; }
+  if (__winTutoHideTimer) clearTimeout(__winTutoHideTimer);
+  __winTutoHideTimer = setTimeout(() => {
+    __winTutoHideTimer = null;
+    if (!__winTutoPinned) hideWinTutorial();
+  }, delayMs);
+}
+
 function createOSWindow({ title, icon, width = 940, height = 600, type = 'generic', singletonKey = null, resizable = true }) {
   if (singletonKey) {
     for (const [id, meta] of windowsRegistry.entries()) {
@@ -255,7 +1406,11 @@ function createOSWindow({ title, icon, width = 940, height = 600, type = 'generi
 
   winEl.innerHTML = `
     <div class="os-win-header">
-      <div class="os-win-title"><span>${icon}</span> <span class="os-win-title-text">${escHtml(title)}</span></div>
+      <div class="os-win-title">
+        <span class="os-win-title-ico">${icon}</span>
+        <span class="os-win-title-text">${escHtml(title)}</span>
+        <button type="button" class="os-win-help-btn" aria-label="?" tabindex="-1">?</button>
+      </div>
       <div class="os-win-controls">
         <button type="button" class="os-ctrl-btn act-min">—</button>
         ${resizable ? '<button type="button" class="os-ctrl-btn act-max">□</button>' : ''}
@@ -277,6 +1432,7 @@ function createOSWindow({ title, icon, width = 940, height = 600, type = 'generi
     el: winEl,
     bodyEl: winEl.querySelector('.os-win-body'),
     titleEl: winEl.querySelector('.os-win-title-text'),
+    helpBtn: winEl.querySelector('.os-win-help-btn'),
     taskBtn,
     taskLabelEl: taskBtn.querySelector('.tb-lbl'),
     type,
@@ -286,13 +1442,43 @@ function createOSWindow({ title, icon, width = 940, height = 600, type = 'generi
   };
   windowsRegistry.set(winId, meta);
 
+  // Wire contextual hover/click tutorial on the title bar ? button
+  if (meta.helpBtn) {
+    meta.helpBtn.addEventListener('mousedown', (e) => e.stopPropagation());
+    meta.helpBtn.addEventListener('dblclick', (e) => e.stopPropagation());
+    meta.helpBtn.addEventListener('mouseenter', () => {
+      if (__winTutoHideTimer) { clearTimeout(__winTutoHideTimer); __winTutoHideTimer = null; }
+      const alreadyOpen = __winTutoPop && __winTutoPop.classList.contains('visible');
+      if (alreadyOpen) {
+        showWinTutorial(meta, meta.helpBtn, false);
+      } else {
+        if (__winTutoShowTimer) clearTimeout(__winTutoShowTimer);
+        __winTutoShowTimer = setTimeout(() => {
+          __winTutoShowTimer = null;
+          showWinTutorial(meta, meta.helpBtn, false);
+        }, 110);
+      }
+    });
+    meta.helpBtn.addEventListener('mouseleave', () => {
+      if (__winTutoShowTimer) { clearTimeout(__winTutoShowTimer); __winTutoShowTimer = null; }
+      if (!__winTutoPinned) _scheduleHideWinTuto(220);
+    });
+    meta.helpBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const isSamePinned = __winTutoPinned && __winTutoActiveBtn === meta.helpBtn && __winTutoPop && __winTutoPop.classList.contains('visible');
+      if (isSamePinned) hideWinTutorial();
+      else showWinTutorial(meta, meta.helpBtn, true);
+    });
+  }
+
   winEl.addEventListener('mousedown', () => focusOSWindow(winId));
 
   const header = winEl.querySelector('.os-win-header');
   let dragging = false, startX = 0, startY = 0;
 
   header.addEventListener('mousedown', (e) => {
-    if (e.target.closest('.os-win-controls') || winEl.classList.contains('maximized')) return;
+    if (e.target.closest('.os-win-controls') || e.target.closest('.os-win-help-btn') || winEl.classList.contains('maximized')) return;
+    hideWinTutorial(meta.helpBtn);
     dragging = true;
     startX = e.clientX - winEl.offsetLeft;
     startY = e.clientY - winEl.offsetTop;
@@ -314,6 +1500,7 @@ function createOSWindow({ title, icon, width = 940, height = 600, type = 'generi
   meta.cleanups.push(() => {
     window.removeEventListener('mousemove', onWinMove);
     window.removeEventListener('mouseup', onWinUp);
+    hideWinTutorial(meta.helpBtn);
   });
 
   if (resizable) {
@@ -321,7 +1508,8 @@ function createOSWindow({ title, icon, width = 940, height = 600, type = 'generi
       if (!winEl.classList.contains('maximized')) saveWinGeom(geomKey, winEl);
     });
     header.addEventListener('dblclick', (e) => {
-      if (!e.target.closest('.os-win-controls')) {
+      if (!e.target.closest('.os-win-controls') && !e.target.closest('.os-win-help-btn')) {
+        hideWinTutorial(meta.helpBtn);
         winEl.classList.toggle('maximized');
         saveWinGeom(geomKey, winEl);
         saveOpenWindowsSession();
@@ -329,6 +1517,7 @@ function createOSWindow({ title, icon, width = 940, height = 600, type = 'generi
     });
     winEl.querySelector('.act-max').addEventListener('click', (e) => {
       e.stopPropagation();
+      hideWinTutorial(meta.helpBtn);
       winEl.classList.toggle('maximized');
       saveWinGeom(geomKey, winEl);
       focusOSWindow(winId);
@@ -338,6 +1527,7 @@ function createOSWindow({ title, icon, width = 940, height = 600, type = 'generi
 
   winEl.querySelector('.act-min').addEventListener('click', (e) => {
     e.stopPropagation();
+    hideWinTutorial(meta.helpBtn);
     winEl.classList.add('minimized');
     taskBtn.classList.add('is-minimized');
     taskBtn.classList.remove('is-focused');
@@ -347,6 +1537,7 @@ function createOSWindow({ title, icon, width = 940, height = 600, type = 'generi
 
   winEl.querySelector('.act-close').addEventListener('click', (e) => {
     e.stopPropagation();
+    hideWinTutorial(meta.helpBtn);
     meta.cleanups.forEach(fn => { try { fn(); } catch (_) {} });
     winEl.remove();
     taskBtn.remove();
@@ -1081,8 +2272,6 @@ async function submitAdminAction(payloadObj) {
       return;
     }
     if (res.status) adminStatusData = res.status;
-    if (res.connect_generated_key) window._lastConnectGeneratedKey = res.connect_generated_key;
-    if (res.connect_auth_url) window._lastConnectAuthUrl = res.connect_auth_url;
     if (res.qc_created_box) window._lastQcCreatedBox = res.qc_created_box;
     if (res.ok) {
       showToast(res.message || 'OK', 'ok');

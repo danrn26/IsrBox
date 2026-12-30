@@ -239,14 +239,12 @@ function renderOverviewAdminTab(d) {
           const qc = d.quickconnect || {};
           const qcCl = qc.client || {};
           const qcHub = qc.hub || {};
-          const cc = (d.connect && d.connect.client) || {};
-          const cs = (d.connect && d.connect.server) || {};
           const tag = qcHub.active
             ? `QuickConnect Hub (${qcHub.online_count || 0})`
             : (qcCl.enabled
                 ? (qcCl.online ? `⚡ ${qcCl.slug}` : 'QuickConnect…')
-                : (cs.active ? 'Headscale ON' : (cc.connected ? `P2P ${cc.self_ip || 'ON'}` : (wgOn ? fwTri('Active', 'Actif', 'Activo') : 'OFF'))));
-          const anyOn = wgOn || qcHub.active || qcCl.online || cc.connected || cs.active;
+                : (wgOn ? fwTri('Active', 'Actif', 'Activo') : 'OFF'));
+          const anyOn = wgOn || qcHub.active || qcCl.online;
           return svcCard('vpn', '⚡', 'QuickConnect & VPN', anyOn ? 'ok' : 'warn', tag,
             qcCl.public_url ? qcCl.public_url : (qcHub.active ? `*.${qcHub.base_domain} · ${(qcHub.clients || []).length} box` : `${wgPeers} WireGuard · QuickConnect`));
         })()}
@@ -837,10 +835,7 @@ function renderAdminHub(meta, opts = {}) {
     const qc = d.quickconnect || { hub: {}, client: {} };
     const qcHub = qc.hub || {};
     const qcCl = qc.client || {};
-    const conn = d.connect || { client: {}, server: {} };
-    const cCl = conn.client || {};
-    const cSrv = conn.server || {};
-    const vpnSub = meta.vpnSubTab || 'quickconnect';
+    const vpnSub = (meta.vpnSubTab === 'wg') ? 'wg' : 'quickconnect';
     const subTabsHtml = `
       <div class="m-pills" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
         <button type="button" class="btn-win ${vpnSub === 'quickconnect' ? '' : 'sec'}" onclick="admSwitchVpnSubTab('quickconnect')">
@@ -849,22 +844,10 @@ function renderAdminHub(meta, opts = {}) {
         <button type="button" class="btn-win ${vpnSub === 'wg' ? '' : 'sec'}" onclick="admSwitchVpnSubTab('wg')">
           🔒 WireGuard VPN ${wg.active ? '<span class="sec-pill ok" style="margin-left:4px">ON</span>' : ''}
         </button>
-        <button type="button" class="btn-win ${vpnSub === 'connect_client' ? '' : 'sec'}" onclick="admSwitchVpnSubTab('connect_client')">
-          🔗 ${escHtml(fwTri('P2P Client (Advanced)', 'Client P2P (Avancé)', 'Cliente P2P (Avanzado)'))}
-          ${cCl.connected ? '<span class="sec-pill ok" style="margin-left:4px">●</span>' : ''}
-        </button>
-        <button type="button" class="btn-win ${vpnSub === 'connect_server' ? '' : 'sec'}" onclick="admSwitchVpnSubTab('connect_server')">
-          🌐 ${escHtml(fwTri('Headscale Server', 'Serveur Headscale', 'Servidor Headscale'))}
-          ${cSrv.active ? '<span class="sec-pill ok" style="margin-left:4px">ON</span>' : ''}
-        </button>
       </div>`;
 
     if (vpnSub === 'quickconnect') {
       box.innerHTML = subTabsHtml + renderQuickConnectSubTab(d);
-    } else if (vpnSub === 'connect_client') {
-      box.innerHTML = subTabsHtml + renderConnectClientSubTab(d);
-    } else if (vpnSub === 'connect_server') {
-      box.innerHTML = subTabsHtml + renderConnectServerSubTab(d);
     } else {
       box.innerHTML = subTabsHtml + `
       <div class="sec-fw-banner ${wg.active ? 'is-on' : 'is-off'}">
@@ -2787,14 +2770,10 @@ async function offAdmDiagnose(btnEl) {
 }
 window.offAdmDiagnose = offAdmDiagnose;
 
-/* ============================================================================
- * IsrBox Connect — P2P NAT Traversal (Tailscale Client + Headscale Server)
- * ========================================================================== */
-
 function admSwitchVpnSubTab(subTab) {
   const meta = Array.from(windowsRegistry.values()).find(m => m.type === 'admin');
   if (!meta) return;
-  meta.vpnSubTab = subTab || 'wg';
+  meta.vpnSubTab = subTab || 'quickconnect';
   renderAdminHub(meta);
 }
 
@@ -2805,355 +2784,8 @@ function connectCopyText(txt) {
   }).catch(() => {});
 }
 
-function connectClientInstall() {
-  showToast(fwTri('Installing Tailscale P2P agent...', 'Installation de l\'agent Tailscale P2P...', 'Instalando agente Tailscale P2P...'), 'ok');
-  fwSubmitQuick({ sub_action: 'connect_client_install' });
-}
-
-function connectClientDown(logout) {
-  const q = logout
-    ? fwTri('Disconnect and unlink this server from IsrBox Connect?', 'Déconnecter et délier ce serveur d\'IsrBox Connect ?', '¿Desconectar y desvincular este servidor?')
-    : fwTri('Temporarily disconnect the P2P tunnel?', 'Mettre en pause le tunnel P2P ?', '¿Pausar el túnel P2P?');
-  if (!confirm(q)) return;
-  fwSubmitQuick({ sub_action: 'connect_client_down', connect_logout: logout ? '1' : '0' });
-}
-
-function connectServerToggle(enable) {
-  fwSubmitQuick({ sub_action: 'connect_server_toggle', hs_enable: enable ? '1' : '0' });
-}
-
-function connectServerDeleteNode(nodeId, name) {
-  const q = fwTri(`Remove device "${name}" from Headscale?`, `Supprimer l'appareil « ${name} » de Headscale ?`, `¿Eliminar el dispositivo "${name}" de Headscale?`);
-  if (!confirm(q)) return;
-  fwSubmitQuick({ sub_action: 'connect_server_node_del', hs_node_id: String(nodeId) });
-}
-
-function renderConnectClientSubTab(d) {
-  const cl = (d.connect && d.connect.client) ? d.connect.client : {};
-  const installed = !!cl.installed;
-  const connected = !!cl.connected;
-  const peers = Array.isArray(cl.peers) ? cl.peers : [];
-  const authUrl = cl.auth_url || window._lastConnectAuthUrl || '';
-  const defHost = (d.hostname || '').replace(/[^a-zA-Z0-9-]/g, '-');
-
-  const peerRows = peers.length ? peers.map(p => `
-    <tr>
-      <td><strong>${escHtml(p.hostname || p.dns || '—')}</strong><br><small style="color:var(--win-muted)">${escHtml(p.os || '')}</small></td>
-      <td><code>${escHtml(p.ip || '—')}</code></td>
-      <td>
-        ${p.online
-          ? (p.direct
-              ? `<span class="sec-pill ok">⚡ ${escHtml(fwTri('P2P Direct', 'P2P Direct', 'P2P Directo'))}</span><br><small style="color:var(--win-muted)">${escHtml(p.cur_addr)}</small>`
-              : `<span class="sec-pill warn">☁️ ${escHtml(fwTri('Relay', 'Relais', 'Relay'))} (${escHtml(p.relay || 'DERP')})</span>`)
-          : `<span class="sec-pill">${escHtml(fwTri('Offline', 'Hors-ligne', 'Desconectado'))}</span>`}
-      </td>
-      <td><small>↓${smFmtNetBytes(p.rx_bytes || 0)} · ↑${smFmtNetBytes(p.tx_bytes || 0)}</small></td>
-    </tr>
-  `).join('') : `<tr><td colspan="4" style="text-align:center;color:var(--win-muted)">${escHtml(fwTri('No remote devices connected yet.', 'Aucun appareil distant connecté pour le moment.', 'Sin dispositivos remotos conectados aún.'))}</td></tr>`;
-
-  return `
-    <div class="sec-fw-banner ${connected ? 'is-on' : 'is-off'}">
-      <div class="sec-fw-left">
-        <div class="sec-fw-icon">🔗</div>
-        <div>
-          <div class="sec-fw-title-row">
-            <h3>${escHtml(fwTri('IsrBox Connect — P2P LAN Client', 'IsrBox Connect — Client P2P (LAN sans port ouvert)', 'IsrBox Connect — Cliente P2P (LAN sin puertos)'))}</h3>
-            <span class="sec-pill ${connected ? 'ok' : (installed ? 'warn' : '')}">
-              ${connected
-                ? '● ' + escHtml(fwTri('Connected', 'Connecté', 'Conectado'))
-                : (installed ? escHtml(cl.backend_state || 'Stopped') : escHtml(fwTri('Not installed', 'Non installé', 'No instalado')))}
-            </span>
-          </div>
-          <div class="sec-fw-meta">
-            ${connected
-              ? `<span>IP P2P: <strong><code>${escHtml(cl.self_ip || '—')}</code></strong></span>
-                 <span>·</span>
-                 <span>⚡ ${Number(cl.direct_count || 0)} P2P Direct</span>
-                 <span>·</span>
-                 <span>☁️ ${Number(cl.relay_count || 0)} Relay</span>`
-              : `<span>${escHtml(fwTri('Connects this home LAN server to your phone directly (P2P encrypted) with 0 open ports and no fixed IP.', 'Relie cet IsrBox en LAN directement à votre téléphone en P2P chiffré, sans IP fixe et sans ouvrir aucun port sur la box.', 'Conecta este servidor LAN directamente a tu teléfono en P2P cifrado, sin IP fija ni puertos abiertos.'))}</span>`}
-          </div>
-        </div>
-      </div>
-      <div class="sec-fw-actions">
-        ${!installed
-          ? `<button type="button" class="btn-win" onclick="connectClientInstall()">📥 ${escHtml(fwTri('Install Tailscale Agent', 'Installer l\'agent P2P', 'Instalar agente P2P'))}</button>`
-          : (connected
-              ? `<button type="button" class="btn-win sec" onclick="connectClientDown(false)">⏸ ${escHtml(fwTri('Pause', 'Pause', 'Pausa'))}</button>
-                 <button type="button" class="btn-win danger" onclick="connectClientDown(true)">🚪 ${escHtml(fwTri('Unlink', 'Délier', 'Desvincular'))}</button>`
-              : '')}
-      </div>
-    </div>
-
-    ${connected && cl.mobile_url ? `
-    <div class="sec-card" style="margin-bottom:14px;border-color:rgba(34,197,94,0.4)">
-      <div class="sec-card-head">
-        <h3>📱 ${escHtml(fwTri('Mobile Access URL (via P2P Tunnel)', 'Adresse Mobile (via le tunnel P2P direct)', 'URL Móvil (vía túnel P2P directo)'))}</h3>
-        <button type="button" class="btn-win sec" style="padding:4px 10px;font-size:.76rem" onclick="connectCopyText(${escHtml(JSON.stringify(cl.mobile_url))})">📋 ${escHtml(fwTri('Copy URL', 'Copier l\'URL', 'Copiar URL'))}</button>
-      </div>
-      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-        <code style="font-size:.95rem;padding:6px 10px">${escHtml(cl.mobile_url)}</code>
-        ${cl.self_dns ? `<small style="color:var(--win-muted)">MagicDNS: <code>${escHtml(cl.self_dns)}</code></small>` : ''}
-      </div>
-    </div>` : ''}
-
-    ${authUrl && !connected ? `
-    <div class="sec-card" style="margin-bottom:14px;border-color:var(--win-accent)">
-      <div class="sec-card-head">
-        <h3>🔑 ${escHtml(fwTri('Authorize This Server', 'Autoriser ce serveur', 'Autorizar este servidor'))}</h3>
-      </div>
-      <p style="margin:0 0 8px;font-size:.84rem">${escHtml(fwTri('Open this link (or copy the mkey to your Headscale server) to complete pairing:', 'Ouvrez ce lien (ou copiez la clé mkey dans votre serveur Headscale) pour finaliser l\'appairage :', 'Abre este enlace (o copia la clave mkey en tu servidor Headscale) para completar el enlace:'))}</p>
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-        <a href="${escHtml(authUrl)}" target="_blank" rel="noopener" class="btn-win">🔗 ${escHtml(authUrl)}</a>
-        <button type="button" class="btn-win sec" onclick="connectCopyText(${escHtml(JSON.stringify(authUrl))})">📋</button>
-      </div>
-    </div>` : ''}
-
-    <div class="sec-grid-2">
-      <div class="sec-card">
-        <div class="sec-card-head">
-          <h3>⚙️ ${escHtml(fwTri('Connect to Coordination Server', 'Connexion au serveur de coordination', 'Conectar al servidor de coordinación'))}</h3>
-        </div>
-        <form onsubmit="handleAdminForm(event, this)" class="act-stack" style="gap:10px">
-          <input type="hidden" name="sub_action" value="connect_client_up">
-          <label class="sec-field">
-            <span>${escHtml(fwTri('Headscale Server URL (leave blank for Tailscale.com)', 'URL du serveur Headscale (vide = Tailscale.com gratuit)', 'URL del servidor Headscale (vacío = Tailscale.com)'))}</span>
-            <input type="text" name="connect_server_url" value="${escHtml(cl.login_server || '')}" placeholder="https://sr7.isrbox.com:8443">
-          </label>
-          <label class="sec-field">
-            <span>${escHtml(fwTri('Pre-Auth Key (optional — instant 1-click pairing)', 'Clé d\'appairage Pre-Auth (optionnelle — connexion instantanée)', 'Clave Pre-Auth (opcional — conexión instantánea)'))}</span>
-            <input type="password" name="connect_auth_key" autocomplete="off" placeholder="hskey-auth-... / tskey-auth-...">
-          </label>
-          <label class="sec-field">
-            <span>${escHtml(fwTri('Device Name on Network', 'Nom de ce serveur sur le réseau P2P', 'Nombre de este servidor en la red P2P'))}</span>
-            <input type="text" name="connect_hostname" value="${escHtml(cl.hostname || defHost || 'isrbox')}" placeholder="isrbox-maison">
-          </label>
-          <div class="act-row" style="justify-content:flex-end">
-            <button type="submit" class="btn-win">🔗 ${escHtml(fwTri('Connect Now (P2P)', 'Connecter maintenant (P2P)', 'Conectar ahora (P2P)'))}</button>
-          </div>
-        </form>
-      </div>
-
-      <div class="sec-card">
-        <div class="sec-card-head">
-          <h3>📱 ${escHtml(fwTri('How to Connect Your Phone', 'Comment connecter votre téléphone', 'Cómo conectar tu teléfono'))}</h3>
-        </div>
-        <ol style="margin:0;padding-left:18px;font-size:.83rem;line-height:1.65;color:var(--win-text)">
-          <li>${escHtml(fwTri('Install the free official Tailscale app on Android (Play Store) or iPhone (App Store).', 'Installez l\'application gratuite officielle Tailscale sur Android ou iPhone.', 'Instala la app gratuita oficial Tailscale en Android o iPhone.'))}</li>
-          <li>${escHtml(fwTri('If using your own Headscale server: open Accounts → Use an alternate server → enter the Server URL.', 'Si vous utilisez un serveur IsrBox Connect (Headscale) : Compte → Utiliser un autre serveur → entrez l\'URL du serveur.', 'Si usas tu servidor Headscale: Cuenta → Usar servidor alternativo → introduce la URL.'))}</li>
-          <li>${escHtml(fwTri('Sign in / approve the phone key, activate the toggle, then open the Mobile URL above in your browser!', 'Connectez-vous (ou validez la clé mkey côté serveur), activez l\'interrupteur puis ouvrez l\'URL Mobile ci-dessus !', 'Inicia sesión, activa el interruptor y abre la URL Móvil de arriba.'))}</li>
-        </ol>
-        <div style="margin-top:10px;padding:8px 10px;border-radius:8px;background:var(--win-layer);font-size:.78rem;color:var(--win-muted)">
-          ⚡ ${escHtml(fwTri('Direct P2P: once paired, photos, files and videos travel directly between your phone and this LAN server — zero traffic through the coordination server.', 'P2P Direct : une fois la liaison établie, les fichiers, photos et vidéos circulent directement entre votre téléphone et ce serveur LAN sans passer par le serveur externe.', 'P2P Directo: una vez enlazados, el tráfico viaja directo entre tu teléfono y este servidor LAN.'))}
-        </div>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-header">
-        <h2>📡 ${escHtml(fwTri('Connected Devices (P2P Peers)', 'Appareils connectés (Pairs P2P)', 'Dispositivos conectados (Pares P2P)'))} <span class="sec-pill">${peers.length}</span></h2>
-      </div>
-      <table class="win-table">
-        <thead>
-          <tr>
-            <th>${escHtml(fwTri('Device', 'Appareil', 'Dispositivo'))}</th>
-            <th>IP P2P</th>
-            <th>${escHtml(fwTri('Link Type', 'Type de liaison', 'Tipo de enlace'))}</th>
-            <th>${escHtml(fwTri('Traffic', 'Trafic', 'Tráfico'))}</th>
-          </tr>
-        </thead>
-        <tbody>${peerRows}</tbody>
-      </table>
-    </div>`;
-}
-
-function renderConnectServerSubTab(d) {
-  const srv = (d.connect && d.connect.server) ? d.connect.server : {};
-  const installed = !!srv.installed;
-  const active = !!srv.active;
-  const users = Array.isArray(srv.users) ? srv.users : [];
-  const nodes = Array.isArray(srv.nodes) ? srv.nodes : [];
-  const net = d.network || {};
-  const defHost = srv.public_host || net.public_domain || (d.security && d.security.tls ? d.security.tls.server_name : '') || window.location.hostname;
-  const defPort = Number(srv.public_port || 8443);
-  const genKey = window._lastConnectGeneratedKey || null;
-
-  const userOpts = users.map(u => `<option value="${escHtml(String(u.id))}">${escHtml(u.name)} (#${escHtml(String(u.id))})</option>`).join('')
-    || `<option value="">—</option>`;
-
-  const nodeRows = nodes.length ? nodes.map(n => `
-    <tr>
-      <td><strong>${escHtml(n.name || '—')}</strong></td>
-      <td><span class="tag">${escHtml(n.user || '—')}</span></td>
-      <td><code>${escHtml(n.ip || '—')}</code></td>
-      <td><span class="sec-pill ${n.online ? 'ok' : ''}">${n.online ? '● Online' : 'Offline'}</span></td>
-      <td style="text-align:right">
-        <button type="button" class="btn-win danger" style="padding:4px 9px;font-size:.75rem" onclick="connectServerDeleteNode(${Number(n.id)}, ${escHtml(JSON.stringify(n.name || ''))})">🗑️</button>
-      </td>
-    </tr>
-  `).join('') : `<tr><td colspan="5" style="text-align:center;color:var(--win-muted)">${escHtml(fwTri('No devices registered yet.', 'Aucun appareil enregistré pour le moment.', 'Sin dispositivos registrados aún.'))}</td></tr>`;
-
-  return `
-    <div class="sec-fw-banner ${active ? 'is-on' : 'is-off'}">
-      <div class="sec-fw-left">
-        <div class="sec-fw-icon">🌐</div>
-        <div>
-          <div class="sec-fw-title-row">
-            <h3>${escHtml(fwTri('IsrBox Connect Coordination Server (Headscale)', 'Serveur de coordination P2P (Headscale)', 'Servidor de coordinación P2P (Headscale)'))}</h3>
-            <span class="sec-pill ${active ? 'ok' : (installed ? 'warn' : '')}">
-              ${active ? '● ' + escHtml(fwTri('Running', 'Actif', 'Activo')) : (installed ? escHtml(fwTri('Stopped', 'Arrêté', 'Detenido')) : escHtml(fwTri('Not installed', 'Non installé', 'No instalado')))}
-            </span>
-          </div>
-          <div class="sec-fw-meta">
-            ${srv.server_url
-              ? `<span>URL: <strong><code>${escHtml(srv.server_url)}</code></strong></span>
-                 <span>·</span>
-                 <span>${users.length} ${escHtml(fwTri('group(s)', 'groupe(s)', 'grupo(s)'))}</span>
-                 <span>·</span>
-                 <span>${nodes.length} ${escHtml(fwTri('device(s)', 'appareil(s)', 'dispositivo(s)'))}</span>`
-              : `<span>${escHtml(fwTri('Run on your public VPS (e.g. sr7.isrbox.com) to coordinate direct P2P links between LAN IsrBox servers and phones without relaying their traffic.', 'À activer sur votre serveur externe public (ex: sr7.isrbox.com) pour mettre en relation les IsrBox LAN et les téléphones en P2P direct sans consommer votre bande passante.', 'Actívalo en tu VPS público (ej. sr7.isrbox.com) para coordinar enlaces P2P directos sin consumir tu ancho de banda.'))}</span>`}
-          </div>
-        </div>
-      </div>
-      <div class="sec-fw-actions">
-        ${srv.server_url ? `<button type="button" class="btn-win sec" onclick="connectCopyText(${escHtml(JSON.stringify(srv.server_url))})">📋 URL</button>` : ''}
-        ${installed ? `<button type="button" class="btn-win ${active ? 'danger' : ''}" onclick="connectServerToggle(${active ? 'false' : 'true'})">${active ? '⏹️ ' + escHtml(fwTri('Stop', 'Arrêter', 'Detener')) : '▶️ ' + escHtml(fwTri('Start', 'Démarrer', 'Iniciar'))}</button>` : ''}
-      </div>
-    </div>
-
-    ${genKey && genKey.key ? `
-    <div class="sec-card" style="margin-bottom:14px;border-color:rgba(34,197,94,0.5)">
-      <div class="sec-card-head">
-        <h3>🔑 ${escHtml(fwTri('New Pre-Auth Pairing Key Ready', 'Nouvelle clé d\'appairage prête', 'Nueva clave de enlace lista'))} (${escHtml(genKey.user)} · ${escHtml(genKey.expiration)})</h3>
-        <button type="button" class="btn-win" style="padding:4px 10px;font-size:.76rem" onclick="connectCopyText(${escHtml(JSON.stringify(genKey.key))})">📋 ${escHtml(fwTri('Copy Key', 'Copier la clé', 'Copiar clave'))}</button>
-      </div>
-      <div style="font-size:.82rem;margin-bottom:6px">
-        <strong>URL:</strong> <code>${escHtml(genKey.server_url || srv.server_url || '')}</code>
-      </div>
-      <div style="font-size:.84rem;word-break:break-all;padding:8px 10px;border-radius:8px;background:var(--win-layer);border:1px solid var(--win-border)">
-        <code>${escHtml(genKey.key)}</code>
-      </div>
-      <small style="display:block;margin-top:6px;color:var(--win-muted)">
-        ${escHtml(fwTri('Paste this URL and Key into any LAN IsrBox under Admin → VPN → IsrBox Connect (P2P Client).', 'Collez cette URL et cette clé dans un IsrBox en LAN (Admin → VPN → IsrBox Connect Client P2P).', 'Pega esta URL y clave en cualquier IsrBox LAN (Admin → VPN → IsrBox Connect Cliente P2P).'))}
-      </small>
-    </div>` : ''}
-
-    <div class="sec-card" style="margin-bottom:14px">
-      <div class="sec-card-head">
-        <h3>⚙️ ${escHtml(installed ? fwTri('Reconfigure Headscale Server', 'Configuration du serveur Headscale', 'Configuración de Headscale') : fwTri('Install & Activate Headscale Server (1-Click)', 'Installer & Activer le serveur Headscale (1 clic)', 'Instalar y Activar Headscale (1 clic)'))}</h3>
-        ${srv.version ? `<span class="sec-pill">${escHtml(srv.version)}</span>` : ''}
-      </div>
-      <form onsubmit="handleAdminForm(event, this)" class="act-stack" style="gap:10px">
-        <input type="hidden" name="sub_action" value="connect_server_setup">
-        <div class="sec-num-grid" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr))">
-          <label class="sec-field">
-            <span>${escHtml(fwTri('Public Domain / Hostname', 'Domaine public (ex: sr7.isrbox.com)', 'Dominio público (ej: sr7.isrbox.com)'))}</span>
-            <input type="text" name="hs_public_host" value="${escHtml(defHost)}" placeholder="sr7.isrbox.com" required>
-          </label>
-          <label class="sec-field">
-            <span>${escHtml(fwTri('HTTPS Port (e.g. 8443, or 443 on subdomain)', 'Port HTTPS (ex: 8443, ou 443 sur sous-domaine)', 'Puerto HTTPS (ej: 8443, o 443 en subdominio)'))}</span>
-            <input type="number" name="hs_public_port" min="1" max="65535" value="${defPort}" required>
-          </label>
-          <label class="sec-field">
-            <span>${escHtml(fwTri('Internal MagicDNS Suffix', 'Domaine interne MagicDNS', 'Dominio interno MagicDNS'))}</span>
-            <input type="text" name="hs_base_domain" value="${escHtml(srv.base_domain || 'isrbox.internal')}" required>
-          </label>
-        </div>
-        <div class="act-row" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
-          <small style="color:var(--win-muted)">
-            🔒 ${escHtml(fwTri('Uses your active SSL certificate + Apache Upgrade proxy + free global STUN/DERP (~0 bandwidth on this VPS).', 'Réutilise votre certificat SSL actif + proxy Apache + STUN/DERP global gratuit (~0 bande passante sur ce VPS).', 'Usa tu certificado SSL activo + proxy Apache + STUN/DERP global gratuito (~0 ancho de banda).'))}
-          </small>
-          <button type="submit" class="btn-win">
-            🚀 ${escHtml(installed ? fwTri('Save & Restart Headscale', 'Appliquer & Redémarrer', 'Aplicar y Reiniciar') : fwTri('Install & Start Headscale', 'Installer & Démarrer Headscale', 'Instalar e Iniciar Headscale'))}
-          </button>
-        </div>
-      </form>
-    </div>
-
-    ${active ? `
-    <div class="sec-grid-2">
-      <div class="sec-card">
-        <div class="sec-card-head">
-          <h3>👥 ${escHtml(fwTri('Client Groups & Pairing Keys', 'Groupes clients & Clés d\'appairage', 'Grupos de clientes y Claves'))}</h3>
-          <span class="sec-pill">${users.length}</span>
-        </div>
-        <form onsubmit="handleAdminForm(event, this)" class="act-row" style="gap:8px;margin-bottom:12px">
-          <input type="hidden" name="sub_action" value="connect_server_user_add">
-          <input type="text" name="hs_user_name" placeholder="${escHtml(fwTri('New group (e.g. home1, client1)', 'Nouveau groupe (ex: maison1, client1)', 'Nuevo grupo (ej: casa1, cliente1)'))}" required style="flex:1">
-          <button type="submit" class="btn-win sec">➕ ${escHtml(fwTri('Add Group', 'Créer', 'Crear'))}</button>
-        </form>
-        <form onsubmit="handleAdminForm(event, this)" class="act-stack" style="gap:9px;padding-top:10px;border-top:1px solid var(--win-border)">
-          <input type="hidden" name="sub_action" value="connect_server_key_add">
-          <div class="sec-num-grid" style="grid-template-columns:1fr 1fr">
-            <label class="sec-field">
-              <span>${escHtml(fwTri('Group', 'Groupe client', 'Grupo'))}</span>
-              <select name="hs_user" required>${userOpts}</select>
-            </label>
-            <label class="sec-field">
-              <span>${escHtml(fwTri('Validity', 'Validité', 'Validez'))}</span>
-              <select name="hs_expiration">
-                <option value="1h">1h</option>
-                <option value="24h" selected>24h</option>
-                <option value="7d">7d</option>
-                <option value="30d">30d</option>
-              </select>
-            </label>
-          </div>
-          <label style="display:flex;align-items:center;gap:8px;font-size:.82rem;cursor:pointer">
-            <input type="checkbox" name="hs_reusable" value="1" checked>
-            ${escHtml(fwTri('Reusable key (for LAN server + phones)', 'Clé réutilisable (serveur LAN + téléphones)', 'Clave reutilizable (servidor LAN + teléfonos)'))}
-          </label>
-          <button type="submit" class="btn-win">🔑 ${escHtml(fwTri('Generate Pre-Auth Key', 'Générer une clé d\'appairage', 'Generar clave Pre-Auth'))}</button>
-        </form>
-      </div>
-
-      <div class="sec-card">
-        <div class="sec-card-head">
-          <h3>📱 ${escHtml(fwTri('Approve Phone / Device (mkey)', 'Autoriser un téléphone / appareil (mkey)', 'Aprobar teléfono / dispositivo (mkey)'))}</h3>
-        </div>
-        <p style="margin:0 0 10px;font-size:.81rem;color:var(--win-muted)">
-          ${escHtml(fwTri('When a phone signs in to your Headscale URL, it displays a command containing mkey:... Paste it here to pair the phone to the user\'s group.', 'Quand un téléphone se connecte à votre URL Headscale, l\'écran affiche un code mkey:... Collez-le ici pour rattacher le téléphone au groupe du client.', 'Cuando un teléfono se conecta a tu URL Headscale, muestra un código mkey:... Pégalo aquí para enlazarlo al grupo.'))}
-        </p>
-        <form onsubmit="handleAdminForm(event, this)" class="act-stack" style="gap:9px">
-          <input type="hidden" name="sub_action" value="connect_server_node_register">
-          <label class="sec-field">
-            <span>${escHtml(fwTri('Client Group', 'Groupe client', 'Grupo'))}</span>
-            <select name="hs_user" required>${userOpts}</select>
-          </label>
-          <label class="sec-field">
-            <span>${escHtml(fwTri('Device Key (mkey:... or nodekey:...)', 'Clé appareil (mkey:... ou nodekey:...)', 'Clave del dispositivo (mkey:... o nodekey:...)'))}</span>
-            <input type="text" name="hs_node_key" placeholder="mkey:xxxxxxxxxxxxxxxx..." required>
-          </label>
-          <button type="submit" class="btn-win">✅ ${escHtml(fwTri('Approve Device', 'Autoriser cet appareil', 'Aprobar dispositivo'))}</button>
-        </form>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-header">
-        <h2>🖥️ ${escHtml(fwTri('Registered Devices (Headscale Nodes)', 'Appareils enregistrés (Nœuds Headscale)', 'Dispositivos registrados (Nodos Headscale)'))} <span class="sec-pill">${nodes.length}</span></h2>
-      </div>
-      <table class="win-table">
-        <thead>
-          <tr>
-            <th>${escHtml(fwTri('Device', 'Appareil', 'Dispositivo'))}</th>
-            <th>${escHtml(fwTri('Group', 'Groupe', 'Grupo'))}</th>
-            <th>IP P2P</th>
-            <th>${escHtml(fwTri('Status', 'Statut', 'Estado'))}</th>
-            <th style="text-align:right">Action</th>
-          </tr>
-        </thead>
-        <tbody>${nodeRows}</tbody>
-      </table>
-    </div>` : ''}`;
-}
-
 window.admSwitchVpnSubTab = admSwitchVpnSubTab;
 window.connectCopyText = connectCopyText;
-window.connectClientInstall = connectClientInstall;
-window.connectClientDown = connectClientDown;
-window.connectServerToggle = connectServerToggle;
-window.connectServerDeleteNode = connectServerDeleteNode;
 
 /* ============================================================================
  * IsrBox QuickConnect — Synology-style 1-Link / 1-QR Remote Access (Zero-Geek)

@@ -141,8 +141,12 @@ body.login-page {
 }
 .os-win-header:active { cursor:grabbing; }
 .os-win-title {
-  display:flex; align-items:center; gap:8px; font-size:.86rem; font-weight:600;
-  color:var(--win-text); pointer-events:none; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  display:flex; align-items:center; gap:7px; font-size:.86rem; font-weight:600;
+  color:var(--win-text); pointer-events:none; min-width:0; flex:1; padding-right:8px;
+}
+.os-win-title-ico { flex-shrink:0; line-height:1; }
+.os-win-title-text {
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0;
 }
 .os-win-controls { display:flex; height:100%; flex-shrink:0; }
 .os-ctrl-btn {
@@ -1517,6 +1521,87 @@ button.submit-btn:hover { background:var(--win-accent-hover); }
 }
 .set-pane { display:none; }
 .set-pane.is-active { display:block; }
+
+/* ── Window Title Contextual Help (?) & Hover Tutorial Popover ─────────── */
+.os-win-help-btn {
+  pointer-events:auto; flex-shrink:0;
+  width:18px; height:18px; padding:0; margin-left:2px;
+  border-radius:50%; border:1px solid var(--win-border);
+  background:var(--sec-btn); color:var(--win-muted);
+  font-size:.7rem; font-weight:700; line-height:1;
+  display:inline-flex; align-items:center; justify-content:center;
+  cursor:help; transition:background .15s, color .15s, border-color .15s, transform .14s, box-shadow .15s;
+}
+.os-win-help-btn:hover,
+.os-win-help-btn.is-open {
+  background:var(--win-accent); color:var(--win-accent-fg);
+  border-color:var(--win-accent);
+  box-shadow:0 0 0 3px var(--win-sel);
+  transform:scale(1.08);
+}
+
+#os-win-tuto-popover {
+  position:fixed; z-index:999999;
+  width:336px; max-width:calc(100vw - 24px);
+  padding:13px 15px 12px;
+  background:var(--win-menu); color:var(--win-text);
+  border:1px solid var(--win-border); border-radius:13px;
+  box-shadow:0 18px 46px rgba(0, 0, 0, 0.42), 0 0 0 1px var(--win-sel);
+  backdrop-filter:blur(28px) saturate(175%); -webkit-backdrop-filter:blur(28px) saturate(175%);
+  opacity:0; transform:translateY(-4px) scale(0.985);
+  pointer-events:none; visibility:hidden;
+  transition:opacity .16s ease, transform .16s ease, visibility .16s;
+  user-select:text;
+}
+[data-theme="light"] #os-win-tuto-popover {
+  background:rgba(255, 255, 255, 0.96);
+  box-shadow:0 16px 40px rgba(15, 23, 42, 0.18), 0 0 0 1px rgba(0, 103, 192, 0.18);
+}
+#os-win-tuto-popover.visible {
+  opacity:1; transform:translateY(0) scale(1);
+  pointer-events:auto; visibility:visible;
+}
+.tuto-head {
+  display:flex; align-items:center; justify-content:space-between; gap:8px;
+  margin-bottom:6px; padding-bottom:7px;
+  border-bottom:1px solid var(--win-border);
+}
+.tuto-head-main {
+  display:flex; align-items:center; gap:7px; min-width:0;
+  font-size:.87rem; font-weight:700; color:var(--win-text);
+}
+.tuto-head-ico { font-size:1.05rem; flex-shrink:0; line-height:1; }
+.tuto-badge {
+  flex-shrink:0; font-size:.66rem; font-weight:700; text-transform:uppercase;
+  letter-spacing:.03em; padding:2px 7px; border-radius:999px;
+  background:var(--win-sel); color:var(--win-accent);
+  border:1px solid var(--win-border); max-width:130px;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.tuto-desc {
+  margin:0 0 8px 0; font-size:.79rem; line-height:1.42; color:var(--win-muted);
+}
+.tuto-steps {
+  margin:0; padding:0; list-style:none;
+  display:flex; flex-direction:column; gap:5px;
+}
+.tuto-steps li {
+  display:flex; align-items:flex-start; gap:7px;
+  font-size:.78rem; line-height:1.38; color:var(--win-text);
+}
+.tuto-step-dot {
+  flex-shrink:0; width:16px; height:16px; margin-top:1px;
+  border-radius:50%; background:var(--win-sel); color:var(--win-accent);
+  font-size:.66rem; font-weight:700;
+  display:inline-flex; align-items:center; justify-content:center;
+}
+.tuto-tip {
+  margin-top:9px; padding:7px 9px; border-radius:8px;
+  background:var(--win-layer); border:1px solid var(--win-border);
+  font-size:.74rem; line-height:1.36; color:var(--win-muted);
+  display:flex; align-items:flex-start; gap:6px;
+}
+.tuto-tip strong { color:var(--win-accent); font-weight:600; }
 
 
 
