@@ -26,6 +26,10 @@ MUTATING_CMDS = {
     "--api-sec-set-settings", "--api-sec-apply-hardening", "--api-sec-letsencrypt",
     "--api-sec-f2b-unban", "--api-sec-2fa-admin-reset",
     "--api-sec-switch-mode", "--api-sec-set-mode-meta", "--api-module-install",
+    "--api-connect-client-install", "--api-connect-client-up", "--api-connect-client-down",
+    "--api-connect-server-setup", "--api-connect-server-toggle",
+    "--api-connect-server-user-add", "--api-connect-server-key-add",
+    "--api-connect-server-node-register", "--api-connect-server-node-del",
     "--api-webdav-set",
     "--api-office-install", "--api-office-set", "--api-office-create",
 }

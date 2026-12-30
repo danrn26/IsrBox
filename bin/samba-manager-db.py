@@ -2480,9 +2480,16 @@ def _fw_apply_defaults(conn, profile="standard"):
         _fw_ensure_rule("INPUT", ["-p", "tcp", "--dport", "22", "-m", "comment", "--comment", "SSH Fallback", "-j", "ACCEPT"])
     _fw_ensure_rule("INPUT", ["-p", "tcp", "--dport", str(web_port), "-m", "comment", "--comment", "IsrBox Web HTTPS", "-j", "ACCEPT"])
 
-    # WireGuard VPN endpoint + tunnel interface
+    # WireGuard VPN endpoint + tunnel interface + IsrBox Connect P2P tunnel
     _fw_ensure_rule("INPUT", ["-p", "udp", "--dport", str(wg_port), "-m", "comment", "--comment", "WireGuard VPN", "-j", "ACCEPT"])
     _fw_ensure_rule("INPUT", ["-i", "wg0", "-m", "comment", "--comment", "WireGuard Tunnel", "-j", "ACCEPT"])
+    _fw_ensure_rule("INPUT", ["-i", "tailscale0", "-m", "comment", "--comment", "IsrBox Connect P2P", "-j", "ACCEPT"])
+    try:
+        hs_st = _get_connect_mod().get_server_status()
+        if hs_st.get("installed") and hs_st.get("active") and hs_st.get("public_port"):
+            _fw_ensure_rule("INPUT", ["-p", "tcp", "--dport", str(int(hs_st["public_port"])), "-m", "comment", "--comment", "IsrBox Connect Headscale", "-j", "ACCEPT"])
+    except Exception:
+        pass
 
     # Samba SMB shares
     if prof == "strict":
@@ -2921,6 +2928,7 @@ def api_status(conn):
         "office": (off_ov := _get_office_admin_overview()),
         "network": _get_network_mode_info(conn, st, sec_ov),
         "optional_modules": _get_optional_modules_status(ff_ov, off_ov),
+        "connect": _get_connect_admin_overview(),
     }
 
 def _get_webdav_mod():
@@ -2934,6 +2942,18 @@ def _get_office_mod():
         sys.path.insert(0, BIN_DIR)
     import office_manager as om
     return om
+
+def _get_connect_mod():
+    if BIN_DIR not in sys.path:
+        sys.path.insert(0, BIN_DIR)
+    import connect_manager as cm
+    return cm
+
+def _get_connect_admin_overview():
+    try:
+        return _get_connect_mod().get_connect_overview()
+    except Exception:
+        return {"client": {"installed": False, "connected": False}, "server": {"installed": False, "active": False}}
 
 def _get_office_admin_overview():
     try:
@@ -3489,6 +3509,62 @@ def dispatch_command(argv, conn):
         mod_name = argv[2] if len(argv) > 2 else ""
         res = _install_optional_module(conn, mod_name)
         return json.dumps(res)
+    elif cmd.startswith("--api-connect-"):
+        cm = _get_connect_mod()
+        if cmd == "--api-connect-status":
+            return json.dumps({"ok": True, **cm.get_connect_overview()})
+        elif cmd == "--api-connect-client-install":
+            res = cm.client_install()
+            log_audit(conn, "CONNECT_INSTALL", "tailscale", "Installed Tailscale P2P client")
+            return json.dumps({"ok": True, **res})
+        elif cmd == "--api-connect-client-up":
+            srv = argv[2] if len(argv) > 2 else ""
+            akey = argv[3] if len(argv) > 3 else ""
+            hname = argv[4] if len(argv) > 4 else ""
+            res = cm.client_connect(srv, akey, hname)
+            log_audit(conn, "CONNECT_CLIENT_UP", srv or "tailscale.com", f"connected={res.get('connected')} ip={res.get('self_ip')}")
+            return json.dumps({"ok": True, "client": res})
+        elif cmd == "--api-connect-client-down":
+            do_logout = (argv[2] == "1") if len(argv) > 2 else False
+            res = cm.client_disconnect(logout=do_logout)
+            log_audit(conn, "CONNECT_CLIENT_DOWN", "tailscale", f"logout={do_logout}")
+            return json.dumps({"ok": True, "client": res})
+        elif cmd == "--api-connect-server-setup":
+            phost = argv[2] if len(argv) > 2 else ""
+            pport = int(argv[3]) if len(argv) > 3 and str(argv[3]).isdigit() else 8443
+            bdom = argv[4] if len(argv) > 4 else "isrbox.internal"
+            res = cm.server_install_and_setup(phost, pport, bdom)
+            log_audit(conn, "CONNECT_SERVER_SETUP", f"{phost}:{pport}", "Configured Headscale coordination server")
+            return json.dumps({"ok": True, "server": res})
+        elif cmd == "--api-connect-server-toggle":
+            en = (argv[2] == "1") if len(argv) > 2 else True
+            res = cm.server_toggle(enable=en)
+            log_audit(conn, "CONNECT_SERVER_TOGGLE", "headscale", f"enabled={en}")
+            return json.dumps({"ok": True, "server": res})
+        elif cmd == "--api-connect-server-user-add":
+            uname = argv[2] if len(argv) > 2 else ""
+            res = cm.server_create_user(uname)
+            log_audit(conn, "CONNECT_USER_ADD", uname, "Created Headscale user group")
+            return json.dumps({"ok": True, "server": res})
+        elif cmd == "--api-connect-server-key-add":
+            uref = argv[2] if len(argv) > 2 else ""
+            reus = (argv[3] != "0") if len(argv) > 3 else True
+            exp = argv[4] if len(argv) > 4 else "24h"
+            res = cm.server_create_preauth_key(uref, reusable=reus, expiration=exp)
+            log_audit(conn, "CONNECT_KEY_ADD", uref, f"Created pre-auth key (exp={exp}, reusable={reus})")
+            return json.dumps(res)
+        elif cmd == "--api-connect-server-node-register":
+            uref = argv[2] if len(argv) > 2 else ""
+            nkey = argv[3] if len(argv) > 3 else ""
+            res = cm.server_register_node(uref, nkey)
+            log_audit(conn, "CONNECT_NODE_REG", uref, "Registered device via mkey/nodekey")
+            return json.dumps({"ok": True, "server": res})
+        elif cmd == "--api-connect-server-node-del":
+            nid = argv[2] if len(argv) > 2 else "0"
+            res = cm.server_delete_node(nid)
+            log_audit(conn, "CONNECT_NODE_DEL", nid, "Deleted Headscale node")
+            return json.dumps({"ok": True, "server": res})
+        raise RuntimeError(f"Unknown connect command: {cmd}")
     elif cmd.startswith("--api-webdav-"):
         wm = _get_webdav_mod()
         if cmd == "--api-webdav-status":
