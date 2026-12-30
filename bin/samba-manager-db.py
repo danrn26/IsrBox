@@ -66,7 +66,13 @@ def api_check_update(conn):
 def api_do_update(conn):
     repo = find_git_repo(conn)
     if not repo:
-        raise RuntimeError("Dépôt Git local introuvable (/opt/samba-manager ou /root/samba-manager).")
+        # Auto-bootstrap local Git mirror so 1-click updates always succeed even on installs without .git
+        repo = "/root/samba-manager"
+        if os.path.exists(repo) and not os.path.isdir(os.path.join(repo, ".git")):
+            shutil.rmtree(repo, ignore_errors=True)
+        c_res = run(["git", "clone", "--depth", "1", "https://github.com/danrn26/IsrBox.git", repo])
+        if c_res.returncode != 0:
+            raise RuntimeError(f"Impossible d'initialiser le dépôt Git ({repo}) : {(c_res.stderr or c_res.stdout).strip()}")
 
     # Preserve mariadb.cnf and configured DEFAULT_UI_LANG before syncing with origin/main
     saved_cfg = None
@@ -144,6 +150,7 @@ def api_do_update(conn):
         "samba-manager-db.py", "samba-manager-socketd.py", "firefox_manager.py",
         "pdf_manager.py", "security_manager.py", "mail_helper.py", "epub_helper.py",
         "webdav_manager.py", "webdav_server.py", "office_manager.py", "office_wopi_server.py",
+        "connect_manager.py",
     ):
         fp = os.path.join(BIN_DIR, pyf)
         if os.path.isfile(fp):

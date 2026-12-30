@@ -317,14 +317,20 @@ mkdir -p "${APP_BASE}" "${APP_BASE}/config" "${APP_BASE}/tmp" \
          "${DATA_DIR}/global" "${DATA_DIR}/users" "${DATA_DIR}/groups" \
          "${BACKUP_DIR}"
 
-TMP_CLONE="$(mktemp -d)"
-trap 'rm -rf "${TMP_CLONE}"' EXIT
-git clone --depth 1 "${REPO_URL}" "${TMP_CLONE}"
+GIT_REPO_DIR="/root/samba-manager"
+if [[ -d "${GIT_REPO_DIR}/.git" ]]; then
+  git -c safe.directory='*' -C "${GIT_REPO_DIR}" fetch origin main >/dev/null 2>&1 || true
+  git -c safe.directory='*' -C "${GIT_REPO_DIR}" reset --hard origin/main >/dev/null 2>&1 || true
+else
+  rm -rf "${GIT_REPO_DIR}"
+  git clone --depth 1 "${REPO_URL}" "${GIT_REPO_DIR}"
+fi
+git config --global --add safe.directory "${GIT_REPO_DIR}" >/dev/null 2>&1 || true
 
-cp -r "${TMP_CLONE}/bin" "${APP_BASE}/"
-cp -r "${TMP_CLONE}/web" "${APP_BASE}/"
-[[ -d "${TMP_CLONE}/clients" ]] && cp -r "${TMP_CLONE}/clients" "${APP_BASE}/"
-cp "${TMP_CLONE}/VERSION" "${APP_BASE}/VERSION"
+cp -r "${GIT_REPO_DIR}/bin" "${APP_BASE}/"
+cp -r "${GIT_REPO_DIR}/web" "${APP_BASE}/"
+[[ -d "${GIT_REPO_DIR}/clients" ]] && cp -r "${GIT_REPO_DIR}/clients" "${APP_BASE}/"
+cp "${GIT_REPO_DIR}/VERSION" "${APP_BASE}/VERSION"
 
 # Apply chosen default UI language
 sed -i "s/const DEFAULT_UI_LANG = '[^']*';/const DEFAULT_UI_LANG = '${UI_LANG}';/" "${APP_BASE}/web/index.php"
