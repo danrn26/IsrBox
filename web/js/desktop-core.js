@@ -1322,10 +1322,14 @@ function showWinTutorial(meta, anchorBtn, pin = false) {
   const data = _resolveWinTutorial(meta);
   const tipPrefix = _winTutoLang() === 'en' ? 'Tip:' : (_winTutoLang() === 'es' ? 'Consejo:' : 'Astuce :');
 
+  const tutoIco = (window.IsrIcons && meta && meta.type && window.IsrIcons.hasApp(meta.type))
+    ? window.IsrIcons.app(meta.type, 'sm')
+    : data.icon;
+
   pop.innerHTML = `
     <div class="tuto-head">
       <div class="tuto-head-main">
-        <span class="tuto-head-ico">${data.icon}</span>
+        <span class="tuto-head-ico">${tutoIco}</span>
         <span>${escHtml(data.title)}</span>
       </div>
       ${data.badge ? `<span class="tuto-badge">${escHtml(data.badge)}</span>` : ''}
@@ -1413,10 +1417,13 @@ function createOSWindow({ title, icon, width = 940, height = 600, type = 'generi
   winEl.style.top = Math.max(0, Math.min(window.innerHeight - 90, savedGeom?.top ?? defTop)) + 'px';
   if (resizable && savedGeom?.maximized) winEl.classList.add('maximized');
 
+  const winIconHtml = (window.IsrIcons && window.IsrIcons.hasApp(type)) ? window.IsrIcons.app(type, 'sm') : icon;
+  const taskIconHtml = (window.IsrIcons && window.IsrIcons.hasApp(type)) ? window.IsrIcons.app(type, 'sm') : icon;
+
   winEl.innerHTML = `
     <div class="os-win-header">
       <div class="os-win-title">
-        <span class="os-win-title-ico">${icon}</span>
+        <span class="os-win-title-ico">${winIconHtml}</span>
         <span class="os-win-title-text">${escHtml(title)}</span>
         <button type="button" class="os-win-help-btn" aria-label="?" tabindex="-1">?</button>
       </div>
@@ -1433,7 +1440,7 @@ function createOSWindow({ title, icon, width = 940, height = 600, type = 'generi
   const taskBtn = document.createElement('button');
   taskBtn.type = 'button';
   taskBtn.className = 'taskbar-app-btn';
-  taskBtn.innerHTML = `<span>${icon}</span> <span class="tb-lbl">${escHtml(title)}</span>`;
+  taskBtn.innerHTML = `<span class="tb-ico">${taskIconHtml}</span> <span class="tb-lbl">${escHtml(title)}</span>`;
   document.getElementById('taskbar-apps').appendChild(taskBtn);
 
   const meta = {
@@ -1627,12 +1634,31 @@ function tileOpenWindows() {
   });
 }
 
+function filterStartMenuApps(query) {
+  const norm = String(query || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+  const grid = document.getElementById('start-apps-grid');
+  if (!grid) return;
+  grid.querySelectorAll('.start-app-tile').forEach(tile => {
+    const hay = ((tile.textContent || '') + ' ' + (tile.dataset.kw || ''))
+      .toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    tile.style.display = (!norm || hay.includes(norm)) ? '' : 'none';
+  });
+}
+
 function toggleStartMenu(forceState = null) {
   const sm = document.getElementById('start-menu');
   if (!sm) return;
   if (forceState === null) sm.classList.toggle('open');
   else sm.classList.toggle('open', forceState);
-  if (sm.classList.contains('open')) toggleAppearancePopover(false);
+  if (sm.classList.contains('open')) {
+    toggleAppearancePopover(false);
+    const inp = document.getElementById('start-app-search');
+    if (inp) {
+      inp.value = '';
+      filterStartMenuApps('');
+      setTimeout(() => inp.focus(), 40);
+    }
+  }
 }
 function toggleAppearancePopover(forceState = null) {
   const pop = document.getElementById('appearance-popover');
@@ -4611,6 +4637,9 @@ function formatBytes(bytes) {
   return (i === 0 ? val : val.toFixed(1)) + ' ' + units[i];
 }
 function getFileIcon(name, isDir) {
+  if (window.IsrIcons && typeof window.IsrIcons.file === 'function') {
+    return window.IsrIcons.file(name, isDir);
+  }
   if (isDir) return '📁';
   const ext = (name.split('.').pop() || '').toLowerCase();
   if (['jpg','jpeg','png','gif','webp','svg'].includes(ext)) return '🖼️';

@@ -234,7 +234,8 @@ if (empty($_SESSION['smb_user'])) {
 <html lang="fr" data-theme="dark">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Login / Connexion — <?= htmlspecialchars($hostname) ?></title>
+<title>IsrBox — <?= htmlspecialchars($hostname) ?></title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%2338bdf8'/%3E%3Cstop offset='1' stop-color='%231d4ed8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='2' y='2' width='44' height='44' rx='12' fill='url(%23g)'/%3E%3Cpath d='M24 11L35.5 17.5V30.5L24 37L12.5 30.5V17.5Z' fill='none' stroke='%23fff' stroke-width='2.6' stroke-linejoin='round'/%3E%3Cpath d='M12.5 17.5L24 24L35.5 17.5M24 24V37' stroke='%23fff' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E">
 <script>
 (function() {
   const map = { 'win11-light': 'light', 'win11-dark': 'dark', light: 'light', mid: 'mid', dark: 'dark' };
@@ -258,7 +259,8 @@ if (empty($_SESSION['smb_user'])) {
       <button type="button" id="btn-lang-en" class="lang-pill" onclick="setLoginLang('en')">EN</button>
       <button type="button" id="btn-lang-es" class="lang-pill" onclick="setLoginLang('es')">ES</button>
     </div>
-    <div class="avatar"><?= $is_2fa_step ? '🔐' : '📁' ?></div>
+    <div class="avatar isr-login-logo" data-app-icon="<?= $is_2fa_step ? 'lock' : 'isrbox' ?>" data-icon-size="xl"><?= $is_2fa_step ? '🔐' : '📁' ?></div>
+    <div class="login-brand-kicker">IsrBox Cloud OS</div>
     <h1><?= htmlspecialchars($hostname) ?></h1>
     <p id="lbl-sub"><?= $is_2fa_step ? ('Double authentification (2FA) • ' . htmlspecialchars((string)$_SESSION['pending_2fa_user'])) : 'Bureau &amp; Explorateur réseau &bull; Compte Samba' ?></p>
     <?php if ($idle_notice && empty($login_err)): ?>
@@ -275,7 +277,7 @@ if (empty($_SESSION['smb_user'])) {
       <form method="post" style="margin-top:8px">
         <input type="hidden" name="csrf" value="<?= $_SESSION['csrf'] ?>">
         <input type="hidden" name="action" value="cancel_2fa">
-        <button type="submit" id="btn-cancel-2fa" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--win-border);background:transparent;color:var(--win-muted);cursor:pointer;font-size:.82rem">← Retour</button>
+        <button type="submit" id="btn-cancel-2fa" style="width:100%;padding:8px;border-radius:10px;border:1px solid var(--win-border);background:transparent;color:var(--win-muted);cursor:pointer;font-size:.82rem">← Retour</button>
       </form>
     <?php else: ?>
       <form method="post">
@@ -286,8 +288,11 @@ if (empty($_SESSION['smb_user'])) {
         <button id="btn-sub" class="submit-btn" type="submit">Se connecter</button>
       </form>
     <?php endif; ?>
-    <div style="margin-top:14px;text-align:center;font-size:.82rem">
-      <a href="/m/" onclick="localStorage.removeItem('isrbox_prefer_desktop')" style="color:var(--win-accent,#38bdf8);text-decoration:none;font-weight:600">📱 IsrBox Mobile (PWA)</a>
+    <div class="login-mobile-foot">
+      <a href="/m/" onclick="localStorage.removeItem('isrbox_prefer_desktop')" class="login-mobile-link">
+        <svg viewBox="0 0 20 20" fill="none" width="14" height="14" aria-hidden="true"><rect x="5" y="2.2" width="10" height="15.6" rx="2.2" stroke="currentColor" stroke-width="1.65"/><circle cx="10" cy="14.8" r="0.9" fill="currentColor"/></svg>
+        <span>IsrBox Mobile (PWA)</span>
+      </a>
     </div>
   </div>
 <script>
@@ -374,7 +379,7 @@ function setLoginLang(l) {
 setLoginTheme(localStorage.getItem('win_explorer_theme') || 'dark');
 setLoginLang(localStorage.getItem('win_ui_lang') || DEF_LANG || 'en');
 </script>
-
+<script src="/js/isrbox-icons.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 </body>
 </html>
 <?php
@@ -572,7 +577,8 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
 <html lang="fr" data-theme="dark">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Samba Desktop — <?= htmlspecialchars($hostname) ?></title>
+<title>IsrBox — <?= htmlspecialchars($hostname) ?></title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%2338bdf8'/%3E%3Cstop offset='1' stop-color='%231d4ed8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='2' y='2' width='44' height='44' rx='12' fill='url(%23g)'/%3E%3Cpath d='M24 11L35.5 17.5V30.5L24 37L12.5 30.5V17.5Z' fill='none' stroke='%23fff' stroke-width='2.6' stroke-linejoin='round'/%3E%3Cpath d='M12.5 17.5L24 24L35.5 17.5M24 24V37' stroke='%23fff' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="manifest" href="/m/manifest.json">
 <link rel="apple-touch-icon" href="/m/icons/icon-192.png">
 <script>
@@ -606,60 +612,60 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
   <div class="desktop-drop-banner" data-i18n="desk_drop_hint">🔗 Relâcher sur le Bureau pour créer un raccourci</div>
 
   <div class="desktop-icon" onclick="openExplorerWindow('home', '', null)">
-    <span class="d-ico">📁</span>
+    <span class="d-ico" data-app-icon="explorer" data-icon-size="lg">📁</span>
     <span class="d-lbl" data-i18n="desk_explorer">Explorateur</span>
   </div>
 
   <div class="desktop-icon" onclick="openNotepadWindow()">
-    <span class="d-ico">📝</span>
+    <span class="d-ico" data-app-icon="notepad" data-icon-size="lg">📝</span>
     <span class="d-lbl" data-i18n="desk_notepad">Bloc-notes Pro</span>
   </div>
 
   <div class="desktop-icon" onclick="openEpubEditor()">
-    <span class="d-ico">📖</span>
+    <span class="d-ico" data-app-icon="epub" data-icon-size="lg">📖</span>
     <span class="d-lbl" data-i18n="desk_epub">Éditeur EPUB</span>
   </div>
 
   <div class="desktop-icon" onclick="openPhotoEditorWindow()">
-    <span class="d-ico">🎨</span>
+    <span class="d-ico" data-app-icon="photo" data-icon-size="lg">🎨</span>
     <span class="d-lbl" data-i18n="desk_photo">Éditeur Photo</span>
   </div>
 
   <div class="desktop-icon" onclick="openPdfEditorWindow()">
-    <span class="d-ico">📕</span>
+    <span class="d-ico" data-app-icon="pdf" data-icon-size="lg">📕</span>
     <span class="d-lbl" data-i18n="desk_pdf">Éditeur PDF</span>
   </div>
 
   <div class="desktop-icon" onclick="openOfficeWindow()">
-    <span class="d-ico">📊</span>
+    <span class="d-ico" data-app-icon="office" data-icon-size="lg">📊</span>
     <span class="d-lbl" data-i18n="desk_office">IsrBox Office</span>
   </div>
 
   <div class="desktop-icon" onclick="openMailWindow()">
-    <span class="d-ico">📧</span>
+    <span class="d-ico" data-app-icon="mail" data-icon-size="lg">📧</span>
     <span class="d-lbl" data-i18n="desk_mail">Messagerie</span>
   </div>
 
   <?php if ($firefox_allowed): ?>
   <div class="desktop-icon" onclick="openFirefoxWindow()">
-    <span class="d-ico">🦊</span>
+    <span class="d-ico" data-app-icon="firefox" data-icon-size="lg">🦊</span>
     <span class="d-lbl" data-i18n="desk_firefox">Firefox</span>
   </div>
   <?php endif; ?>
 
   <div class="desktop-icon" onclick="openCalculatorWindow()">
-    <span class="d-ico">🧮</span>
+    <span class="d-ico" data-app-icon="calculator" data-icon-size="lg">🧮</span>
     <span class="d-lbl" data-i18n="desk_calc">Calculatrice</span>
   </div>
 
   <div class="desktop-icon" onclick="openSettingsWindow()">
-    <span class="d-ico">⚙️</span>
+    <span class="d-ico" data-app-icon="settings" data-icon-size="lg">⚙️</span>
     <span class="d-lbl" data-i18n="desk_settings">Paramètres</span>
   </div>
 
   <?php if ($is_admin): ?>
   <div class="desktop-icon" onclick="openAdminWindow('overview')">
-    <span class="d-ico">🛡️</span>
+    <span class="d-ico" data-app-icon="admin" data-icon-size="lg">🛡️</span>
     <span class="d-lbl" data-i18n="desk_admin">Administration</span>
   </div>
   <?php endif; ?>
@@ -672,31 +678,89 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
 <input id="picker-wallpaper" type="file" accept="image/*" style="display:none" onchange="handleWallpaperFile(this.files)">
 <div id="lasso-box" class="lasso-box"></div>
 
+<?php $user_initial = strtoupper(substr((string)$cur_user, 0, 1)); ?>
 <div id="start-menu" class="start-menu">
   <div class="start-menu-header">
-    <div>
-      <strong>👤 <?= htmlspecialchars($cur_user) ?></strong><br>
-      <small style="color:var(--win-muted)">\\<?= htmlspecialchars($hostname) ?> (<?= htmlspecialchars($ip_addr) ?>)</small><br><small style="color:var(--win-accent)">Samba Manager v<?= htmlspecialchars($app_version) ?></small>
+    <div class="start-user-meta">
+      <div class="start-user-av"><?= htmlspecialchars($user_initial) ?></div>
+      <div class="start-user-txt">
+        <strong><?= htmlspecialchars($cur_user) ?></strong>
+        <small><?= htmlspecialchars($hostname) ?> · <?= htmlspecialchars($ip_addr) ?></small>
+      </div>
     </div>
-    <a class="btn-win danger" href="?logout=1" data-i18n="logout">Déconnexion</a>
+    <span class="start-ver-pill">IsrBox v<?= htmlspecialchars($app_version) ?></span>
   </div>
-  <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openExplorerWindow('home', '', null)">📁 <span data-i18n="sm_new_exp">Explorateur de fichiers</span></button>
-  <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openExplorerWindow('public', '', 'Public')">🌐 <span data-i18n="sm_public">Partage Public</span></button>
-  <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openNotepadWindow()">📝 <span data-i18n="desk_notepad">Bloc-notes Pro</span></button>
-  <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openEpubEditor()">📖 <span data-i18n="desk_epub">Éditeur EPUB</span></button>
-  <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openPhotoEditorWindow()">🎨 <span data-i18n="desk_photo">Éditeur Photo</span></button>
-  <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openPdfEditorWindow()">📕 <span data-i18n="desk_pdf">Éditeur PDF</span></button>
-  <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openOfficeWindow()">📊 <span data-i18n="desk_office">IsrBox Office</span></button>
-  <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openMailWindow()">📧 <span data-i18n="desk_mail">Messagerie</span></button>
-  <?php if ($firefox_allowed): ?>
-  <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openFirefoxWindow()">🦊 <span data-i18n="desk_firefox">Firefox</span></button>
-  <?php endif; ?>
-  <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openCalculatorWindow()">🧮 <span data-i18n="desk_calc">Calculatrice</span></button>
-  <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openSettingsWindow()">⚙️ <span data-i18n="sm_settings">Paramètres, Langue &amp; Quotas</span></button>
-  <?php if ($is_admin): ?>
-    <div class="ctx-sep"></div>
-    <button type="button" class="start-app-item" onclick="toggleStartMenu(false); openAdminWindow('overview')">🛡️ <span data-i18n="desk_admin">Administration</span></button>
-  <?php endif; ?>
+
+  <div class="start-search-wrap">
+    <svg class="start-search-ico" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="5.75" stroke="currentColor" stroke-width="1.8"/><path d="M13.5 13.5L17 17" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    <input type="search" id="start-app-search" class="start-search-input" data-i18n-ph="sm_search_ph" placeholder="Rechercher une application…" oninput="filterStartMenuApps(this.value)" autocomplete="off">
+  </div>
+
+  <div id="start-apps-grid" class="start-apps-grid">
+    <button type="button" class="start-app-tile" data-kw="explorer fichiers dossiers files folders" onclick="toggleStartMenu(false); openExplorerWindow('home', '', null)">
+      <span class="st-ico" data-app-icon="explorer" data-icon-size="md">📁</span>
+      <span class="st-lbl" data-i18n="desk_explorer">Explorateur</span>
+    </button>
+    <button type="button" class="start-app-tile" data-kw="public partage share dossier commun" onclick="toggleStartMenu(false); openExplorerWindow('public', '', 'Public')">
+      <span class="st-ico" data-app-icon="public" data-icon-size="md">🌐</span>
+      <span class="st-lbl" data-i18n="sm_public">Partage Public</span>
+    </button>
+    <button type="button" class="start-app-tile" data-kw="notepad bloc notes texte editeur code" onclick="toggleStartMenu(false); openNotepadWindow()">
+      <span class="st-ico" data-app-icon="notepad" data-icon-size="md">📝</span>
+      <span class="st-lbl" data-i18n="desk_notepad">Bloc-notes Pro</span>
+    </button>
+    <button type="button" class="start-app-tile" data-kw="epub livre ebook book studio" onclick="toggleStartMenu(false); openEpubEditor()">
+      <span class="st-ico" data-app-icon="epub" data-icon-size="md">📖</span>
+      <span class="st-lbl" data-i18n="desk_epub">Éditeur EPUB</span>
+    </button>
+    <button type="button" class="start-app-tile" data-kw="photo image retouche studio dessin" onclick="toggleStartMenu(false); openPhotoEditorWindow()">
+      <span class="st-ico" data-app-icon="photo" data-icon-size="md">🎨</span>
+      <span class="st-lbl" data-i18n="desk_photo">Éditeur Photo</span>
+    </button>
+    <button type="button" class="start-app-tile" data-kw="pdf document signer fusionner" onclick="toggleStartMenu(false); openPdfEditorWindow()">
+      <span class="st-ico" data-app-icon="pdf" data-icon-size="md">📕</span>
+      <span class="st-lbl" data-i18n="desk_pdf">Éditeur PDF</span>
+    </button>
+    <button type="button" class="start-app-tile" data-kw="office word excel powerpoint collabora suite" onclick="toggleStartMenu(false); openOfficeWindow()">
+      <span class="st-ico" data-app-icon="office" data-icon-size="md">📊</span>
+      <span class="st-lbl" data-i18n="desk_office">IsrBox Office</span>
+    </button>
+    <button type="button" class="start-app-tile" data-kw="mail messagerie email courrier imap smtp" onclick="toggleStartMenu(false); openMailWindow()">
+      <span class="st-ico" data-app-icon="mail" data-icon-size="md">📧</span>
+      <span class="st-lbl" data-i18n="desk_mail">Messagerie</span>
+    </button>
+    <?php if ($firefox_allowed): ?>
+    <button type="button" class="start-app-tile" data-kw="firefox navigateur web browser internet" onclick="toggleStartMenu(false); openFirefoxWindow()">
+      <span class="st-ico" data-app-icon="firefox" data-icon-size="md">🦊</span>
+      <span class="st-lbl" data-i18n="desk_firefox">Firefox</span>
+    </button>
+    <?php endif; ?>
+    <button type="button" class="start-app-tile" data-kw="calculatrice calculator maths scientifique convertisseur" onclick="toggleStartMenu(false); openCalculatorWindow()">
+      <span class="st-ico" data-app-icon="calculator" data-icon-size="md">🧮</span>
+      <span class="st-lbl" data-i18n="desk_calc">Calculatrice</span>
+    </button>
+    <button type="button" class="start-app-tile" data-kw="parametres settings langue theme quotas 2fa" onclick="toggleStartMenu(false); openSettingsWindow()">
+      <span class="st-ico" data-app-icon="settings" data-icon-size="md">⚙️</span>
+      <span class="st-lbl" data-i18n="desk_settings">Paramètres</span>
+    </button>
+    <?php if ($is_admin): ?>
+    <button type="button" class="start-app-tile is-admin-tile" data-kw="admin administration serveur securite firewall vpn users" onclick="toggleStartMenu(false); openAdminWindow('overview')">
+      <span class="st-ico" data-app-icon="admin" data-icon-size="md">🛡️</span>
+      <span class="st-lbl" data-i18n="desk_admin">Administration</span>
+    </button>
+    <?php endif; ?>
+  </div>
+
+  <div class="start-menu-footer">
+    <a class="start-foot-link" href="/m/" onclick="localStorage.removeItem('isrbox_prefer_desktop')">
+      <svg viewBox="0 0 20 20" fill="none" width="15" height="15" aria-hidden="true"><rect x="5" y="2.2" width="10" height="15.6" rx="2.2" stroke="currentColor" stroke-width="1.6"/><circle cx="10" cy="14.8" r="0.9" fill="currentColor"/></svg>
+      <span>IsrBox Mobile</span>
+    </a>
+    <a class="btn-win danger start-logout-btn" href="?logout=1">
+      <svg viewBox="0 0 20 20" fill="none" width="14" height="14" aria-hidden="true"><path d="M12.5 5.5V4.2A1.7 1.7 0 0 0 10.8 2.5H5.2A1.7 1.7 0 0 0 3.5 4.2V15.8A1.7 1.7 0 0 0 5.2 17.5H10.8A1.7 1.7 0 0 0 12.5 15.8V14.5M8.5 10H17M14.2 7.2L17 10L14.2 12.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span data-i18n="logout">Déconnexion</span>
+    </a>
+  </div>
 </div>
 
 <div id="appearance-popover" class="appearance-popover">
@@ -750,18 +814,30 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
 </div>
 
 <div class="taskbar">
-  <button type="button" class="start-btn" onclick="toggleStartMenu()">⊞ <span data-i18n="start">Démarrer</span></button>
+  <button type="button" class="start-btn" onclick="toggleStartMenu()">
+    <span class="start-btn-ico" data-app-icon="isrbox" data-icon-size="xs">⊞</span>
+    <span data-i18n="start">Démarrer</span>
+  </button>
   <div id="taskbar-apps" class="taskbar-apps"></div>
   <div class="taskbar-tray">
     <?php if ($is_admin): ?>
       <span id="tray-pill-smb" class="tray-pill">SMB : …</span>
       <span id="tray-pill-vpn" class="tray-pill" style="cursor:pointer" onclick="openAdminWindow('vpn')">VPN : …</span>
     <?php endif; ?>
-    <a href="/m/" onclick="localStorage.removeItem('isrbox_prefer_desktop')" class="tray-theme-btn" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center" title="IsrBox Mobile (PWA)">📱</a>
-    <button type="button" id="tray-theme-btn" class="tray-theme-btn" onclick="toggleAppearancePopover()" title="Thème &amp; Fond d'écran / Theme &amp; Wallpaper">🎨</button>
+    <a href="/m/" onclick="localStorage.removeItem('isrbox_prefer_desktop')" class="tray-icon-btn" title="IsrBox Mobile (PWA)" aria-label="IsrBox Mobile">
+      <svg viewBox="0 0 20 20" fill="none" width="16" height="16" aria-hidden="true"><rect x="5" y="2.2" width="10" height="15.6" rx="2.2" stroke="currentColor" stroke-width="1.65"/><circle cx="10" cy="14.8" r="0.9" fill="currentColor"/></svg>
+    </a>
+    <button type="button" id="tray-theme-btn" class="tray-theme-btn tray-icon-btn" onclick="toggleAppearancePopover()" title="Thème &amp; Fond d'écran / Theme &amp; Wallpaper" aria-label="Apparence">
+      <svg viewBox="0 0 20 20" fill="none" width="16" height="16" aria-hidden="true"><path d="M10 2.5A7.5 7.5 0 1 0 17.5 10C17.5 8.5 16.5 7.5 15.1 7.5H13.4A1.9 1.9 0 0 1 11.5 5.6V4.2A1.7 1.7 0 0 0 10 2.5Z" stroke="currentColor" stroke-width="1.6"/><circle cx="6.8" cy="8.5" r="1.1" fill="currentColor"/><circle cx="9.2" cy="6.2" r="1.1" fill="currentColor"/><circle cx="6.5" cy="12" r="1.1" fill="currentColor"/></svg>
+    </button>
     <button type="button" id="tray-lang-toggle" class="tray-lang-btn" onclick="toggleLanguage()" title="Switch language / Changer de langue">FR</button>
-    <span class="tray-pill" style="cursor:pointer" onclick="openSettingsWindow()">👤 <?= htmlspecialchars($cur_user) ?></span>
-    <a class="btn-win danger" style="padding:4px 9px;font-size:.78rem" href="?logout=1" data-i18n="quit">Quitter</a>
+    <button type="button" class="tray-pill tray-user-pill" onclick="openSettingsWindow()" title="<?= htmlspecialchars($cur_user) ?>">
+      <span class="tray-user-av"><?= htmlspecialchars($user_initial) ?></span>
+      <span class="tray-user-name"><?= htmlspecialchars($cur_user) ?></span>
+    </button>
+    <a class="tray-logout-btn" href="?logout=1" title="Déconnexion / Sign out" aria-label="Déconnexion">
+      <svg viewBox="0 0 20 20" fill="none" width="15" height="15" aria-hidden="true"><path d="M12.5 5.5V4.2A1.7 1.7 0 0 0 10.8 2.5H5.2A1.7 1.7 0 0 0 3.5 4.2V15.8A1.7 1.7 0 0 0 5.2 17.5H10.8A1.7 1.7 0 0 0 12.5 15.8V14.5M8.5 10H17M14.2 7.2L17 10L14.2 12.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </a>
     <div id="taskbar-clock" class="taskbar-clock"></div>
   </div>
 </div>
@@ -1153,7 +1229,7 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
     <aside class="adm-sidebar">
       <div class="adm-side-head">
         <div class="adm-side-brand">
-          <div class="adm-side-brand-ico">🛡️</div>
+          <div class="adm-side-brand-ico isr-brand-ico" data-app-icon="admin" data-icon-size="md"></div>
           <div class="adm-side-brand-txt">
             <strong data-i18n="desk_admin">Administration</strong>
             <small><?= htmlspecialchars($hostname) ?> · <?= htmlspecialchars($ip_addr) ?></small>
@@ -1384,6 +1460,7 @@ function updateClock() {
 }
 </script>
 <script src="/js/i18n.js?v=<?= htmlspecialchars($app_version) ?>"></script>
+<script src="/js/isrbox-icons.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/desktop-core.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/editor-shared.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/notepad-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
