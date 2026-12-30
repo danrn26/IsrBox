@@ -150,7 +150,7 @@ def api_do_update(conn):
         "samba-manager-db.py", "samba-manager-socketd.py", "firefox_manager.py",
         "pdf_manager.py", "security_manager.py", "mail_helper.py", "epub_helper.py",
         "webdav_manager.py", "webdav_server.py", "office_manager.py", "office_wopi_server.py",
-        "connect_manager.py",
+        "connect_manager.py", "quickconnect_manager.py",
     ):
         fp = os.path.join(BIN_DIR, pyf)
         if os.path.isfile(fp):
@@ -2491,10 +2491,18 @@ def _fw_apply_defaults(conn, profile="standard"):
     _fw_ensure_rule("INPUT", ["-p", "udp", "--dport", str(wg_port), "-m", "comment", "--comment", "WireGuard VPN", "-j", "ACCEPT"])
     _fw_ensure_rule("INPUT", ["-i", "wg0", "-m", "comment", "--comment", "WireGuard Tunnel", "-j", "ACCEPT"])
     _fw_ensure_rule("INPUT", ["-i", "tailscale0", "-m", "comment", "--comment", "IsrBox Connect P2P", "-j", "ACCEPT"])
+    _fw_ensure_rule("INPUT", ["-i", "wg-qc", "-m", "comment", "--comment", "IsrBox QuickConnect Tunnel", "-j", "ACCEPT"])
     try:
         hs_st = _get_connect_mod().get_server_status()
         if hs_st.get("installed") and hs_st.get("active") and hs_st.get("public_port"):
             _fw_ensure_rule("INPUT", ["-p", "tcp", "--dport", str(int(hs_st["public_port"])), "-m", "comment", "--comment", "IsrBox Connect Headscale", "-j", "ACCEPT"])
+    except Exception:
+        pass
+    try:
+        qc_hub = _get_qc_mod().get_hub_status()
+        if qc_hub.get("enabled"):
+            _fw_ensure_rule("INPUT", ["-p", "udp", "--dport", str(int(qc_hub.get("wg_port") or 51821)), "-m", "comment", "--comment", "IsrBox QuickConnect Hub", "-j", "ACCEPT"])
+            _fw_ensure_rule("INPUT", ["-p", "tcp", "--dport", str(int(qc_hub.get("https_port") or 443)), "-m", "comment", "--comment", "IsrBox QuickConnect HTTPS", "-j", "ACCEPT"])
     except Exception:
         pass
 
@@ -2936,6 +2944,7 @@ def api_status(conn):
         "network": _get_network_mode_info(conn, st, sec_ov),
         "optional_modules": _get_optional_modules_status(ff_ov, off_ov),
         "connect": _get_connect_admin_overview(),
+        "quickconnect": _get_qc_admin_overview(),
     }
 
 def _get_webdav_mod():
@@ -2956,11 +2965,23 @@ def _get_connect_mod():
     import connect_manager as cm
     return cm
 
+def _get_qc_mod():
+    if BIN_DIR not in sys.path:
+        sys.path.insert(0, BIN_DIR)
+    import quickconnect_manager as qm
+    return qm
+
 def _get_connect_admin_overview():
     try:
         return _get_connect_mod().get_connect_overview()
     except Exception:
         return {"client": {"installed": False, "connected": False}, "server": {"installed": False, "active": False}}
+
+def _get_qc_admin_overview():
+    try:
+        return _get_qc_mod().get_quickconnect_overview()
+    except Exception:
+        return {"hub": {"enabled": False, "active": False, "clients": []}, "client": {"enabled": False, "online": False}}
 
 def _get_office_admin_overview():
     try:
@@ -3572,6 +3593,65 @@ def dispatch_command(argv, conn):
             log_audit(conn, "CONNECT_NODE_DEL", nid, "Deleted Headscale node")
             return json.dumps({"ok": True, "server": res})
         raise RuntimeError(f"Unknown connect command: {cmd}")
+    elif cmd.startswith("--api-qc-"):
+        qm = _get_qc_mod()
+        if cmd == "--api-qc-status":
+            return json.dumps({"ok": True, **qm.get_quickconnect_overview()})
+        elif cmd == "--api-qc-hub-setup":
+            bdom = argv[2] if len(argv) > 2 else ""
+            hhost = argv[3] if len(argv) > 3 else ""
+            hport = int(argv[4]) if len(argv) > 4 and str(argv[4]).isdigit() else 443
+            wport = int(argv[5]) if len(argv) > 5 and str(argv[5]).isdigit() else 51821
+            rl = int(argv[6]) if len(argv) > 6 and str(argv[6]).isdigit() else 0
+            res = qm.hub_setup(bdom, hhost, hport, wport, rl)
+            log_audit(conn, "QC_HUB_SETUP", f"*.{bdom}", f"host={hhost} https={hport} wg={wport} cap={rl}Mbps")
+            return json.dumps({"ok": True, "hub": res})
+        elif cmd == "--api-qc-hub-add":
+            slug = argv[2] if len(argv) > 2 else ""
+            lport = int(argv[3]) if len(argv) > 3 and str(argv[3]).isdigit() else 8088
+            note = argv[4] if len(argv) > 4 else ""
+            res = qm.hub_add_client(slug, lport, note)
+            log_audit(conn, "QC_BOX_ADD", slug, f"fqdn={res['client']['fqdn']} ip={res['client']['tunnel_ip']}")
+            return json.dumps(res)
+        elif cmd == "--api-qc-hub-toggle":
+            slug = argv[2] if len(argv) > 2 else ""
+            en = (argv[3] != "0") if len(argv) > 3 else True
+            res = qm.hub_toggle_client(slug, enable=en)
+            log_audit(conn, "QC_BOX_TOGGLE", slug, f"enabled={en}")
+            return json.dumps({"ok": True, "hub": res})
+        elif cmd == "--api-qc-hub-del":
+            slug = argv[2] if len(argv) > 2 else ""
+            res = qm.hub_delete_client(slug)
+            log_audit(conn, "QC_BOX_DEL", slug, "Removed QuickConnect box")
+            return json.dumps({"ok": True, "hub": res})
+        elif cmd == "--api-qc-hub-ssl":
+            slug = argv[2] if len(argv) > 2 else ""
+            em = argv[3] if len(argv) > 3 else ""
+            res = qm.hub_issue_client_ssl(slug, em)
+            log_audit(conn, "QC_BOX_SSL", slug, f"Issued Let's Encrypt cert ({em})")
+            return json.dumps({"ok": True, "hub": res})
+        elif cmd == "--api-qc-client-activate":
+            code = argv[2] if len(argv) > 2 else ""
+            res = qm.client_activate(code)
+            # Trust proxy headers from the private 10.77.0.1 QuickConnect Hub so Fail2ban/rate-limit sees real client IPs
+            try:
+                sm = _get_sec_mod()
+                cur_sec = _load_security_settings(conn)
+                if not cur_sec.get("trust_proxy_headers"):
+                    cur_sec["trust_proxy_headers"] = True
+                    clean = sm.write_web_policy(cur_sec)
+                    with conn.cursor() as cur:
+                        cur.execute("REPLACE INTO settings (k, v) VALUES ('security_settings', %s)", (json.dumps(clean, ensure_ascii=False),))
+                    conn.commit()
+            except Exception:
+                pass
+            log_audit(conn, "QC_CLIENT_ON", res.get("fqdn") or "quickconnect", f"hub={res.get('hub_host')} ip={res.get('tunnel_ip')}")
+            return json.dumps({"ok": True, "client": res})
+        elif cmd == "--api-qc-client-deactivate":
+            res = qm.client_deactivate()
+            log_audit(conn, "QC_CLIENT_OFF", "quickconnect", "Disconnected QuickConnect tunnel")
+            return json.dumps({"ok": True, "client": res})
+        raise RuntimeError(f"Unknown quickconnect command: {cmd}")
     elif cmd.startswith("--api-webdav-"):
         wm = _get_webdav_mod()
         if cmd == "--api-webdav-status":

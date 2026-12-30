@@ -30,6 +30,8 @@ MUTATING_CMDS = {
     "--api-connect-server-setup", "--api-connect-server-toggle",
     "--api-connect-server-user-add", "--api-connect-server-key-add",
     "--api-connect-server-node-register", "--api-connect-server-node-del",
+    "--api-qc-hub-setup", "--api-qc-hub-add", "--api-qc-hub-toggle", "--api-qc-hub-del", "--api-qc-hub-ssl",
+    "--api-qc-client-activate", "--api-qc-client-deactivate",
     "--api-webdav-set",
     "--api-office-install", "--api-office-set", "--api-office-create",
 }

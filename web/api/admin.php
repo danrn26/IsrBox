@@ -747,6 +747,75 @@ if ($sub === 'add_user') {
         [$rc, $msg] = call_mgr(['--api-connect-server-node-del', $nid], 20);
         $okMsg = 'Device removed / Appareil supprimé.';
     }
+} elseif ($sub === 'qc_hub_setup') {
+    $bdom = trim((string)($_POST['qc_base_domain'] ?? ''));
+    $hhost = trim((string)($_POST['qc_hub_host'] ?? ''));
+    $hport = trim((string)($_POST['qc_https_port'] ?? '443'));
+    $wport = trim((string)($_POST['qc_wg_port'] ?? '51821'));
+    $rl = trim((string)($_POST['qc_rate_limit'] ?? '0'));
+    if ($bdom === '' || $hhost === '') {
+        $msg = 'Base domain and public hub host are required.';
+    } else {
+        set_time_limit(120);
+        [$rc, $msg] = call_mgr(['--api-qc-hub-setup', $bdom, $hhost, $hport, $wport, $rl], 120);
+        $okMsg = "QuickConnect Hub active (*.{$bdom}) / Hub QuickConnect activé !";
+    }
+} elseif ($sub === 'qc_hub_add') {
+    $slug = strtolower(trim((string)($_POST['qc_slug'] ?? '')));
+    $lport = trim((string)($_POST['qc_local_port'] ?? '8088'));
+    $note = trim((string)($_POST['qc_note'] ?? ''));
+    if ($slug === '' || !preg_match('/^[a-z0-9][a-z0-9-]{0,31}$/', $slug)) {
+        $msg = 'Invalid box name (lowercase letters, digits, -).';
+    } else {
+        set_time_limit(60);
+        [$rc, $msg] = call_mgr(['--api-qc-hub-add', $slug, $lport, $note], 60);
+        if ($rc === 0) {
+            $j = json_decode($msg, true) ?: [];
+            if (!empty($j['client'])) {
+                $extraOut = ['qc_created_box' => $j['client']];
+            }
+            $okMsg = "QuickConnect box '{$slug}' created / Box '{$slug}' créée !";
+        }
+    }
+} elseif ($sub === 'qc_hub_toggle') {
+    $slug = strtolower(trim((string)($_POST['qc_slug'] ?? '')));
+    $en = !empty($_POST['qc_enable']) ? '1' : '0';
+    if ($slug === '') {
+        $msg = 'Missing box slug.';
+    } else {
+        [$rc, $msg] = call_mgr(['--api-qc-hub-toggle', $slug, $en], 45);
+        $okMsg = $en === '1' ? "Box '{$slug}' enabled / activée." : "Box '{$slug}' paused / en pause.";
+    }
+} elseif ($sub === 'qc_hub_del') {
+    $slug = strtolower(trim((string)($_POST['qc_slug'] ?? '')));
+    if ($slug === '') {
+        $msg = 'Missing box slug.';
+    } else {
+        [$rc, $msg] = call_mgr(['--api-qc-hub-del', $slug], 45);
+        $okMsg = "Box '{$slug}' deleted / supprimée.";
+    }
+} elseif ($sub === 'qc_hub_ssl') {
+    $slug = strtolower(trim((string)($_POST['qc_slug'] ?? '')));
+    $em = trim((string)($_POST['qc_le_email'] ?? ''));
+    if ($slug === '' || $em === '') {
+        $msg = 'Box name and email are required for Let\'s Encrypt.';
+    } else {
+        set_time_limit(300);
+        [$rc, $msg] = call_mgr(['--api-qc-hub-ssl', $slug, $em], 300);
+        $okMsg = "Let's Encrypt SSL active for '{$slug}' / Certificat SSL activé !";
+    }
+} elseif ($sub === 'qc_client_activate') {
+    $code = trim((string)($_POST['qc_code'] ?? ''));
+    if ($code === '') {
+        $msg = 'Activation code is required.';
+    } else {
+        set_time_limit(60);
+        [$rc, $msg] = call_mgr(['--api-qc-client-activate', $code], 60);
+        $okMsg = 'QuickConnect active! Scan the QR code from your phone / QuickConnect activé !';
+    }
+} elseif ($sub === 'qc_client_deactivate') {
+    [$rc, $msg] = call_mgr(['--api-qc-client-deactivate'], 30);
+    $okMsg = 'QuickConnect disconnected / Déconnecté.';
 }
 
 $statusObj = null;

@@ -1083,6 +1083,7 @@ async function submitAdminAction(payloadObj) {
     if (res.status) adminStatusData = res.status;
     if (res.connect_generated_key) window._lastConnectGeneratedKey = res.connect_generated_key;
     if (res.connect_auth_url) window._lastConnectAuthUrl = res.connect_auth_url;
+    if (res.qc_created_box) window._lastQcCreatedBox = res.qc_created_box;
     if (res.ok) {
       showToast(res.message || 'OK', 'ok');
       if (res.port_changed && res.new_url) {

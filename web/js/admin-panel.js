@@ -236,12 +236,19 @@ function renderOverviewAdminTab(d) {
         ${svcCard('firewall', '🔥', 'Firewall', fwOn ? 'ok' : 'err', fwOn ? fwTri('Protected', 'Protégé', 'Protegido') : fwTri('Open', 'Ouvert', 'Abierto'),
           `${fwCount} ${fwTri('active rule(s) · INPUT =', 'règle(s) active(s) · INPUT =', 'regla(s) activa(s) · INPUT =')} ${fwPolicy}`)}
         ${(() => {
+          const qc = d.quickconnect || {};
+          const qcCl = qc.client || {};
+          const qcHub = qc.hub || {};
           const cc = (d.connect && d.connect.client) || {};
           const cs = (d.connect && d.connect.server) || {};
-          const p2pTag = cs.active ? 'Headscale ON' : (cc.connected ? `P2P ${cc.self_ip || 'ON'}` : (wgOn ? fwTri('Active', 'Actif', 'Activo') : 'OFF'));
-          const anyOn = wgOn || cc.connected || cs.active;
-          return svcCard('vpn', '🔗', 'VPN & Connect P2P', anyOn ? 'ok' : 'warn', p2pTag,
-            `${wgPeers} WireGuard · ${cc.connected ? 'P2P OK' : (cs.active ? `${(cs.nodes || []).length} node(s)` : 'Headscale / Tailscale')}`);
+          const tag = qcHub.active
+            ? `QuickConnect Hub (${qcHub.online_count || 0})`
+            : (qcCl.enabled
+                ? (qcCl.online ? `⚡ ${qcCl.slug}` : 'QuickConnect…')
+                : (cs.active ? 'Headscale ON' : (cc.connected ? `P2P ${cc.self_ip || 'ON'}` : (wgOn ? fwTri('Active', 'Actif', 'Activo') : 'OFF'))));
+          const anyOn = wgOn || qcHub.active || qcCl.online || cc.connected || cs.active;
+          return svcCard('vpn', '⚡', 'QuickConnect & VPN', anyOn ? 'ok' : 'warn', tag,
+            qcCl.public_url ? qcCl.public_url : (qcHub.active ? `*.${qcHub.base_domain} · ${(qcHub.clients || []).length} box` : `${wgPeers} WireGuard · QuickConnect`));
         })()}
         ${svcCard('security', '🛡️', 'Fail2ban & 2FA', f2bOn ? 'ok' : 'warn', f2bOn ? 'Fail2ban ON' : 'Fail2ban OFF',
           `${tfaCount} ${fwTri('user(s) protected by 2FA', 'compte(s) protégé(s) par 2FA', 'usuario(s) protegidos con 2FA')}`)}
@@ -827,26 +834,34 @@ function renderAdminHub(meta, opts = {}) {
     }).join('');
 
     const wgOnlineCount = peers.filter(p => p.handshake && (Math.floor(Date.now() / 1000) - p.handshake) < 180).length;
+    const qc = d.quickconnect || { hub: {}, client: {} };
+    const qcHub = qc.hub || {};
+    const qcCl = qc.client || {};
     const conn = d.connect || { client: {}, server: {} };
     const cCl = conn.client || {};
     const cSrv = conn.server || {};
-    const vpnSub = meta.vpnSubTab || 'wg';
+    const vpnSub = meta.vpnSubTab || 'quickconnect';
     const subTabsHtml = `
       <div class="m-pills" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+        <button type="button" class="btn-win ${vpnSub === 'quickconnect' ? '' : 'sec'}" onclick="admSwitchVpnSubTab('quickconnect')">
+          ⚡ QuickConnect ${(qcHub.active || qcCl.online) ? '<span class="sec-pill ok" style="margin-left:4px">ON</span>' : ''}
+        </button>
         <button type="button" class="btn-win ${vpnSub === 'wg' ? '' : 'sec'}" onclick="admSwitchVpnSubTab('wg')">
           🔒 WireGuard VPN ${wg.active ? '<span class="sec-pill ok" style="margin-left:4px">ON</span>' : ''}
         </button>
         <button type="button" class="btn-win ${vpnSub === 'connect_client' ? '' : 'sec'}" onclick="admSwitchVpnSubTab('connect_client')">
-          🔗 ${escHtml(fwTri('IsrBox Connect (P2P Client)', 'IsrBox Connect (Client P2P LAN)', 'IsrBox Connect (Cliente P2P)'))}
+          🔗 ${escHtml(fwTri('P2P Client (Advanced)', 'Client P2P (Avancé)', 'Cliente P2P (Avanzado)'))}
           ${cCl.connected ? '<span class="sec-pill ok" style="margin-left:4px">●</span>' : ''}
         </button>
         <button type="button" class="btn-win ${vpnSub === 'connect_server' ? '' : 'sec'}" onclick="admSwitchVpnSubTab('connect_server')">
-          🌐 ${escHtml(fwTri('Connect Server (Headscale)', 'Serveur Relais P2P (Headscale)', 'Servidor P2P (Headscale)'))}
+          🌐 ${escHtml(fwTri('Headscale Server', 'Serveur Headscale', 'Servidor Headscale'))}
           ${cSrv.active ? '<span class="sec-pill ok" style="margin-left:4px">ON</span>' : ''}
         </button>
       </div>`;
 
-    if (vpnSub === 'connect_client') {
+    if (vpnSub === 'quickconnect') {
+      box.innerHTML = subTabsHtml + renderQuickConnectSubTab(d);
+    } else if (vpnSub === 'connect_client') {
       box.innerHTML = subTabsHtml + renderConnectClientSubTab(d);
     } else if (vpnSub === 'connect_server') {
       box.innerHTML = subTabsHtml + renderConnectServerSubTab(d);
@@ -3139,6 +3154,289 @@ window.connectClientInstall = connectClientInstall;
 window.connectClientDown = connectClientDown;
 window.connectServerToggle = connectServerToggle;
 window.connectServerDeleteNode = connectServerDeleteNode;
+
+/* ============================================================================
+ * IsrBox QuickConnect — Synology-style 1-Link / 1-QR Remote Access (Zero-Geek)
+ * ========================================================================== */
+
+function qcClientDeactivate() {
+  const q = fwTri(
+    'Disconnect QuickConnect on this LAN server?',
+    'Désactiver QuickConnect sur ce serveur LAN ?',
+    '¿Desactivar QuickConnect en este servidor LAN?'
+  );
+  if (!confirm(q)) return;
+  fwSubmitQuick({ sub_action: 'qc_client_deactivate' });
+}
+
+function qcHubToggle(slug, enable) {
+  fwSubmitQuick({ sub_action: 'qc_hub_toggle', qc_slug: slug, qc_enable: enable ? '1' : '0' });
+}
+
+function qcHubDelete(slug) {
+  const q = fwTri(
+    `Delete QuickConnect box "${slug}" and revoke its tunnel?`,
+    `Supprimer la box QuickConnect « ${slug} » et révoquer son tunnel ?`,
+    `¿Eliminar la box QuickConnect "${slug}" y revocar su túnel?`
+  );
+  if (!confirm(q)) return;
+  fwSubmitQuick({ sub_action: 'qc_hub_del', qc_slug: slug });
+}
+
+function qcHubIssueSsl(slug, defaultEmail) {
+  const em = prompt(
+    fwTri(
+      `Enter admin email for Let's Encrypt SSL certificate (${slug}):`,
+      `Email admin pour le certificat SSL Let's Encrypt (${slug}) :`,
+      `Correo admin para el certificado SSL Let's Encrypt (${slug}):`
+    ),
+    defaultEmail || ''
+  );
+  if (!em || !em.trim()) return;
+  showToast(fwTri('Requesting Let\'s Encrypt SSL...', 'Demande du certificat Let\'s Encrypt...', 'Solicitando SSL Let\'s Encrypt...'), 'ok');
+  fwSubmitQuick({ sub_action: 'qc_hub_ssl', qc_slug: slug, qc_le_email: em.trim() });
+}
+
+function qcShowQrModal(title, url, qrDataUri) {
+  const old = document.getElementById('qc-qr-modal');
+  if (old) old.remove();
+  const wrap = document.createElement('div');
+  wrap.id = 'qc-qr-modal';
+  wrap.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:16px';
+  wrap.innerHTML = `
+    <div style="background:var(--win-surface,#1e293b);color:var(--win-text,#f8fafc);border:1px solid var(--win-border);border-radius:14px;padding:20px;max-width:360px;width:100%;text-align:center;box-shadow:0 20px 50px rgba(0,0,0,.45)">
+      <div style="font-weight:700;font-size:1rem;margin-bottom:8px">📱 ${escHtml(title)}</div>
+      ${qrDataUri ? `<img src="${escHtml(qrDataUri)}" alt="QR" style="width:210px;height:210px;border-radius:12px;background:#fff;padding:8px;margin:8px auto;display:block">` : ''}
+      <div style="font-size:.82rem;word-break:break-all;margin:8px 0 14px"><code>${escHtml(url)}</code></div>
+      <div style="display:flex;gap:8px;justify-content:center">
+        <button type="button" class="btn-win sec" onclick="connectCopyText(${escHtml(JSON.stringify(url))})">📋 ${escHtml(fwTri('Copy URL', 'Copier', 'Copiar'))}</button>
+        <button type="button" class="btn-win" onclick="document.getElementById('qc-qr-modal').remove()">OK</button>
+      </div>
+    </div>`;
+  wrap.onclick = (e) => { if (e.target === wrap) wrap.remove(); };
+  document.body.appendChild(wrap);
+}
+
+function renderQuickConnectSubTab(d) {
+  const qc = d.quickconnect || {};
+  const cl = qc.client || {};
+  const hub = qc.hub || {};
+  const secCfg = (d.security && d.security.settings) || {};
+  const tls = (d.security && d.security.tls) || {};
+  const net = d.network || {};
+  const defHost = hub.hub_host || net.public_domain || tls.server_name || window.location.hostname;
+  const hostParts = String(defHost || '').split('.');
+  const defBaseDom = hub.base_domain || (hostParts.length >= 2 ? hostParts.slice(-2).join('.') : '');
+  const createdBox = window._lastQcCreatedBox || null;
+  const boxes = Array.isArray(hub.clients) ? hub.clients : [];
+
+  const boxRows = boxes.length ? boxes.map(b => `
+    <tr>
+      <td>
+        <strong>${escHtml(b.slug)}</strong>
+        ${b.note ? `<small style="color:var(--win-muted);margin-left:6px">(${escHtml(b.note)})</small>` : ''}
+        <br><a href="${escHtml(b.public_url)}" target="_blank" rel="noopener" style="font-size:.8rem">${escHtml(b.public_url)}</a>
+      </td>
+      <td>
+        ${b.has_letsencrypt
+          ? `<span class="sec-pill ok">🔒 Let's Encrypt</span>`
+          : `<button type="button" class="btn-win sec" style="padding:3px 8px;font-size:.73rem" onclick="qcHubIssueSsl(${escHtml(JSON.stringify(b.slug))}, ${escHtml(JSON.stringify(secCfg.le_email || ''))})">🔒 ${escHtml(fwTri('Issue SSL', 'Activer SSL', 'Activar SSL'))}</button>`}
+      </td>
+      <td>
+        <span class="sec-pill ${b.enabled ? (b.online ? 'ok' : 'warn') : ''}">
+          ${!b.enabled ? escHtml(fwTri('Paused', 'En pause', 'En pausa')) : (b.online ? '● Online' : escHtml(fwTri('Waiting…', 'En attente…', 'Esperando…')))}
+        </span><br>
+        <small style="color:var(--win-muted)"><code>${escHtml(b.tunnel_ip)}</code> · ↓${smFmtNetBytes(b.rx_bytes)} ↑${smFmtNetBytes(b.tx_bytes)}</small>
+      </td>
+      <td style="text-align:right">
+        <div class="act-row" style="justify-content:flex-end;gap:5px">
+          <button type="button" class="btn-win sec" style="padding:4px 8px;font-size:.75rem" onclick="connectCopyText(${escHtml(JSON.stringify(b.activation_code))})" title="${escHtml(fwTri('Copy Activation Code', 'Copier le code d\'activation', 'Copiar código'))}">📋 Code</button>
+          <button type="button" class="btn-win sec" style="padding:4px 8px;font-size:.75rem" onclick="qcShowQrModal(${escHtml(JSON.stringify(b.fqdn))}, ${escHtml(JSON.stringify(b.mobile_url))}, ${escHtml(JSON.stringify(b.qr_data_uri || ''))})">📱 QR</button>
+          <button type="button" class="btn-win sec" style="padding:4px 8px;font-size:.75rem" onclick="qcHubToggle(${escHtml(JSON.stringify(b.slug))}, ${b.enabled ? 'false' : 'true'})">${b.enabled ? '⏸' : '▶'}</button>
+          <button type="button" class="btn-win danger" style="padding:4px 8px;font-size:.75rem" onclick="qcHubDelete(${escHtml(JSON.stringify(b.slug))})">🗑️</button>
+        </div>
+      </td>
+    </tr>
+  `).join('') : `<tr><td colspan="4" style="text-align:center;color:var(--win-muted)">${escHtml(fwTri('No LAN boxes created yet. Create one above to get an activation code!', 'Aucune box LAN créée. Créez-en une ci-dessus pour obtenir son code d\'activation !', 'Aún no hay cajas LAN creadas.'))}</td></tr>`;
+
+  return `
+    <!-- CLIENT SECTION (Home LAN Box: 1 paste, 0 open ports, 0 VPN app on phone!) -->
+    ${!hub.enabled ? `
+    <div class="sec-fw-banner ${cl.online ? 'is-on' : 'is-off'}" style="margin-bottom:14px">
+      <div class="sec-fw-left">
+        <div class="sec-fw-icon">⚡</div>
+        <div>
+          <div class="sec-fw-title-row">
+            <h3>${escHtml(fwTri('IsrBox QuickConnect — Direct Phone Access (No VPN App!)', 'IsrBox QuickConnect — Accès téléphone direct (sans appli VPN !)', 'IsrBox QuickConnect — Acceso móvil directo (¡sin app VPN!)'))}</h3>
+            <span class="sec-pill ${cl.online ? 'ok' : (cl.enabled ? 'warn' : '')}">
+              ${cl.online
+                ? '● ' + escHtml(fwTri('Online', 'En ligne', 'En línea'))
+                : (cl.enabled ? '⏳ ' + escHtml(fwTri('Connecting…', 'Connexion…', 'Conectando…')) : escHtml(fwTri('Inactive', 'Inactif', 'Inactivo')))}
+            </span>
+          </div>
+          <div class="sec-fw-meta">
+            ${cl.enabled
+              ? `<span>URL: <strong><a href="${escHtml(cl.public_url)}" target="_blank" rel="noopener">${escHtml(cl.public_url)}</a></strong></span>
+                 <span>·</span>
+                 <span>Hub: <code>${escHtml(cl.hub_host)}</code></span>
+                 <span>·</span>
+                 <span>↓${smFmtNetBytes(cl.rx_bytes)} ↑${smFmtNetBytes(cl.tx_bytes)}</span>`
+              : `<span>${escHtml(fwTri('Access this home LAN IsrBox from any phone with a clean HTTPS link — zero open ports, no fixed IP, no VPN app needed!', 'Accédez à cet IsrBox LAN depuis n\'importe quel téléphone via un simple lien HTTPS — 0 port ouvert sur la box, 0 IP fixe, 0 appli VPN !', 'Accede a este IsrBox LAN desde cualquier teléfono con un simple enlace HTTPS — 0 puertos abiertos, sin IP fija ni app VPN.'))}</span>`}
+          </div>
+        </div>
+      </div>
+      <div class="sec-fw-actions">
+        ${cl.enabled ? `<button type="button" class="btn-win danger" onclick="qcClientDeactivate()">⏹️ ${escHtml(fwTri('Disconnect', 'Déconnecter', 'Desconectar'))}</button>` : ''}
+      </div>
+    </div>
+
+    ${cl.enabled ? `
+    <div class="sec-card" style="margin-bottom:14px;border-color:rgba(34,197,94,0.45)">
+      <div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap">
+        ${cl.qr_data_uri ? `<div style="text-align:center"><img src="${escHtml(cl.qr_data_uri)}" alt="QR Mobile" style="width:160px;height:160px;border-radius:12px;background:#fff;padding:8px;box-shadow:0 4px 16px rgba(0,0,0,.2)"></div>` : ''}
+        <div style="flex:1;min-width:240px">
+          <h3 style="margin:0 0 8px">📱 ${escHtml(fwTri('Scan with Your Phone Camera!', 'Scannez avec l\'appareil photo du téléphone !', '¡Escanea con la cámara de tu teléfono!'))}</h3>
+          <p style="margin:0 0 10px;font-size:.84rem;color:var(--win-muted)">
+            ${escHtml(fwTri('No VPN app required — scan this QR code or open the link below on any iPhone or Android to launch IsrBox Mobile:', 'Aucune appli VPN à installer — scannez ce QR code ou ouvrez le lien ci-dessous sur iPhone ou Android pour lancer IsrBox Mobile :', 'Sin app VPN — escanea este QR o abre el enlace en iPhone o Android:'))}
+          </p>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+            <code style="font-size:.95rem;padding:6px 10px">${escHtml(cl.mobile_url || cl.public_url)}</code>
+            <button type="button" class="btn-win sec" style="padding:5px 10px;font-size:.78rem" onclick="connectCopyText(${escHtml(JSON.stringify(cl.mobile_url || cl.public_url))})">📋 ${escHtml(fwTri('Copy Link', 'Copier le lien', 'Copiar enlace'))}</button>
+          </div>
+          <small style="color:var(--win-muted)">🖥️ ${escHtml(fwTri('Desktop URL:', 'Bureau complet :', 'Escritorio:'))} <a href="${escHtml(cl.public_url)}" target="_blank" rel="noopener">${escHtml(cl.public_url)}</a></small>
+        </div>
+      </div>
+    </div>` : `
+    <div class="sec-card" style="margin-bottom:14px">
+      <div class="sec-card-head">
+        <h3>🏠 ${escHtml(fwTri('Link This Home LAN Server (1-Step Activation)', 'Relier ce serveur LAN (Activation en 1 clic)', 'Enlazar este servidor LAN (Activación en 1 clic)'))}</h3>
+      </div>
+      <form onsubmit="handleAdminForm(event, this)" class="act-stack" style="gap:10px">
+        <input type="hidden" name="sub_action" value="qc_client_activate">
+        <label class="sec-field">
+          <span>${escHtml(fwTri('Paste your QuickConnect Activation Code (ISRBOX-QC-...)', 'Collez votre code d\'activation QuickConnect (ISRBOX-QC-...)', 'Pega tu código de activación QuickConnect (ISRBOX-QC-...)'))}</span>
+          <textarea name="qc_code" rows="2" placeholder="ISRBOX-QC-eyJ2IjoxLCJzbHVnIjoi..." required style="font-family:ui-monospace,monospace;font-size:.82rem"></textarea>
+        </label>
+        <div class="act-row" style="justify-content:flex-end">
+          <button type="submit" class="btn-win">⚡ ${escHtml(fwTri('Activate QuickConnect', 'Activer QuickConnect', 'Activar QuickConnect'))}</button>
+        </div>
+      </form>
+    </div>`}` : ''}
+
+    <!-- HUB SECTION (Public VPS e.g. sr7.isrbox.com hosting *.isrbox.com for home boxes) -->
+    ${!cl.enabled ? `
+    <div class="sec-card" style="margin-bottom:14px">
+      <details ${hub.enabled ? 'open' : ''} class="sec-details" style="margin:0;border:none;background:transparent;padding:0">
+        <summary style="padding:2px 0">
+          <span style="font-size:.96rem;font-weight:700">🌐 ${escHtml(fwTri('QuickConnect Hub Server (Host *.domain.com on this Public VPS)', 'Serveur Hub QuickConnect (Héberger *.isrbox.com sur ce serveur public)', 'Servidor Hub QuickConnect (Alojar *.dominio.com en este VPS)'))}</span>
+          <span class="sec-pill ${hub.active ? 'ok' : ''}">${hub.active ? `● ACTIVE · ${hub.online_count || 0}/${boxes.length} online` : escHtml(fwTri('Setup Hub ▾', 'Configurer le Hub ▾', 'Configurar Hub ▾'))}</span>
+        </summary>
+        <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--win-border)">
+          <p style="margin:0 0 10px;font-size:.82rem;color:var(--win-muted)">
+            ${escHtml(fwTri(
+              'DNS prerequisite: create a wildcard A record *.yourdomain.com pointing to this server\'s public IP (or individual A records per box).',
+              'Prérequis DNS : ajoutez 1 enregistrement DNS wildcard *.isrbox.com pointant vers l\'IP publique de ce serveur (ou 1 enregistrement A par box).',
+              'Requisito DNS: crea un registro A wildcard *.tudominio.com apuntando a la IP pública de este servidor.'
+            ))}
+          </p>
+          <form onsubmit="handleAdminForm(event, this)" class="act-stack" style="gap:10px">
+            <input type="hidden" name="sub_action" value="qc_hub_setup">
+            <div class="sec-num-grid" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr))">
+              <label class="sec-field">
+                <span>${escHtml(fwTri('Base Domain (e.g. isrbox.com)', 'Domaine racine (ex: isrbox.com)', 'Dominio raíz (ej: isrbox.com)'))}</span>
+                <input type="text" name="qc_base_domain" value="${escHtml(defBaseDom)}" placeholder="isrbox.com" required>
+              </label>
+              <label class="sec-field">
+                <span>${escHtml(fwTri('Public Hub Host', 'Hôte public du Hub', 'Host público del Hub'))}</span>
+                <input type="text" name="qc_hub_host" value="${escHtml(defHost)}" placeholder="sr7.isrbox.com" required>
+              </label>
+              <label class="sec-field">
+                <span>${escHtml(fwTri('HTTPS Port (443 recommended)', 'Port HTTPS (443 conseillé)', 'Puerto HTTPS (443 rec.)'))}</span>
+                <input type="number" name="qc_https_port" min="1" max="65535" value="${Number(hub.https_port || 443)}" required>
+              </label>
+              <label class="sec-field">
+                <span>${escHtml(fwTri('Tunnel UDP Port', 'Port UDP tunnel', 'Puerto UDP túnel'))}</span>
+                <input type="number" name="qc_wg_port" min="1" max="65535" value="${Number(hub.wg_port || 51821)}" required>
+              </label>
+              <label class="sec-field">
+                <span>${escHtml(fwTri('Bandwidth Cap (Mbps, 0 = ∞)', 'Limite débit (Mbps, 0 = ∞)', 'Límite ancho banda (Mbps)'))}</span>
+                <input type="number" name="qc_rate_limit" min="0" max="10000" value="${Number(hub.rate_limit_mbps || 0)}">
+              </label>
+            </div>
+            <div class="act-row" style="justify-content:flex-end">
+              <button type="submit" class="btn-win">🚀 ${escHtml(hub.enabled ? fwTri('Save Hub Settings', 'Enregistrer le Hub', 'Guardar Hub') : fwTri('Enable QuickConnect Hub', 'Activer le Hub QuickConnect', 'Activar Hub QuickConnect'))}</button>
+            </div>
+          </form>
+        </div>
+      </details>
+    </div>
+
+    ${hub.enabled ? `
+    ${createdBox && createdBox.activation_code ? `
+    <div class="sec-card" style="margin-bottom:14px;border-color:rgba(34,197,94,0.5)">
+      <div class="sec-card-head">
+        <h3>🎉 ${escHtml(fwTri('Activation Code Ready for', 'Code d\'activation prêt pour', 'Código de activación listo para'))} <code>${escHtml(createdBox.fqdn)}</code></h3>
+        <button type="button" class="btn-win" style="padding:4px 10px;font-size:.76rem" onclick="connectCopyText(${escHtml(JSON.stringify(createdBox.activation_code))})">📋 ${escHtml(fwTri('Copy Activation Code', 'Copier le code', 'Copiar código'))}</button>
+      </div>
+      <div style="font-size:.82rem;word-break:break-all;padding:8px 10px;border-radius:8px;background:var(--win-layer);border:1px solid var(--win-border);font-family:ui-monospace,monospace">
+        ${escHtml(createdBox.activation_code)}
+      </div>
+      <small style="display:block;margin-top:6px;color:var(--win-muted)">
+        ${escHtml(fwTri('Send this code to the LAN IsrBox admin → Admin → VPN → QuickConnect → Paste & Activate!', 'Collez ce code dans l\'IsrBox LAN (Admin → VPN → QuickConnect) → Activer !', 'Pega este código en el IsrBox LAN (Admin → VPN → QuickConnect) → ¡Activar!'))}
+      </small>
+    </div>` : ''}
+
+    <div class="sec-card" style="margin-bottom:14px">
+      <div class="sec-card-head">
+        <h3>➕ ${escHtml(fwTri('Create a New LAN Box Access', 'Créer un nouvel accès Box LAN', 'Crear nuevo acceso Box LAN'))}</h3>
+        <span class="sec-pill">*.${escHtml(hub.base_domain)}</span>
+      </div>
+      <form onsubmit="handleAdminForm(event, this)" class="act-stack" style="gap:10px">
+        <input type="hidden" name="sub_action" value="qc_hub_add">
+        <div class="sec-num-grid" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
+          <label class="sec-field">
+            <span>${escHtml(fwTri('Box Subdomain (e.g. home1)', 'Nom de la Box (ex: maison1)', 'Subdominio Box (ej: casa1)'))}</span>
+            <input type="text" name="qc_slug" placeholder="maison1" pattern="[a-zA-Z0-9][a-zA-Z0-9-]{0,31}" required>
+          </label>
+          <label class="sec-field">
+            <span>${escHtml(fwTri('LAN Box HTTPS Port', 'Port HTTPS de la box LAN', 'Puerto HTTPS caja LAN'))}</span>
+            <input type="number" name="qc_local_port" min="1" max="65535" value="8088" required>
+          </label>
+          <label class="sec-field">
+            <span>${escHtml(fwTri('Label / Owner (optional)', 'Libellé / Propriétaire (optionnel)', 'Etiqueta / Dueño (opcional)'))}</span>
+            <input type="text" name="qc_note" placeholder="Famille / Client">
+          </label>
+        </div>
+        <div class="act-row" style="justify-content:flex-end">
+          <button type="submit" class="btn-win">⚡ ${escHtml(fwTri('Create Box & Generate Code', 'Créer la Box & Générer le code', 'Crear Box y Generar código'))}</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2>📡 ${escHtml(fwTri('Connected QuickConnect Boxes', 'Box QuickConnect enregistrées', 'Cajas QuickConnect registradas'))} <span class="sec-pill">${boxes.length}</span></h2>
+      </div>
+      <table class="win-table">
+        <thead>
+          <tr>
+            <th>${escHtml(fwTri('Box / Public URL', 'Box / Adresse publique', 'Box / URL pública'))}</th>
+            <th>SSL</th>
+            <th>${escHtml(fwTri('Status / Traffic', 'Statut / Trafic', 'Estado / Tráfico'))}</th>
+            <th style="text-align:right">Action</th>
+          </tr>
+        </thead>
+        <tbody>${boxRows}</tbody>
+      </table>
+    </div>` : ''}` : ''}`;
+}
+
+window.qcClientDeactivate = qcClientDeactivate;
+window.qcHubToggle = qcHubToggle;
+window.qcHubDelete = qcHubDelete;
+window.qcHubIssueSsl = qcHubIssueSsl;
+window.qcShowQrModal = qcShowQrModal;
+
 
 
 
