@@ -196,6 +196,15 @@ const I18N = {
     adm_cat_apps: 'Applications & Système',
     adm_search_ph: 'Rechercher un réglage...',
     cmd_refresh: 'Actualiser',
+    set_cat_personal: 'Personnalisation',
+    set_cat_security: 'Compte & Sécurité',
+    set_cat_access: 'Accès distant & Stockage',
+    set_tab_appearance: 'Apparence & Langue',
+    set_tab_wallpaper: 'Fond d\'écran',
+    set_tab_account: 'Mot de passe & 2FA',
+    set_tab_webdav: 'WebDAV & Lecteur',
+    set_tab_vpn: 'Mon VPN',
+    set_tab_quotas: 'Quotas & Espaces',
     mon_smb_h: 'Sessions SMB actives (smbstatus)',
     mon_shares_h: 'Partages montés actuellement',
     mon_no_sess: 'Aucune session SMB active.',
@@ -436,6 +445,15 @@ const I18N = {
     adm_cat_apps: 'Apps & System',
     adm_search_ph: 'Search settings...',
     cmd_refresh: 'Refresh',
+    set_cat_personal: 'Personalization',
+    set_cat_security: 'Account & Security',
+    set_cat_access: 'Remote Access & Storage',
+    set_tab_appearance: 'Appearance & Language',
+    set_tab_wallpaper: 'Wallpaper',
+    set_tab_account: 'Password & 2FA',
+    set_tab_webdav: 'WebDAV & Drive',
+    set_tab_vpn: 'My VPN',
+    set_tab_quotas: 'Quotas & Storage',
     mon_smb_h: 'Active SMB Sessions (smbstatus)',
     mon_shares_h: 'Currently Mounted Shares',
     mon_no_sess: 'No active SMB sessions.',
@@ -676,6 +694,15 @@ const I18N = {
     adm_cat_apps: 'Aplicaciones y Sistema',
     adm_search_ph: 'Buscar ajuste...',
     cmd_refresh: 'Actualizar',
+    set_cat_personal: 'Personalización',
+    set_cat_security: 'Cuenta y Seguridad',
+    set_cat_access: 'Acceso remoto y Almacenamiento',
+    set_tab_appearance: 'Apariencia e Idioma',
+    set_tab_wallpaper: 'Fondo de pantalla',
+    set_tab_account: 'Contraseña y 2FA',
+    set_tab_webdav: 'WebDAV y Unidad',
+    set_tab_vpn: 'Mi VPN',
+    set_tab_quotas: 'Cuotas y Espacio',
     mon_smb_h: 'Sesiones SMB activas (smbstatus)',
     mon_shares_h: 'Recursos montados actualmente',
     mon_no_sess: 'No hay sesiones SMB activas.',
@@ -1260,7 +1287,10 @@ function setUILanguage(lang) {
   if (typeof windowsRegistry !== 'undefined' && windowsRegistry && typeof windowsRegistry.forEach === 'function') {
     windowsRegistry.forEach(m => {
       if (m.type === 'explorer' && typeof renderExplorerWindow === 'function') renderExplorerWindow(m, m.explorerState.data);
-      if (m.type === 'settings' && typeof renderDetailedQuotas === 'function') renderDetailedQuotas(m.bodyEl.querySelector('.settings-quota-details'));
+      if (m.type === 'settings') {
+        if (typeof renderSettingsHub === 'function') renderSettingsHub(m);
+        if (typeof renderDetailedQuotas === 'function') renderDetailedQuotas(m.bodyEl.querySelector('.settings-quota-details'));
+      }
       if (m.type === 'admin' && typeof renderAdminHub === 'function') renderAdminHub(m);
     });
   }

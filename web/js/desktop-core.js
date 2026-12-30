@@ -37,6 +37,9 @@ function extractWindowSessionState(m) {
   if (m.type === 'admin') {
     return { tab: m.adminActiveTab || 'overview' };
   }
+  if (m.type === 'settings') {
+    return { tab: m.settingsActiveTab || 'appearance' };
+  }
   if (m.type === 'viewer' && m.viewerFile) {
     return {
       share: m.viewerFile.share || 'home',
@@ -120,7 +123,7 @@ function restoreOpenWindowsSession(initShare = 'home', initPath = '') {
             }
             break;
           case 'settings':
-            if (typeof openSettingsWindow === 'function') meta = openSettingsWindow();
+            if (typeof openSettingsWindow === 'function') meta = openSettingsWindow(st.tab || 'appearance');
             break;
           case 'calculator':
             if (typeof openCalculatorWindow === 'function') meta = openCalculatorWindow();
@@ -761,21 +764,116 @@ async function renderUserWireGuardBox(container) {
   if (qrBtn) qrBtn.onclick = () => showWgConfigModal(res);
 }
 
-function openSettingsWindow() {
+function setGetTabMeta(tab) {
+  const tri = (en, fr, es) => (typeof i18nTri === 'function' ? i18nTri(en, fr, es) : fr);
+  const map = {
+    appearance: {
+      ico: '🎨', catKey: 'set_cat_personal', tabKey: 'set_tab_appearance',
+      sub: tri('Choose interface language, display theme and window layout.', 'Choisissez la langue de l\'interface, le thème et l\'organisation des fenêtres.', 'Elige el idioma, el tema de visualización y la disposición de ventanas.')
+    },
+    wallpaper: {
+      ico: '🖼️', catKey: 'set_cat_personal', tabKey: 'set_tab_wallpaper',
+      sub: tri('Personalize your desktop background from presets, your PC or IsrBox.', 'Personnalisez votre fond d\'écran depuis les modèles, votre PC ou IsrBox.', 'Personaliza el fondo de escritorio desde plantillas, tu PC o IsrBox.')
+    },
+    account: {
+      ico: '🔐', catKey: 'set_cat_security', tabKey: 'set_tab_account',
+      sub: tri('Protect your sign-in with 2FA Authenticator and update your Samba password.', 'Protégez votre connexion avec la 2FA Authenticator et modifiez votre mot de passe Samba.', 'Protege tu inicio de sesión con 2FA Authenticator y cambia tu contraseña Samba.')
+    },
+    webdav: {
+      ico: '🌐', catKey: 'set_cat_access', tabKey: 'set_tab_webdav',
+      sub: tri('Mount your files on Windows, Linux or macOS over HTTPS and manage app passwords.', 'Montez vos fichiers sur Windows, Linux ou macOS en HTTPS et gérez vos mots de passe d\'application.', 'Monta tus archivos en Windows, Linux o macOS por HTTPS y gestiona contraseñas de aplicación.')
+    },
+    vpn: {
+      ico: '🔒', catKey: 'set_cat_access', tabKey: 'set_tab_vpn',
+      sub: tri('Download your WireGuard VPN configuration or scan the QR code on mobile.', 'Téléchargez votre configuration VPN WireGuard ou scannez le QR code sur mobile.', 'Descarga tu configuración VPN WireGuard o escanea el código QR en el móvil.')
+    },
+    quotas: {
+      ico: '📊', catKey: 'set_cat_access', tabKey: 'set_tab_quotas',
+      sub: tri('View disk usage and storage quotas for your personal and shared folders.', 'Consultez l\'espace utilisé et les quotas disque de vos dossiers personnels et partagés.', 'Consulta el espacio usado y las cuotas de disco de tus carpetas personales y compartidas.')
+    },
+  };
+  return map[tab] || map.appearance;
+}
+
+function renderSettingsHub(meta) {
+  if (!meta || !meta.bodyEl) return;
+  const b = meta.bodyEl;
+  const tab = meta.settingsActiveTab || 'appearance';
+  const info = setGetTabMeta(tab);
+  const tabTitle = t(info.tabKey);
+
+  if (meta.titleEl) meta.titleEl.textContent = `${t('desk_settings')} — ${tabTitle}`;
+  if (meta.taskLabelEl) meta.taskLabelEl.textContent = t('desk_settings');
+
+  const bcCat = b.querySelector('.set-bc-cat');
+  const bcTab = b.querySelector('.set-bc-tab');
+  const pgTitle = b.querySelector('.set-page-title');
+  const pgSub = b.querySelector('.set-page-sub');
+  if (bcCat) bcCat.textContent = t(info.catKey);
+  if (bcTab) bcTab.textContent = tabTitle;
+  if (pgTitle) pgTitle.innerHTML = `<span>${info.ico}</span><span>${escHtml(tabTitle)}</span>`;
+  if (pgSub) pgSub.textContent = info.sub;
+
+  b.querySelectorAll('.set-tab-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.stab === tab);
+  });
+  b.querySelectorAll('.set-pane').forEach(pane => {
+    pane.classList.toggle('is-active', pane.dataset.spane === tab);
+  });
+  if (typeof saveOpenWindowsSession === 'function') saveOpenWindowsSession();
+}
+window.renderSettingsHub = renderSettingsHub;
+
+function openSettingsWindow(initialTab = null) {
   const meta = createOSWindow({
     title: `${t('desk_settings')} — ${CUR_USER}`,
     icon: '⚙️',
-    width: 840,
-    height: 620,
+    width: 980,
+    height: 650,
     type: 'settings',
     singletonKey: 'app_settings'
   });
   if (!meta.bodyEl.hasChildNodes()) {
     const tpl = document.getElementById('tpl-settings-body');
     meta.bodyEl.appendChild(tpl.content.cloneNode(true));
+    meta.settingsActiveTab = initialTab || 'appearance';
+    meta.bodyEl.querySelectorAll('.set-tab-btn').forEach(btn => {
+      btn.onclick = () => {
+        meta.settingsActiveTab = btn.dataset.stab;
+        renderSettingsHub(meta);
+      };
+    });
+    const navSearch = meta.bodyEl.querySelector('.set-nav-search');
+    if (navSearch) {
+      navSearch.addEventListener('input', () => {
+        const q = navSearch.value.trim().toLowerCase();
+        meta.bodyEl.querySelectorAll('.adm-nav-group').forEach(grp => {
+          let vis = 0;
+          grp.querySelectorAll('.set-tab-btn').forEach(btn => {
+            const hay = ((btn.textContent || '') + ' ' + (btn.dataset.kw || '')).toLowerCase();
+            const show = !q || hay.includes(q);
+            btn.style.display = show ? '' : 'none';
+            if (show) vis++;
+          });
+          grp.style.display = vis > 0 ? '' : 'none';
+        });
+      });
+      navSearch.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          const firstVis = Array.from(meta.bodyEl.querySelectorAll('.set-tab-btn')).find(b => b.style.display !== 'none');
+          if (firstVis) firstVis.click();
+        } else if (e.key === 'Escape') {
+          navSearch.value = '';
+          navSearch.dispatchEvent(new Event('input'));
+        }
+      });
+    }
+  } else if (initialTab) {
+    meta.settingsActiveTab = initialTab;
   }
   applyTranslations(meta.el);
   syncAppearanceUI();
+  renderSettingsHub(meta);
   renderDetailedQuotas(meta.bodyEl.querySelector('.settings-quota-details'));
   renderUserWireGuardBox(meta.bodyEl.querySelector('.settings-wg-box'));
   renderUser2faBox(meta.bodyEl.querySelector('.settings-2fa-box'));
@@ -2951,7 +3049,7 @@ window.renderUserWebdavBox = renderUserWebdavBox;
 (function initSecuritySessionGuards() {
   if (typeof FORCE_2FA_SETUP !== 'undefined' && FORCE_2FA_SETUP) {
     setTimeout(() => {
-      if (typeof openSettingsWindow === 'function') openSettingsWindow();
+      if (typeof openSettingsWindow === 'function') openSettingsWindow('account');
       showToast('🔐 ' + secT('2FA setup is required for your account.', 'L\'activation de la 2FA est requise pour votre compte.', 'Se requiere configurar 2FA en tu cuenta.'), 'warn');
     }, 600);
   }

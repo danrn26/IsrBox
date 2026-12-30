@@ -1511,5 +1511,12 @@ button.submit-btn:hover { background:var(--win-accent-hover); }
   .adm-sidebar { width:190px; flex-basis:190px; }
 }
 
+.set-user-avatar {
+  font-size:.95rem; font-weight:800; color:var(--win-accent);
+  border-radius:50%;
+}
+.set-pane { display:none; }
+.set-pane.is-active { display:block; }
+
 
 

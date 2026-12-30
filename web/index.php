@@ -770,7 +770,7 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
         </div>
       </div>
 
-      <div class="side-quota" onclick="openSettingsWindow()">
+      <div class="side-quota" onclick="openSettingsWindow('quotas')">
         <div style="display:flex;justify-content:space-between;align-items:center;color:var(--win-muted);margin-bottom:4px">
           <span data-i18n="side_quota">Mon espace personnel</span>
           <span>⚙️</span>
@@ -864,122 +864,233 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
 </template>
 
 <template id="tpl-settings-body">
-  <div class="admin-pad">
-    <div class="settings-grid">
-      <div class="settings-section">
-        <h4>🌐 <span data-i18n="set_lang_title">Langue de l'interface</span></h4>
-        <div class="theme-cards" style="grid-template-columns:repeat(3, 1fr); margin-bottom:14px">
-          <button type="button" class="theme-card-btn" data-set-lang="fr" onclick="setUILanguage('fr')">
-            <span>🇫🇷 Français</span>
+  <div class="adm-shell set-shell">
+    <aside class="adm-sidebar">
+      <div class="adm-side-head">
+        <div class="adm-side-brand">
+          <div class="adm-side-brand-ico set-user-avatar"><?= htmlspecialchars(strtoupper(substr($cur_user, 0, 1))) ?></div>
+          <div class="adm-side-brand-txt">
+            <strong><?= htmlspecialchars($cur_user) ?></strong>
+            <small><?= htmlspecialchars($hostname) ?> · <?= $is_admin ? 'Admin' : 'User' ?></small>
+          </div>
+        </div>
+        <input type="search" class="adm-nav-search set-nav-search" data-i18n-ph="adm_search_ph" placeholder="Rechercher un réglage...">
+      </div>
+
+      <nav class="adm-nav-list">
+        <div class="adm-nav-group">
+          <div class="adm-nav-cat" data-i18n="set_cat_personal">Personnalisation</div>
+          <button type="button" class="admin-tab-btn set-tab-btn" data-stab="appearance" data-kw="appearance apparence langue language theme clair gris sombre dark light windows fenetres">
+            <span class="adm-nav-ico">🎨</span>
+            <span class="adm-nav-lbl" data-i18n="set_tab_appearance">Apparence &amp; Langue</span>
           </button>
-          <button type="button" class="theme-card-btn" data-set-lang="en" onclick="setUILanguage('en')">
-            <span>🇬🇧 English</span>
-          </button>
-          <button type="button" class="theme-card-btn" data-set-lang="es" onclick="setUILanguage('es')">
-            <span>🇪🇸 Español</span>
+          <button type="button" class="admin-tab-btn set-tab-btn" data-stab="wallpaper" data-kw="wallpaper fond ecran bureau image photo prisme aurore fluide background">
+            <span class="adm-nav-ico">🖼️</span>
+            <span class="adm-nav-lbl" data-i18n="set_tab_wallpaper">Fond d'écran</span>
           </button>
         </div>
 
-        <h4>🎨 <span data-i18n="set_theme_title">Thème d'affichage</span></h4>
-        <div class="theme-cards-3">
-          <button type="button" class="theme-card-btn" data-set-theme="light" onclick="setExplorerTheme('light')">
-            <div class="theme-swatch light-sw"></div>
-            <span data-i18n="theme_light">☀️ Clair</span>
-          </button>
-          <button type="button" class="theme-card-btn" data-set-theme="mid" onclick="setExplorerTheme('mid')">
-            <div class="theme-swatch mid-sw"></div>
-            <span data-i18n="theme_mid">🌗 Gris</span>
-          </button>
-          <button type="button" class="theme-card-btn" data-set-theme="dark" onclick="setExplorerTheme('dark')">
-            <div class="theme-swatch dark-sw"></div>
-            <span data-i18n="theme_dark">🌙 Sombre</span>
+        <div class="adm-nav-group">
+          <div class="adm-nav-cat" data-i18n="set_cat_security">Compte &amp; Sécurité</div>
+          <button type="button" class="admin-tab-btn set-tab-btn" data-stab="account" data-kw="password mot de passe compte account 2fa totp authenticator securite security">
+            <span class="adm-nav-ico">🔐</span>
+            <span class="adm-nav-lbl" data-i18n="set_tab_account">Mot de passe &amp; 2FA</span>
           </button>
         </div>
 
-        <h4 style="margin-top:14px">🪟 <span data-i18n="set_win_title">Fenêtres</span></h4>
-        <div class="preset-grid">
-          <button type="button" class="preset-btn" onclick="tileOpenWindows()" data-i18n="btn_tile">Mosaïque automatique</button>
-          <button type="button" class="preset-btn" onclick="openExplorerWindow('home', '', null)" data-i18n="btn_new_exp">+ Nouvelle fenêtre Explorateur</button>
+        <div class="adm-nav-group">
+          <div class="adm-nav-cat" data-i18n="set_cat_access">Accès distant &amp; Stockage</div>
+          <button type="button" class="admin-tab-btn set-tab-btn" data-stab="webdav" data-kw="webdav lecteur reseau network drive windows raidrive app password https davs">
+            <span class="adm-nav-ico">🌐</span>
+            <span class="adm-nav-lbl" data-i18n="set_tab_webdav">WebDAV &amp; Lecteur</span>
+          </button>
+          <button type="button" class="admin-tab-btn set-tab-btn" data-stab="vpn" data-kw="vpn wireguard tunnel distant remote qr conf">
+            <span class="adm-nav-ico">🔒</span>
+            <span class="adm-nav-lbl" data-i18n="set_tab_vpn">Mon VPN</span>
+          </button>
+          <button type="button" class="admin-tab-btn set-tab-btn" data-stab="quotas" data-kw="quotas stockage disque espace storage shares partages">
+            <span class="adm-nav-ico">📊</span>
+            <span class="adm-nav-lbl" data-i18n="set_tab_quotas">Quotas &amp; Espaces</span>
+          </button>
+        </div>
+      </nav>
+
+      <div class="adm-sidebar-foot">
+        <a class="btn-win danger" href="?logout=1" style="width:100%;justify-content:center;padding:6px 10px;font-size:.78rem" data-i18n="logout">Déconnexion</a>
+      </div>
+    </aside>
+
+    <section class="adm-main">
+      <header class="adm-topbar">
+        <div class="adm-topbar-left">
+          <div class="adm-breadcrumb">
+            <span data-i18n="desk_settings">Paramètres</span>
+            <span>›</span>
+            <span class="set-bc-cat"></span>
+            <span>›</span>
+            <span class="set-bc-tab"></span>
+          </div>
+          <h2 class="adm-page-title set-page-title"></h2>
+          <div class="adm-page-sub set-page-sub"></div>
+        </div>
+      </header>
+
+      <div class="admin-pad">
+        <!-- Pane: Appearance & Language -->
+        <div class="set-pane" data-spane="appearance">
+          <div class="sec-card" style="margin-bottom:14px">
+            <div class="sec-card-head">
+              <h3>🌐 <span data-i18n="set_lang_title">Langue de l'interface</span></h3>
+            </div>
+            <div class="theme-cards" style="grid-template-columns:repeat(3, 1fr)">
+              <button type="button" class="theme-card-btn" data-set-lang="fr" onclick="setUILanguage('fr')">
+                <span>🇫🇷 Français</span>
+              </button>
+              <button type="button" class="theme-card-btn" data-set-lang="en" onclick="setUILanguage('en')">
+                <span>🇬🇧 English</span>
+              </button>
+              <button type="button" class="theme-card-btn" data-set-lang="es" onclick="setUILanguage('es')">
+                <span>🇪🇸 Español</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="sec-card" style="margin-bottom:14px">
+            <div class="sec-card-head">
+              <h3>🎨 <span data-i18n="set_theme_title">Thème d'affichage</span></h3>
+            </div>
+            <div class="theme-cards-3">
+              <button type="button" class="theme-card-btn" data-set-theme="light" onclick="setExplorerTheme('light')">
+                <div class="theme-swatch light-sw"></div>
+                <span data-i18n="theme_light">☀️ Clair</span>
+              </button>
+              <button type="button" class="theme-card-btn" data-set-theme="mid" onclick="setExplorerTheme('mid')">
+                <div class="theme-swatch mid-sw"></div>
+                <span data-i18n="theme_mid">🌗 Gris</span>
+              </button>
+              <button type="button" class="theme-card-btn" data-set-theme="dark" onclick="setExplorerTheme('dark')">
+                <div class="theme-swatch dark-sw"></div>
+                <span data-i18n="theme_dark">🌙 Sombre</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="sec-card">
+            <div class="sec-card-head">
+              <h3>🪟 <span data-i18n="set_win_title">Fenêtres</span></h3>
+            </div>
+            <div class="preset-grid">
+              <button type="button" class="preset-btn" onclick="tileOpenWindows()" data-i18n="btn_tile">Mosaïque automatique</button>
+              <button type="button" class="preset-btn" onclick="openExplorerWindow('home', '', null)" data-i18n="btn_new_exp">+ Nouvelle fenêtre Explorateur</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Pane: Wallpaper -->
+        <div class="set-pane" data-spane="wallpaper">
+          <div class="sec-card">
+            <div class="sec-card-head">
+              <h3>🖼️ <span data-i18n="set_wp_title">Fond d'écran du Bureau</span></h3>
+            </div>
+            <div class="wallpaper-grid">
+              <button type="button" class="wp-card" data-set-wp="default" onclick="setDesktopWallpaper('default')">
+                <div class="wp-thumb" style="background:var(--desktop-bg)">🎨</div>
+                <span data-i18n="wp_default">🎨 Thème</span>
+              </button>
+              <button type="button" class="wp-card" data-set-wp="prism" onclick="setDesktopWallpaper('prism')">
+                <div class="wp-thumb" style="background-image:url('/img/wallpapers/prism-thumb.webp')"></div>
+                <span data-i18n="wp_prism">🌈 Prisme</span>
+              </button>
+              <button type="button" class="wp-card" data-set-wp="aurora" onclick="setDesktopWallpaper('aurora')">
+                <div class="wp-thumb" style="background-image:url('/img/wallpapers/aurora-thumb.webp')"></div>
+                <span data-i18n="wp_aurora">🌌 Aurore</span>
+              </button>
+              <button type="button" class="wp-card" data-set-wp="spectrum" onclick="setDesktopWallpaper('spectrum')">
+                <div class="wp-thumb" style="background-image:url('/img/wallpapers/spectrum-thumb.webp')"></div>
+                <span data-i18n="wp_spectrum">🎨 Fluide</span>
+              </button>
+              <button type="button" class="wp-card wp-custom-card" data-set-wp="custom" style="display:none" onclick="syncAppearanceUI()">
+                <div class="wp-thumb">🖼️</div>
+                <span data-i18n="wp_custom">🖼️ Perso</span>
+              </button>
+            </div>
+            <div class="wp-toolbar">
+              <button type="button" class="btn-win sec" onclick="triggerUploadWallpaper()" data-i18n="wp_upload_pc">💻 Image du PC</button>
+              <button type="button" class="btn-win sec" onclick="pickSambaWallpaper()" data-i18n="wp_pick_samba">📁 Depuis IsrBox</button>
+              <select class="wp-fit-sel" onchange="setWallpaperFit(this.value)">
+                <option value="cover" data-i18n="wp_fit_cover">Remplir (Couvrir)</option>
+                <option value="contain" data-i18n="wp_fit_contain">Ajuster (Complet)</option>
+                <option value="100% 100%" data-i18n="wp_fit_stretch">Étirer</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <!-- Pane: Account Password & 2FA -->
+        <div class="set-pane" data-spane="account">
+          <div class="sec-card" style="margin-bottom:14px">
+            <div class="sec-card-head">
+              <h3>🔐 <span data-i18n="set_2fa_title">Double authentification (2FA / Authenticator)</span></h3>
+            </div>
+            <div class="settings-2fa-box"><small style="color:var(--win-muted)">...</small></div>
+          </div>
+
+          <div class="sec-card">
+            <div class="sec-card-head">
+              <h3>🔑 <span data-i18n="set_pass_title">Changer mon mot de passe Samba</span></h3>
+            </div>
+            <form onsubmit="submitOwnPasswordChange(event, this)" class="act-stack" style="max-width:440px">
+              <div>
+                <small style="color:var(--win-muted)" data-i18n="lbl_old_pass">Mot de passe actuel</small>
+                <input type="password" class="inp-own-old-pass" required autocomplete="current-password">
+              </div>
+              <div>
+                <small style="color:var(--win-muted)" data-i18n="lbl_new_pass">Nouveau mot de passe</small>
+                <input type="password" class="inp-own-new-pass" required minlength="4" autocomplete="new-password">
+              </div>
+              <div>
+                <small style="color:var(--win-muted)" data-i18n="lbl_cnf_pass">Confirmer le nouveau mot de passe</small>
+                <input type="password" class="inp-own-cnf-pass" required minlength="4" autocomplete="new-password">
+              </div>
+              <div class="own-pass-msg" style="font-size:.82rem;display:none"></div>
+              <div style="margin-top:4px">
+                <button type="submit" class="btn-win" data-i18n="btn_upd_pass">Mettre à jour le mot de passe</button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <!-- Pane: WebDAV & Network Drive -->
+        <div class="set-pane" data-spane="webdav">
+          <div class="sec-card">
+            <div class="sec-card-head">
+              <h3>🌐 <span data-i18n="set_webdav_title">Accès WebDAV (Lecteur réseau HTTPS &amp; Mots de passe d'application)</span></h3>
+            </div>
+            <div class="settings-webdav-box"><small style="color:var(--win-muted)">...</small></div>
+          </div>
+        </div>
+
+        <!-- Pane: Personal VPN -->
+        <div class="set-pane" data-spane="vpn">
+          <div class="sec-card">
+            <div class="sec-card-head">
+              <h3>🔒 <span data-i18n="set_wg_title">Mon VPN WireGuard (Accès distant sécurisé)</span></h3>
+            </div>
+            <div class="settings-wg-box"><small style="color:var(--win-muted)">...</small></div>
+          </div>
+        </div>
+
+        <!-- Pane: Quotas & Storage -->
+        <div class="set-pane" data-spane="quotas">
+          <div class="sec-card">
+            <div class="sec-card-head">
+              <h3>📊 <span data-i18n="set_quota_title">Détail de mes quotas &amp; espaces réseau</span></h3>
+            </div>
+            <div class="settings-quota-details"></div>
+          </div>
         </div>
       </div>
-
-      <div class="settings-section">
-        <h4>🔑 <span data-i18n="set_pass_title">Changer mon mot de passe Samba</span></h4>
-        <form onsubmit="submitOwnPasswordChange(event, this)" class="act-stack">
-          <div>
-            <small style="color:var(--win-muted)" data-i18n="lbl_old_pass">Mot de passe actuel</small>
-            <input type="password" class="inp-own-old-pass" required autocomplete="current-password">
-          </div>
-          <div>
-            <small style="color:var(--win-muted)" data-i18n="lbl_new_pass">Nouveau mot de passe</small>
-            <input type="password" class="inp-own-new-pass" required minlength="4" autocomplete="new-password">
-          </div>
-          <div>
-            <small style="color:var(--win-muted)" data-i18n="lbl_cnf_pass">Confirmer le nouveau mot de passe</small>
-            <input type="password" class="inp-own-cnf-pass" required minlength="4" autocomplete="new-password">
-          </div>
-          <div class="own-pass-msg" style="font-size:.82rem;display:none"></div>
-          <div style="margin-top:4px">
-            <button type="submit" class="btn-win" data-i18n="btn_upd_pass">Mettre à jour le mot de passe</button>
-          </div>
-        </form>
-      </div>
-    </div>
-
-    <div class="settings-section" style="margin-top:14px">
-      <h4>🖼️ <span data-i18n="set_wp_title">Fond d'écran du Bureau</span></h4>
-      <div class="wallpaper-grid">
-        <button type="button" class="wp-card" data-set-wp="default" onclick="setDesktopWallpaper('default')">
-          <div class="wp-thumb" style="background:var(--desktop-bg)">🎨</div>
-          <span data-i18n="wp_default">🎨 Thème</span>
-        </button>
-        <button type="button" class="wp-card" data-set-wp="prism" onclick="setDesktopWallpaper('prism')">
-          <div class="wp-thumb" style="background-image:url('/img/wallpapers/prism-thumb.webp')"></div>
-          <span data-i18n="wp_prism">🌈 Prisme</span>
-        </button>
-        <button type="button" class="wp-card" data-set-wp="aurora" onclick="setDesktopWallpaper('aurora')">
-          <div class="wp-thumb" style="background-image:url('/img/wallpapers/aurora-thumb.webp')"></div>
-          <span data-i18n="wp_aurora">🌌 Aurore</span>
-        </button>
-        <button type="button" class="wp-card" data-set-wp="spectrum" onclick="setDesktopWallpaper('spectrum')">
-          <div class="wp-thumb" style="background-image:url('/img/wallpapers/spectrum-thumb.webp')"></div>
-          <span data-i18n="wp_spectrum">🎨 Fluide</span>
-        </button>
-        <button type="button" class="wp-card wp-custom-card" data-set-wp="custom" style="display:none" onclick="syncAppearanceUI()">
-          <div class="wp-thumb">🖼️</div>
-          <span data-i18n="wp_custom">🖼️ Perso</span>
-        </button>
-      </div>
-      <div class="wp-toolbar">
-        <button type="button" class="btn-win sec" onclick="triggerUploadWallpaper()" data-i18n="wp_upload_pc">💻 Image du PC</button>
-        <button type="button" class="btn-win sec" onclick="pickSambaWallpaper()" data-i18n="wp_pick_samba">📁 Depuis IsrBox</button>
-        <select class="wp-fit-sel" onchange="setWallpaperFit(this.value)">
-          <option value="cover" data-i18n="wp_fit_cover">Remplir (Couvrir)</option>
-          <option value="contain" data-i18n="wp_fit_contain">Ajuster (Complet)</option>
-          <option value="100% 100%" data-i18n="wp_fit_stretch">Étirer</option>
-        </select>
-      </div>
-    </div>
-
-    <div class="settings-section" style="margin-top:14px">
-      <h4>🔐 <span data-i18n="set_2fa_title">Double authentification (2FA / Authenticator)</span></h4>
-      <div class="settings-2fa-box"><small style="color:var(--win-muted)">...</small></div>
-    </div>
-
-    <div class="settings-section" style="margin-top:14px">
-      <h4>🔒 <span data-i18n="set_wg_title">Mon VPN WireGuard (Accès distant sécurisé)</span></h4>
-      <div class="settings-wg-box"><small style="color:var(--win-muted)">...</small></div>
-    </div>
-
-    <div class="settings-section" style="margin-top:14px">
-      <h4>🌐 <span data-i18n="set_webdav_title">Accès WebDAV (Lecteur réseau HTTPS &amp; Mots de passe d'application)</span></h4>
-      <div class="settings-webdav-box"><small style="color:var(--win-muted)">...</small></div>
-    </div>
-
-    <div class="settings-section" style="margin-top:14px">
-      <h4>📊 <span data-i18n="set_quota_title">Détail de mes quotas &amp; espaces réseau</span></h4>
-      <div class="settings-quota-details"></div>
-    </div>
+    </section>
   </div>
 </template>
 
@@ -1136,7 +1247,7 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
 </div>
 
 <div id="desktop-ctx-menu" class="ctx-menu">
-  <button type="button" class="ctx-item" onclick="hideContextMenus(); openSettingsWindow()">🎨 <span data-i18n="desk_ctx_personalize">Personnaliser (Thème &amp; Fond)</span></button>
+  <button type="button" class="ctx-item" onclick="hideContextMenus(); openSettingsWindow('wallpaper')">🎨 <span data-i18n="desk_ctx_personalize">Personnaliser (Thème &amp; Fond)</span></button>
   <button type="button" class="ctx-item" onclick="hideContextMenus(); cycleExplorerTheme()">🌗 <span data-i18n="desk_ctx_cycle_theme">Changer de thème (Clair / Gris / Sombre)</span></button>
   <button type="button" class="ctx-item" onclick="hideContextMenus(); triggerUploadWallpaper()">💻 <span data-i18n="wp_upload_pc">Image du PC</span></button>
   <button type="button" class="ctx-item" onclick="hideContextMenus(); pickSambaWallpaper()">📁 <span data-i18n="wp_pick_samba">Depuis IsrBox</span></button>
