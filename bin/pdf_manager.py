@@ -282,6 +282,51 @@ def pdf_extract_text(path, page_idx=None, password=""):
         doc.close()
 
 
+def pdf_search_text(path, query, password="", max_hits=300):
+    """Search text across all pages and return normalized hit boxes + snippets."""
+    _, doc, _ = _open_pdf(path, password=password)
+    q = str(query or "").strip()
+    if not q:
+        doc.close()
+        return {"ok": True, "query": "", "total_hits": 0, "pages": []}
+    try:
+        results = []
+        total_hits = 0
+        q_low = q.lower()
+        for i in range(len(doc)):
+            pg = doc[i]
+            rects = pg.search_for(q)
+            if not rects:
+                continue
+            pw = max(1.0, float(pg.rect.width))
+            ph = max(1.0, float(pg.rect.height))
+            boxes = []
+            for r in rects:
+                if total_hits >= max_hits:
+                    break
+                boxes.append({
+                    "nx": round(max(0.0, r.x0 / pw), 5),
+                    "ny": round(max(0.0, r.y0 / ph), 5),
+                    "nw": round(max(0.004, (r.x1 - r.x0) / pw), 5),
+                    "nh": round(max(0.004, (r.y1 - r.y0) / ph), 5),
+                })
+                total_hits += 1
+            txt = pg.get_text("text") or ""
+            pos = txt.lower().find(q_low)
+            if pos >= 0:
+                s0 = max(0, pos - 36)
+                s1 = min(len(txt), pos + len(q) + 54)
+                snippet = re.sub(r"\s+", " ", txt[s0:s1]).strip()
+            else:
+                snippet = ""
+            results.append({"page": i, "count": len(boxes), "snippet": snippet, "boxes": boxes})
+            if total_hits >= max_hits:
+                break
+        return {"ok": True, "query": q, "total_hits": total_hits, "pages": results}
+    finally:
+        doc.close()
+
+
 def _apply_annotation(fitz, page, ann):
     rect_pg = page.rect
     pw, ph = float(rect_pg.width), float(rect_pg.height)
@@ -437,7 +482,77 @@ def _apply_annotation(fitz, page, ann):
             page.insert_textbox(r, label, **kw)
         return False
 
+    if kind in ("check", "cross"):
+        x0 = max(0.0, min(pw - 8.0, float(ann.get("nx", 0.1)) * pw))
+        y0 = max(0.0, min(ph - 8.0, float(ann.get("ny", 0.1)) * ph))
+        w = max(10.0, min(140.0, float(ann.get("nw", 0.032)) * pw))
+        h = max(10.0, min(140.0, float(ann.get("nh", 0.024)) * ph))
+        col = _hex_to_rgb01(ann.get("color", "#16a34a" if kind == "check" else "#dc2626"), (0.09, 0.64, 0.29))
+        sw = max(1.8, min(12.0, float(ann.get("strokeWidth", 2.8))))
+        shape = page.new_shape()
+        if kind == "check":
+            pts = [
+                fitz.Point(x0 + w * 0.14, y0 + h * 0.54),
+                fitz.Point(x0 + w * 0.42, y0 + h * 0.84),
+                fitz.Point(x0 + w * 0.88, y0 + h * 0.18),
+            ]
+            shape.draw_polyline(pts)
+        else:
+            shape.draw_line(fitz.Point(x0 + w * 0.18, y0 + h * 0.18), fitz.Point(x0 + w * 0.82, y0 + h * 0.82))
+            shape.draw_line(fitz.Point(x0 + w * 0.82, y0 + h * 0.18), fitz.Point(x0 + w * 0.18, y0 + h * 0.82))
+        shape.finish(color=col, width=sw, lineCap=1, lineJoin=1)
+        shape.commit(overlay=True)
+        return False
+
+    if kind == "note":
+        text = str(ann.get("text") or "").strip()
+        if not text:
+            return False
+        x0 = max(0.0, min(pw - 40.0, float(ann.get("nx", 0.1)) * pw))
+        y0 = max(0.0, min(ph - 30.0, float(ann.get("ny", 0.1)) * ph))
+        w = max(80.0, min(pw - x0, float(ann.get("nw", 0.24)) * pw))
+        h = max(44.0, min(ph - y0, float(ann.get("nh", 0.11)) * ph))
+        bg_col = _hex_to_rgb01(ann.get("bgColor", "#fef08a"), (0.996, 0.941, 0.541))
+        bd_col = _hex_to_rgb01(ann.get("color", "#ca8a04"), (0.792, 0.541, 0.016))
+        r = fitz.Rect(x0, y0, x0 + w, y0 + h)
+        shape = page.new_shape()
+        shape.draw_rect(r)
+        shape.finish(color=bd_col, fill=bg_col, width=1.4, fill_opacity=0.95)
+        shape.commit(overlay=True)
+        fname, ffile = _resolve_font("sans", False, False)
+        fsize = max(7.0, min(18.0, float(ann.get("fontSize", 10.0))))
+        kw = {"fontsize": fsize, "color": (0.12, 0.12, 0.14), "fontname": fname, "overlay": True}
+        if ffile:
+            kw["fontfile"] = ffile
+        page.insert_textbox(fitz.Rect(x0 + 6, y0 + 5, x0 + w - 6, y0 + h - 5), text, **kw)
+        return False
+
     return False
+
+
+def _apply_header_footer_to_page(fitz, page, hf_cfg, num, total):
+    rect = page.rect
+    pw, ph = float(rect.width), float(rect.height)
+    fsize = max(7.0, min(20.0, float(hf_cfg.get("fontSize", 9.0))))
+    col = _hex_to_rgb01(hf_cfg.get("color", "#475569"), (0.28, 0.33, 0.41))
+    fname, ffile = _resolve_font("sans", False, False)
+    mx = 28.0
+    box_h = fsize * 1.65
+    items = [
+        (str(hf_cfg.get("headerLeft") or "").strip(), 14.0, 0),
+        (str(hf_cfg.get("headerRight") or "").strip(), 14.0, 2),
+        (str(hf_cfg.get("footerLeft") or "").strip(), max(12.0, ph - 24.0 - box_h * 0.4), 0),
+        (str(hf_cfg.get("footerRight") or "").strip(), max(12.0, ph - 24.0 - box_h * 0.4), 2),
+    ]
+    for raw_txt, y0, align in items:
+        if not raw_txt:
+            continue
+        txt = raw_txt.replace("{n}", str(num)).replace("{total}", str(total))
+        box = fitz.Rect(mx, y0, max(mx + 40.0, pw - mx), y0 + box_h)
+        kw = {"fontsize": fsize, "color": col, "fontname": fname, "align": align, "overlay": True}
+        if ffile:
+            kw["fontfile"] = ffile
+        page.insert_textbox(box, txt, **kw)
 
 
 def _apply_watermark_to_page(fitz, page, wm):
@@ -524,7 +639,7 @@ def _apply_page_number_to_page(fitz, page, pn_cfg, num, total):
     page.insert_textbox(box, label, **kw)
 
 
-def _run_ghostscript_compress(in_path, out_path, preset="ebook"):
+def _run_ghostscript_compress(in_path, out_path, preset="ebook", grayscale=False):
     import pwd
     gs_bin = shutil.which("gs")
     if not gs_bin:
@@ -567,9 +682,16 @@ def _run_ghostscript_compress(in_path, out_path, preset="ebook"):
             "-dDetectDuplicateImages=true",
             "-dCompressFonts=true",
             "-dSubsetFonts=true",
+        ]
+        if grayscale:
+            cmd.extend([
+                "-sColorConversionStrategy=Gray",
+                "-dProcessColorModel=/DeviceGray",
+            ])
+        cmd.extend([
             f"-sOutputFile={work_out}",
             work_in,
-        ]
+        ])
         run_kw = {"capture_output": True, "text": True, "timeout": 180}
         if drop_uid is not None:
             run_kw["user"] = drop_uid
@@ -662,23 +784,40 @@ def pdf_save_edited(src_path, ops, commit_fn, password=""):
             for pg in out_doc:
                 _apply_watermark_to_page(fitz, pg, wm)
 
+        # Global header & footer
+        hf = ops.get("headerFooter") or {}
+        if hf.get("enabled"):
+            hf_skip_first = bool(hf.get("skipFirst", False))
+            for i, pg in enumerate(out_doc):
+                if hf_skip_first and i == 0:
+                    continue
+                _apply_header_footer_to_page(fitz, pg, hf, i + 1, len(out_doc))
+
         # Global page numbers
         pn = ops.get("pageNumbers") or {}
         if pn.get("enabled"):
             start_n = int(pn.get("start", 1))
-            total_n = len(out_doc) + start_n - 1
+            skip_first = bool(pn.get("skipFirst", False))
+            total_n = len(out_doc) + start_n - 1 - (1 if skip_first else 0)
             for i, pg in enumerate(out_doc):
-                _apply_page_number_to_page(fitz, pg, pn, start_n + i, total_n)
+                if skip_first and i == 0:
+                    continue
+                pnum = start_n + i - (1 if skip_first else 0)
+                _apply_page_number_to_page(fitz, pg, pn, pnum, max(1, total_n))
 
-        # Metadata
-        meta_in = ops.get("metadata")
-        if isinstance(meta_in, dict):
-            cur_meta = out_doc.metadata or {}
-            for k in ("title", "author", "subject", "keywords"):
-                if k in meta_in:
-                    cur_meta[k] = str(meta_in[k] or "")
-            cur_meta["producer"] = "IsrBox PDF Studio"
-            out_doc.set_metadata(cur_meta)
+        # Metadata (or privacy strip)
+        strip_meta = bool(ops.get("stripMetadata", False))
+        if strip_meta:
+            out_doc.set_metadata({"title": "", "author": "", "subject": "", "keywords": "", "creator": "", "producer": ""})
+        else:
+            meta_in = ops.get("metadata")
+            if isinstance(meta_in, dict):
+                cur_meta = out_doc.metadata or {}
+                for k in ("title", "author", "subject", "keywords"):
+                    if k in meta_in:
+                        cur_meta[k] = str(meta_in[k] or "")
+                cur_meta["producer"] = "IsrBox PDF Studio"
+                out_doc.set_metadata(cur_meta)
 
         stage1 = os.path.join(tmp_dir, "stage1.pdf")
         out_doc.save(stage1, garbage=4, deflate=True, clean=True)
@@ -690,9 +829,11 @@ def pdf_save_edited(src_path, ops, commit_fn, password=""):
 
         cur_file = stage1
         compress_preset = str(ops.get("compress") or "none").lower()
-        if compress_preset in GS_PRESETS:
+        grayscale = bool(ops.get("grayscale", False))
+        if compress_preset in GS_PRESETS or grayscale:
             stage2 = os.path.join(tmp_dir, "stage2.pdf")
-            _run_ghostscript_compress(cur_file, stage2, preset=compress_preset)
+            eff_preset = compress_preset if compress_preset in GS_PRESETS else "printer"
+            _run_ghostscript_compress(cur_file, stage2, preset=eff_preset, grayscale=grayscale)
             cur_file = stage2
 
         sec = ops.get("security") or {}
@@ -705,12 +846,13 @@ def pdf_save_edited(src_path, ops, commit_fn, password=""):
             stage3 = os.path.join(tmp_dir, "stage3.pdf")
             enc_doc = fitz.open(cur_file)
             try:
-                perms = (
-                    fitz.PDF_PERM_ACCESSIBILITY
-                    | fitz.PDF_PERM_PRINT
-                    | fitz.PDF_PERM_COPY
-                    | fitz.PDF_PERM_ANNOTATE
-                )
+                perms = fitz.PDF_PERM_ACCESSIBILITY
+                if sec.get("allowPrint", True):
+                    perms |= fitz.PDF_PERM_PRINT
+                if sec.get("allowCopy", True):
+                    perms |= fitz.PDF_PERM_COPY
+                if sec.get("allowAnnotate", True):
+                    perms |= fitz.PDF_PERM_ANNOTATE
                 enc_doc.save(
                     stage3,
                     encryption=fitz.PDF_ENCRYPT_AES_256,

@@ -1050,34 +1050,37 @@ const WIN_TUTORIALS = {
   pdf: {
     icon: '📕',
     fr: {
-      title: 'Studio PDF',
-      desc: 'Annotez, signez, fusionnez et organisez vos fichiers PDF sans logiciel externe.',
+      title: 'Éditeur PDF',
+      desc: 'Annotez, remplissez des formulaires, signez, recherchez, réorganisez et sécurisez vos PDF.',
       steps: [
-        'Ajoutez du texte, des surlignages, des tampons ou votre signature manuscrite.',
-        'Fusionnez plusieurs PDF, réordonnez ou supprimez des pages facilement.',
-        'Enregistrez le PDF final directement dans le dossier IsrBox de votre choix.'
+        'Ajoutez texte, cases ✓/✗, date du jour, post-it, surlignage, biffage définitif, formes, images IsrBox et signature (dessinée ou tapée).',
+        'Réorganisez vos pages par glisser-déposer à gauche ou via le menu ⋯ (pivoter tout, inverser, extraire la page).',
+        'Appuyez sur Ctrl+F pour rechercher un mot dans tout le PDF avec surlignage sur la page.',
+        'Dans Optimiser : compressez, convertissez en N&B, ajoutez filigrane, en-tête/pied de page, numéros et chiffrement AES-256.'
       ],
-      tip: 'Utilisez le zoom en haut pour placer précisément vos textes et signatures.'
+      tip: 'Utilisez Ctrl+Molette pour zoomer, Ctrl+D pour dupliquer une annotation et 📑/🛠️ pour replier les panneaux.'
     },
     en: {
       title: 'PDF Studio',
-      desc: 'Annotate, sign, merge and organize PDF files right in your browser.',
+      desc: 'Annotate, fill forms, sign, search text, reorganize pages and secure your PDFs.',
       steps: [
-        'Add text, highlights, stamps or your handwritten signature.',
-        'Merge multiple PDFs, reorder or delete pages easily.',
-        'Save the finished PDF straight into any IsrBox folder.'
+        'Add text, ✓/✗ checkmarks, today\'s date, sticky notes, highlights, redactions, shapes, IsrBox images and drawn or typed signatures.',
+        'Drag & drop page thumbnails on the left or open ⋯ to rotate all, reverse order or extract the current page.',
+        'Press Ctrl+F to search text across the entire PDF with live highlights.',
+        'Under Optimize: compress, convert to grayscale, add watermarks, headers/footers, page numbers and AES-256 permissions.'
       ],
-      tip: 'Use the top zoom controls to place text and signatures accurately.'
+      tip: 'Use Ctrl+Scroll to zoom, Ctrl+D to duplicate an annotation and 📑/🛠️ to toggle side panels.'
     },
     es: {
-      title: 'Estudio PDF',
-      desc: 'Anota, firma, combina y organiza archivos PDF sin instalar nada.',
+      title: 'Editor PDF',
+      desc: 'Anota, rellena formularios, firma, busca texto, reordena páginas y protege tus PDF.',
       steps: [
-        'Añade texto, resaltados, sellos o tu firma manuscrita.',
-        'Combina varios PDF, reordena o elimina páginas fácilmente.',
-        'Guarda el PDF final directamente en cualquier carpeta de IsrBox.'
+        'Añade texto, marcas ✓/✗, fecha, notas adhesivas, resaltado, censura, formas, imágenes de IsrBox y firma (dibujada o escrita).',
+        'Arrastra las miniaturas a la izquierda o usa ⋯ para rotar todo, invertir orden o extraer la página actual.',
+        'Pulsa Ctrl+F para buscar texto en todo el PDF con resaltado en vivo.',
+        'En Optimizar: comprime, pasa a escala de grises, añade marca de agua, encabezado/pie, numeración y cifrado AES-256.'
       ],
-      tip: 'Usa el zoom superior para colocar texto y firmas con precisión.'
+      tip: 'Usa Ctrl+Rueda para zoom, Ctrl+D para duplicar una anotación y 📑/🛠️ para plegar paneles.'
     }
   },
   notepad: {

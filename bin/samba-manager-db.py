@@ -4032,6 +4032,12 @@ def dispatch_command(argv, conn):
             pg_idx = int(pg_raw) if pg_raw not in ("", "all", "-1") else None
             src_p = _resolve_pdf_source(u, sh, rel)
             return json.dumps(pm.pdf_extract_text(src_p, page_idx=pg_idx, password=pw))
+        elif cmd == "--api-pdf-search":
+            u, sh, rel = argv[2], argv[3], argv[4]
+            query = argv[5] if len(argv) > 5 else ""
+            pw = argv[6] if len(argv) > 6 else ""
+            src_p = _resolve_pdf_source(u, sh, rel)
+            return json.dumps(pm.pdf_search_text(src_p, query, password=pw))
         elif cmd == "--api-pdf-save":
             u, src_sh, src_rel, dst_sh, dst_rel, ops_tok = argv[2], argv[3], argv[4], argv[5], argv[6], argv[7]
             pw = argv[8] if len(argv) > 8 else ""

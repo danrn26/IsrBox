@@ -138,6 +138,14 @@ switch ($action) {
         [$rc, $out] = call_mgr(['--api-pdf-text', $curUser, $share, $rel, $pageRaw, $pw], 90);
         break;
 
+    case 'search':
+        $share = (string)($_POST['share'] ?? '');
+        $rel = (string)($_POST['rel'] ?? '');
+        $query = (string)($_POST['query'] ?? '');
+        $pw = (string)($_POST['password'] ?? '');
+        [$rc, $out] = call_mgr(['--api-pdf-search', $curUser, $share, $rel, $query, $pw], 90);
+        break;
+
     case 'save':
         $srcShare = (string)($_POST['src_share'] ?? '');
         $srcRel = (string)($_POST['src_rel'] ?? '');
