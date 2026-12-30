@@ -429,40 +429,8 @@ def _download_and_install_headscale():
     return _run(["headscale", "version"], timeout=10).stdout.strip()
 
 
-def _render_headscale_config(server_url, base_domain="isrbox.internal"):
-    """Build a version-compatible Headscale config.yaml starting from installed version defaults."""
-    base_txt = ""
-    # Prefer `headscale generate config --no-docs` (Headscale 0.27+) so keys ALWAYS match installed binary
-    if shutil.which("headscale"):
-        r_gen = _run(["headscale", "generate", "config", "--no-docs"], timeout=15)
-        if r_gen.returncode == 0 and "server_url:" in (r_gen.stdout or ""):
-            base_txt = r_gen.stdout
-    if not base_txt and os.path.isfile(HEADSCALE_CONFIG):
-        base_txt = open(HEADSCALE_CONFIG, "r", encoding="utf-8", errors="ignore").read()
-
-    if base_txt:
-        # Safely patch essential top-level keys while preserving version-specific defaults
-        def _sub_key(txt, key, val):
-            pat = re.compile(rf"^(\s*#?\s*){re.escape(key)}:.*$", re.M)
-            if pat.search(txt):
-                return pat.sub(f"{key}: {val}", txt, count=1)
-            return txt + f"\n{key}: {val}\n"
-
-        cfg = base_txt
-        cfg = _sub_key(cfg, "server_url", f'"{server_url}"')
-        cfg = _sub_key(cfg, "listen_addr", f'"127.0.0.1:{HEADSCALE_LISTEN_PORT}"')
-        cfg = _sub_key(cfg, "metrics_listen_addr", f'"127.0.0.1:{HEADSCALE_METRICS_PORT}"')
-        cfg = _sub_key(cfg, "grpc_listen_addr", f'"127.0.0.1:{HEADSCALE_GRPC_PORT}"')
-        cfg = _sub_key(cfg, "tls_cert_path", '""')
-        cfg = _sub_key(cfg, "tls_key_path", '""')
-        cfg = re.sub(r"^(\s*)base_domain:.*$", rf'\1base_domain: "{base_domain}"', cfg, count=1, flags=re.M)
-        cfg = re.sub(r"^(\s*)magic_dns:.*$", r"\1magic_dns: true", cfg, count=1, flags=re.M)
-        # Ensure trusted_proxies includes loopback so Apache X-Real-IP works
-        if not re.search(r"^trusted_proxies:\s*\n\s*-\s*127\.0\.0\.1/32", cfg, re.M):
-            cfg = re.sub(r"^#?\s*trusted_proxies:.*$", "trusted_proxies:\n  - 127.0.0.1/32\n  - ::1/128", cfg, count=1, flags=re.M)
-        return cfg
-
-    # Clean fallback config for Headscale 0.25–0.29
+def _minimal_headscale_config(server_url, base_domain="isrbox.internal"):
+    """Clean, minimal Headscale YAML config compatible with Headscale 0.25–0.29+."""
     return (
         f'server_url: "{server_url}"\n'
         f'listen_addr: "127.0.0.1:{HEADSCALE_LISTEN_PORT}"\n'
@@ -497,10 +465,60 @@ def _render_headscale_config(server_url, base_domain="isrbox.internal"):
         '  magic_dns: true\n'
         f'  base_domain: "{base_domain}"\n'
         '  override_local_dns: false\n'
-        'trusted_proxies:\n'
-        '  - 127.0.0.1/32\n'
-        '  - ::1/128\n'
     )
+
+
+def _render_headscale_config(server_url, base_domain="isrbox.internal"):
+    """Build a version-compatible Headscale config.yaml starting from pristine installed defaults."""
+    base_txt = ""
+    # 1) Headscale 0.30+: `headscale generate config --no-docs`
+    if shutil.which("headscale"):
+        r_gen = _run(["headscale", "generate", "config", "--no-docs"], timeout=15)
+        if r_gen.returncode == 0 and "server_url:" in (r_gen.stdout or ""):
+            base_txt = r_gen.stdout
+    # 2) Pristine example shipped by official Headscale .deb (never re-read a possibly broken config.yaml)
+    if not base_txt:
+        for tpl_path in ("/usr/share/doc/headscale/examples/config-example.yaml", "/etc/headscale/config.yaml.dpkg-dist"):
+            if os.path.isfile(tpl_path):
+                base_txt = open(tpl_path, "r", encoding="utf-8", errors="ignore").read()
+                break
+
+    if base_txt:
+        # Patch ONLY uncommented column-0 keys (never touch comments or nested indented keys!)
+        def _sub_top_key(txt, key, val):
+            pat = re.compile(rf"^{re.escape(key)}:.*$", re.M)
+            if pat.search(txt):
+                return pat.sub(f"{key}: {val}", txt, count=1)
+            return txt
+
+        cfg = base_txt
+        cfg = _sub_top_key(cfg, "server_url", f'"{server_url}"')
+        cfg = _sub_top_key(cfg, "listen_addr", f'"127.0.0.1:{HEADSCALE_LISTEN_PORT}"')
+        cfg = _sub_top_key(cfg, "metrics_listen_addr", f'"127.0.0.1:{HEADSCALE_METRICS_PORT}"')
+        cfg = _sub_top_key(cfg, "grpc_listen_addr", f'"127.0.0.1:{HEADSCALE_GRPC_PORT}"')
+        cfg = _sub_top_key(cfg, "tls_letsencrypt_hostname", '""')
+        cfg = _sub_top_key(cfg, "tls_cert_path", '""')
+        cfg = _sub_top_key(cfg, "tls_key_path", '""')
+        # Patch only uncommented 2-space-indented keys under dns:
+        cfg = re.sub(r"^  base_domain:.*$", f'  base_domain: "{base_domain}"', cfg, count=1, flags=re.M)
+        cfg = re.sub(r"^  magic_dns:.*$", "  magic_dns: true", cfg, count=1, flags=re.M)
+        return cfg
+
+    return _minimal_headscale_config(server_url, base_domain)
+
+
+def _validate_headscale_config():
+    """Validate /etc/headscale/config.yaml using configtest (0.25–0.29) or check config (0.30+)."""
+    for args in (["headscale", "configtest"], ["headscale", "check", "config"]):
+        r = _run(args, timeout=15)
+        if r.returncode == 0:
+            return True, ""
+        combined = ((r.stderr or "") + "\n" + (r.stdout or "")).strip()
+        if "unknown command" in combined.lower():
+            continue
+        return False, combined[-400:]
+    # If neither validation subcommand exists, let systemd startup validate
+    return True, ""
 
 
 def _configure_apache_headscale_vhost(public_host, public_port):
@@ -592,16 +610,18 @@ def server_install_and_setup(public_host, public_port=8443, base_domain="isrbox.
     cfg_txt = _render_headscale_config(server_url, bdom)
     open(HEADSCALE_CONFIG, "w", encoding="utf-8").write(cfg_txt)
     os.chmod(HEADSCALE_CONFIG, 0o640)
-    # Set headscale user ownership if package created headscale user
     _run(["chown", "-R", "headscale:headscale", HEADSCALE_DATA_DIR, "/var/run/headscale"], timeout=10)
     _run(["chown", "root:headscale", HEADSCALE_CONFIG], timeout=10)
 
-    # Validate config with whichever subcommand this Headscale version supports
-    r_chk = _run(["headscale", "check", "config"], timeout=15)
-    if r_chk.returncode != 0:
-        r_chk2 = _run(["headscale", "configtest"], timeout=15)
-        if r_chk2.returncode != 0 and "unknown command" not in (r_chk2.stderr or "").lower():
-            raise RuntimeError(f"Headscale config invalid: {(r_chk.stderr or r_chk2.stderr or r_chk.stdout)[-350:]}")
+    # Validate config; if patched template fails for any reason, retry cleanly with minimal config
+    ok_cfg, err_cfg = _validate_headscale_config()
+    if not ok_cfg:
+        open(HEADSCALE_CONFIG, "w", encoding="utf-8").write(_minimal_headscale_config(server_url, bdom))
+        os.chmod(HEADSCALE_CONFIG, 0o640)
+        _run(["chown", "root:headscale", HEADSCALE_CONFIG], timeout=10)
+        ok_cfg, err_cfg = _validate_headscale_config()
+        if not ok_cfg:
+            raise RuntimeError(f"Headscale config invalid: {err_cfg}")
 
     _configure_apache_headscale_vhost(host, port)
     _ensure_firewall_allow_tcp_port(port, "IsrBox Connect Headscale")
