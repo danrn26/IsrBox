@@ -396,11 +396,16 @@ def unban_fail2ban_ip(jail, ip_addr):
 # 4. Apache TLS Hardening & Let's Encrypt (Certbot) Assistant
 # =============================================================================
 
-def schedule_apache_reload():
-    """Reload Apache detached ~1s later so the current HTTPS PHP response completes cleanly."""
+def schedule_apache_reload(force_restart=False):
+    """Reload/restart Apache detached ~1.2s later so the current HTTPS PHP response completes cleanly."""
     if shutil.which("systemctl") and os.path.isdir("/run/systemd/system"):
+        cmd = (
+            "sleep 1.2 && systemctl restart apache2 >/dev/null 2>&1"
+            if force_restart else
+            "sleep 1 && (systemctl reload apache2 >/dev/null 2>&1 || systemctl restart apache2 >/dev/null 2>&1)"
+        )
         subprocess.Popen(
-            ["/bin/sh", "-c", "sleep 1 && (systemctl reload apache2 >/dev/null 2>&1 || systemctl restart apache2 >/dev/null 2>&1)"],
+            ["/bin/sh", "-c", cmd],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -409,7 +414,106 @@ def schedule_apache_reload():
         )
 
 
-def apply_apache_hardening(enable_hsts=False):
+def detect_lan_ipv4():
+    """Return the primary LAN IPv4 address of this host."""
+    try:
+        r = subprocess.run(["ip", "-4", "route", "get", "1.1.1.1"], capture_output=True, text=True, timeout=5)
+        if r.returncode == 0:
+            m = re.search(r"\bsrc\s+(\d+\.\d+\.\d+\.\d+)\b", r.stdout)
+            if m:
+                return m.group(1)
+    except Exception:
+        pass
+    try:
+        r = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=5)
+        if r.returncode == 0:
+            for tok in r.stdout.split():
+                if re.match(r"^\d+\.\d+\.\d+\.\d+$", tok) and not tok.startswith("127."):
+                    return tok
+    except Exception:
+        pass
+    return "127.0.0.1"
+
+
+def detect_public_ipv4():
+    """Best-effort public IPv4 lookup for WireGuard Internet endpoint."""
+    for url in ("https://api.ipify.org", "https://ifconfig.me"):
+        try:
+            r = subprocess.run(["curl", "-4", "-fsS", "--max-time", "5", url], capture_output=True, text=True, timeout=7)
+            if r.returncode == 0:
+                ip = r.stdout.strip()
+                if re.match(r"^\d{1,3}(\.\d{1,3}){3}$", ip):
+                    return ip
+        except Exception:
+            continue
+    return ""
+
+
+def update_apache_web_port(new_port, server_name=None, ports_conf_path="/etc/apache2/ports.conf"):
+    """Safely switch Apache VirtualHost HTTPS port (and optional ServerName) with configtest + rollback."""
+    port = int(new_port)
+    if port < 1 or port > 65535:
+        raise ValueError("Invalid HTTPS port (must be 1-65535).")
+    if not os.path.isfile(APACHE_SITE_CONF):
+        raise RuntimeError(f"Apache site config not found: {APACHE_SITE_CONF}")
+
+    orig_site = open(APACHE_SITE_CONF, "r", encoding="utf-8", errors="ignore").read()
+    ports_conf = ports_conf_path
+    orig_ports = open(ports_conf, "r", encoding="utf-8", errors="ignore").read() if os.path.isfile(ports_conf) else None
+
+    m_old = re.search(r"<VirtualHost\s+\*:(\d+)>", orig_site)
+    old_port = int(m_old.group(1)) if m_old else 8088
+
+    new_site = re.sub(r"<VirtualHost\s+\*:\d+>", f"<VirtualHost *:{port}>", orig_site, count=1)
+    dom_clean = (server_name or "").strip().lower()
+    if dom_clean:
+        if not re.match(r"^[a-zA-Z0-9]([a-zA-Z0-9.-]{0,251}[a-zA-Z0-9])?$", dom_clean) or ".." in dom_clean:
+            raise ValueError("Invalid domain / server name.")
+        if re.search(r"^\s*ServerName\s+\S+", new_site, re.M):
+            new_site = re.sub(r"^(\s*ServerName\s+)\S+", rf"\g<1>{dom_clean}", new_site, count=1, flags=re.M)
+        else:
+            new_site = re.sub(r"(<VirtualHost\s+\*:\d+>)", rf"\1\n    ServerName {dom_clean}", new_site, count=1)
+
+    port_changed = (port != old_port)
+    site_changed = (new_site != orig_site)
+    ports_changed = False
+
+    if orig_ports is not None:
+        new_ports = orig_ports
+        if port != 443 and not re.search(rf"^\s*Listen\s+{port}(?:\s|$)", new_ports, re.M):
+            if not new_ports.endswith("\n"):
+                new_ports += "\n"
+            new_ports += f"Listen {port}\n"
+            ports_changed = True
+        if port == 443 and shutil.which("a2dissite"):
+            subprocess.run(["a2dissite", "default-ssl.conf"], capture_output=True, timeout=15)
+        if ports_changed:
+            with open(ports_conf, "w", encoding="utf-8") as f:
+                f.write(new_ports)
+
+    if site_changed:
+        with open(APACHE_SITE_CONF, "w", encoding="utf-8") as f:
+            f.write(new_site)
+
+    if (site_changed or ports_changed) and shutil.which("apache2ctl"):
+        chk = subprocess.run(["apache2ctl", "configtest"], capture_output=True, text=True, timeout=15)
+        if chk.returncode != 0:
+            # Roll back both files cleanly
+            try:
+                if site_changed:
+                    with open(APACHE_SITE_CONF, "w", encoding="utf-8") as f:
+                        f.write(orig_site)
+                if ports_changed and orig_ports is not None:
+                    with open(ports_conf, "w", encoding="utf-8") as f:
+                        f.write(orig_ports)
+            except OSError:
+                pass
+            raise RuntimeError(f"Apache configtest failed: {(chk.stderr or chk.stdout)[-400:]}")
+
+    return {"old_port": old_port, "new_port": port, "port_changed": port_changed, "site_changed": site_changed}
+
+
+def apply_apache_hardening(enable_hsts=False, reload_now=True):
     if not os.path.isdir("/etc/apache2/conf-available"):
         return {"applied": False, "reason": "Apache2 config directory not found"}
 
@@ -481,7 +585,8 @@ def apply_apache_hardening(enable_hsts=False):
             except OSError:
                 pass
             raise RuntimeError(f"Apache configtest failed: {(chk.stderr or chk.stdout)[-400:]}")
-    schedule_apache_reload()
+    if reload_now:
+        schedule_apache_reload()
     return {"applied": True, "hsts_enabled": bool(enable_hsts)}
 
 

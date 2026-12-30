@@ -1083,6 +1083,16 @@ async function submitAdminAction(payloadObj) {
     if (res.status) adminStatusData = res.status;
     if (res.ok) {
       showToast(res.message || 'OK', 'ok');
+      if (res.port_changed && res.new_url) {
+        const redirMsg = (typeof CUR_LANG !== 'undefined' && CUR_LANG === 'en')
+          ? `Port changed — redirecting to ${res.new_url} ...`
+          : ((typeof CUR_LANG !== 'undefined' && CUR_LANG === 'es')
+            ? `Puerto cambiado — redirigiendo a ${res.new_url} ...`
+            : `Port modifié — redirection vers ${res.new_url} ...`);
+        showToast(redirMsg, 'ok');
+        setTimeout(() => { window.location.href = res.new_url; }, 2400);
+        return;
+      }
     } else {
       showToast(res.error || 'Error', 'err');
     }

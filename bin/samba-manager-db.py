@@ -2915,10 +2915,12 @@ def api_status(conn):
         "logs": db_logs,
         "monitoring": get_system_monitoring(conn=conn),
         "firewall": _fw_list_rules(conn),
-        "firefox": _get_firefox_admin_overview(conn, [u["name"] for u in users]),
-        "security": _get_security_admin_overview(conn, [u["name"] for u in users]),
+        "firefox": (ff_ov := _get_firefox_admin_overview(conn, [u["name"] for u in users])),
+        "security": (sec_ov := _get_security_admin_overview(conn, [u["name"] for u in users])),
         "webdav": _get_webdav_admin_overview(conn),
-        "office": _get_office_admin_overview()
+        "office": (off_ov := _get_office_admin_overview()),
+        "network": _get_network_mode_info(conn, st, sec_ov),
+        "optional_modules": _get_optional_modules_status(ff_ov, off_ov),
     }
 
 def _get_webdav_mod():
@@ -2938,6 +2940,198 @@ def _get_office_admin_overview():
         return _get_office_mod().get_office_status()
     except Exception:
         return {"installed": False, "enabled": False, "read_only": False, "ready": False}
+
+def _get_network_mode_info(conn, st=None, sec_ov=None):
+    st = st if isinstance(st, dict) else get_settings(conn)
+    sm = _get_sec_mod()
+    web_port = _fw_detect_web_port()
+    saved_mode = str(st.get("network_mode") or "").strip().lower()
+    if saved_mode not in ("lan", "internet"):
+        tls_le = bool(((sec_ov or {}).get("tls") or {}).get("is_letsencrypt"))
+        saved_mode = "internet" if (web_port == 443 or tls_le) else "lan"
+    pub_dom = str(st.get("public_domain") or "").strip()
+    if not pub_dom:
+        tls_sn = str(((sec_ov or {}).get("tls") or {}).get("server_name") or "").strip()
+        if "." in tls_sn and not tls_sn.endswith(".local"):
+            pub_dom = tls_sn
+    return {
+        "mode": saved_mode,
+        "web_port": web_port,
+        "lan_ip": sm.detect_lan_ipv4(),
+        "public_domain": pub_dom,
+        "wg_endpoint": st.get("wg_endpoint", DEFAULT_WG_ENDPOINT),
+    }
+
+def _get_optional_modules_status(ff_ov=None, off_ov=None):
+    ff_installed = bool((ff_ov or {}).get("installed"))
+    calibre_bin = shutil.which("ebook-convert") or ""
+    off = off_ov if isinstance(off_ov, dict) else _get_office_admin_overview()
+    return {
+        "firefox": {
+            "installed": ff_installed,
+            "enabled": bool(((ff_ov or {}).get("limits") or {}).get("enabled", True)),
+        },
+        "calibre": {
+            "installed": bool(calibre_bin),
+            "bin": calibre_bin,
+        },
+        "office": {
+            "installed": bool(off.get("installed")),
+            "enabled": bool(off.get("enabled")),
+            "ready": bool(off.get("ready")),
+        },
+    }
+
+def _sync_clock_if_needed():
+    """Ensure system clock is synchronized so apt-get update never fails with 'InRelease is not valid yet'."""
+    try:
+        if shutil.which("timedatectl"):
+            run(["timedatectl", "set-ntp", "true"])
+        if shutil.which("systemctl") and os.path.isdir("/run/systemd/system"):
+            run(["systemctl", "restart", "systemd-timesyncd"])
+    except Exception:
+        pass
+    env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+    r_upd = subprocess.run(["apt-get", "update", "-qq"], env=env, capture_output=True, text=True, timeout=180)
+    if r_upd.returncode != 0 and "not valid yet" in ((r_upd.stderr or "") + (r_upd.stdout or "")).lower():
+        try:
+            hdr = subprocess.run(["curl", "-sI", "--max-time", "10", "http://security.ubuntu.com"], capture_output=True, text=True, timeout=15)
+            m = re.search(r"^Date:\s*(.+)$", hdr.stdout or "", re.I | re.M)
+            if m:
+                subprocess.run(["date", "-s", m.group(1).strip()], capture_output=True, text=True, timeout=10)
+                r_upd = subprocess.run(["apt-get", "update", "-qq"], env=env, capture_output=True, text=True, timeout=180)
+        except Exception:
+            pass
+    return r_upd
+
+def _install_optional_module(conn, module_name):
+    mod = (module_name or "").strip().lower()
+    if mod == "firefox":
+        if BIN_DIR not in sys.path:
+            sys.path.insert(0, BIN_DIR)
+        import firefox_manager as fm
+        _sync_clock_if_needed()
+        res = fm.firefox_install()
+        log_audit(conn, "MODULE_INSTALL", "firefox", "Installed Firefox + TigerVNC/noVNC")
+        return {"ok": True, "module": "firefox", "installed": True, "detail": res}
+    elif mod == "calibre":
+        r_upd = _sync_clock_if_needed()
+        if r_upd.returncode != 0:
+            raise RuntimeError(f"apt-get update failed: {(r_upd.stderr or r_upd.stdout)[-400:]}")
+        env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+        r_ins = subprocess.run(["apt-get", "install", "-y", "-qq", "calibre"], env=env, capture_output=True, text=True, timeout=600)
+        if r_ins.returncode != 0:
+            raise RuntimeError(f"Calibre installation failed: {(r_ins.stderr or r_ins.stdout)[-400:]}")
+        ec = shutil.which("ebook-convert") or ""
+        if not ec:
+            raise RuntimeError("Calibre package finished but ebook-convert binary was not found.")
+        log_audit(conn, "MODULE_INSTALL", "calibre", f"Installed Calibre ({ec})")
+        return {"ok": True, "module": "calibre", "installed": True, "bin": ec}
+    elif mod == "office":
+        _sync_clock_if_needed()
+        om = _get_office_mod()
+        st = om.install_collabora_code()
+        log_audit(conn, "MODULE_INSTALL", "office", "Installed & enabled Collabora Online (CODE)")
+        return {"ok": True, "module": "office", "installed": bool(st.get("installed")), **st}
+    raise ValueError(f"Unknown optional module: {module_name}")
+
+def _switch_network_mode(conn, target_mode, web_port_raw="", public_domain="", require_2fa_admins=None):
+    mode = (target_mode or "").strip().lower()
+    if mode not in ("lan", "internet"):
+        raise ValueError("Network mode must be 'lan' or 'internet'.")
+
+    sm = _get_sec_mod()
+    st = get_settings(conn)
+    cur_port = _fw_detect_web_port()
+    if str(web_port_raw or "").strip().isdigit():
+        new_port = int(str(web_port_raw).strip())
+    else:
+        new_port = 443 if mode == "internet" else 8088
+    if new_port < 1 or new_port > 65535:
+        raise ValueError("Invalid HTTPS port (1-65535).")
+
+    dom = (public_domain or "").strip().lower()
+    if dom and (not re.match(r"^[a-zA-Z0-9]([a-zA-Z0-9.-]{0,251}[a-zA-Z0-9])?$", dom) or ".." in dom):
+        raise ValueError("Invalid public domain name.")
+
+    # 1. Enable WebDAV HTTPS first in Internet mode (before changing Apache port so any proxy update never drops the response)
+    if mode == "internet":
+        try:
+            wm = _get_webdav_mod()
+            wm.apply_webdav_settings(enabled=True, read_only=False)
+        except Exception:
+            pass
+
+    # 2. Update Apache port & optional ServerName (without reloading yet)
+    ap_res = sm.update_apache_web_port(new_port, server_name=(dom or None))
+    port_changed = bool(ap_res.get("port_changed"))
+
+    # 3. Update Security policy (Fail2ban + optional 2FA for admins + Apache hardening without duplicate reload)
+    cur_cfg = _load_security_settings(conn)
+    cur_cfg["fail2ban_enabled"] = True
+    if require_2fa_admins is not None:
+        cur_cfg["require_2fa_admins"] = bool(require_2fa_admins)
+    if dom:
+        cur_cfg["le_domain"] = dom
+    clean_sec = sm.write_web_policy(cur_cfg)
+    with conn.cursor() as cur:
+        cur.execute("REPLACE INTO settings (k, v) VALUES ('security_settings', %s)", (json.dumps(clean_sec, ensure_ascii=False),))
+        cur.execute("REPLACE INTO settings (k, v) VALUES ('network_mode', %s)", (mode,))
+        if dom:
+            cur.execute("REPLACE INTO settings (k, v) VALUES ('public_domain', %s)", (dom,))
+    sm.apply_apache_hardening(enable_hsts=bool(clean_sec.get("hsts_enabled")), reload_now=False)
+    try:
+        sm.configure_fail2ban(clean_sec)
+    except Exception:
+        pass
+
+    # 4. Firewall profile (auto-detects the new Apache port!)
+    if mode == "internet":
+        _fw_apply_defaults(conn, "strict")
+        # Keep TCP 80 open for Let's Encrypt ACME auto-renewal if LE cert is active
+        tls_info = sm.get_tls_certificate_info()
+        if tls_info.get("is_letsencrypt"):
+            _fw_ensure_rule("INPUT", ["-p", "tcp", "--dport", "80", "-m", "comment", "--comment", "Let's Encrypt ACME", "-j", "ACCEPT"])
+            _fw_save()
+    else:
+        _fw_apply_defaults(conn, "standard")
+
+    # 4. Sync UFW if active
+    try:
+        if shutil.which("ufw"):
+            r_ufw = subprocess.run(["ufw", "status"], capture_output=True, text=True, timeout=10)
+            if "Status: active" in (r_ufw.stdout or ""):
+                subprocess.run(["ufw", "allow", f"{new_port}/tcp"], capture_output=True, timeout=10)
+                if mode == "lan":
+                    for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"):
+                        subprocess.run(["ufw", "allow", "from", cidr, "to", "any", "port", "445", "proto", "tcp"], capture_output=True, timeout=10)
+    except Exception:
+        pass
+
+    # 5. Update WireGuard endpoint host (public domain / public IP in Internet mode, LAN IP in LAN mode)
+    lan_ip = sm.detect_lan_ipv4()
+    if mode == "internet":
+        wg_host = dom or sm.detect_public_ipv4() or lan_ip
+    else:
+        wg_host = lan_ip
+    with conn.cursor() as cur:
+        cur.execute("REPLACE INTO settings (k, v) VALUES ('wg_endpoint', %s)", (wg_host,))
+    conn.commit()
+
+    # 6. Schedule single clean Apache reload/restart after JSON response completes
+    sm.schedule_apache_reload(force_restart=port_changed)
+
+    log_audit(conn, "NETWORK_MODE", mode.upper(), f"Switched server to {mode.upper()} (port {cur_port}->{new_port}, wg={wg_host})")
+    return {
+        "ok": True,
+        "mode": mode,
+        "old_port": cur_port,
+        "new_port": new_port,
+        "port_changed": port_changed,
+        "domain": dom,
+        "lan_ip": lan_ip,
+        "wg_endpoint": wg_host,
+    }
 
 def _hash_webdav_app_password(raw_pw):
     import hashlib
@@ -3271,7 +3465,30 @@ def dispatch_command(argv, conn):
             res = sm.unban_fail2ban_ip(argv[2], argv[3])
             log_audit(conn, "FAIL2BAN_UNBAN", argv[3], f"Unbanned from {argv[2]}")
             return json.dumps(res)
+        elif cmd == "--api-sec-switch-mode":
+            mode = argv[2] if len(argv) > 2 else "lan"
+            port_s = argv[3] if len(argv) > 3 else ""
+            dom_s = argv[4] if len(argv) > 4 else ""
+            req2fa_raw = argv[5] if len(argv) > 5 else ""
+            req2fa = None if req2fa_raw == "" else (req2fa_raw in ("1", "true", "yes"))
+            res = _switch_network_mode(conn, mode, port_s, dom_s, req2fa)
+            return json.dumps(res)
+        elif cmd == "--api-sec-set-mode-meta":
+            mode = (argv[2] if len(argv) > 2 else "lan").strip().lower()
+            dom_s = (argv[3] if len(argv) > 3 else "").strip().lower()
+            if mode not in ("lan", "internet"):
+                mode = "lan"
+            with conn.cursor() as cur:
+                cur.execute("REPLACE INTO settings (k, v) VALUES ('network_mode', %s)", (mode,))
+                if dom_s:
+                    cur.execute("REPLACE INTO settings (k, v) VALUES ('public_domain', %s)", (dom_s,))
+            conn.commit()
+            return json.dumps({"ok": True, "mode": mode, "public_domain": dom_s})
         raise RuntimeError(f"Unknown security command: {cmd}")
+    elif cmd == "--api-module-install":
+        mod_name = argv[2] if len(argv) > 2 else ""
+        res = _install_optional_module(conn, mod_name)
+        return json.dumps(res)
     elif cmd.startswith("--api-webdav-"):
         wm = _get_webdav_mod()
         if cmd == "--api-webdav-status":

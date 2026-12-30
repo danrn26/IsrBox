@@ -25,6 +25,7 @@ MUTATING_CMDS = {
     "--api-pdf-install",
     "--api-sec-set-settings", "--api-sec-apply-hardening", "--api-sec-letsencrypt",
     "--api-sec-f2b-unban", "--api-sec-2fa-admin-reset",
+    "--api-sec-switch-mode", "--api-sec-set-mode-meta", "--api-module-install",
     "--api-webdav-set",
     "--api-office-install", "--api-office-set", "--api-office-create",
 }

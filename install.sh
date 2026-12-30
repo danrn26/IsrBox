@@ -177,26 +177,29 @@ if [[ "$NET_MODE" == "internet" ]]; then
   fi
 fi
 
+tty_read "🦊 $(msg "Installer Firefox (navigateur distant + TigerVNC/noVNC) ? [O/n]: " "Install Firefox (remote browser + TigerVNC/noVNC)? [Y/n]: " "¿Instalar Firefox (navegador remoto + TigerVNC/noVNC)? [S/n]: ")" INSTALL_FIREFOX "y"
 tty_read "📖 $(msg "Installer Calibre (conversion EPUB ↔ DOCX/MOBI) ? [O/n]: " "Install Calibre (EPUB <-> DOCX/MOBI conversion)? [Y/n]: " "¿Instalar Calibre (conversión EPUB <-> DOCX/MOBI)? [S/n]: ")" INSTALL_CALIBRE "y"
 tty_read "📊 $(msg "Installer IsrBox Office / Collabora Online maintenant (~450 Mo) ? [o/N]: " "Install IsrBox Office / Collabora Online now (~450 MB)? [y/N]: " "¿Instalar IsrBox Office / Collabora Online ahora (~450 MB)? [s/N]: ")" INSTALL_OFFICE "n"
 
 # ------------------------------------------------------------
 # SUMMARY & CONFIRMATION
 # ------------------------------------------------------------
+LATER_HINT="$(msg "installable plus tard dans Admin" "installable later in Admin" "instalable después en Admin")"
 echo ""
 echo "============================================================"
 echo "  📋 $(msg "Récapitulatif de l'installation IsrBox" "IsrBox Installation Summary" "Resumen de instalación de IsrBox")"
 echo "============================================================"
 echo "  1. $(msg "Langue" "Language" "Idioma")            : ${UI_LANG^^}"
-echo "  2. $(msg "Exposition" "Network mode" "Modo de red")        : ${NET_MODE^^} ($(msg "Pare-feu" "Firewall" "Cortafuegos"): $([[ "$NET_MODE" == "internet" ]] && echo "STRICT + WebDAV" || echo "STANDARD LAN"))"
+echo "  2. $(msg "Exposition" "Network mode" "Modo de red")        : ${NET_MODE^^} ($(msg "Pare-feu" "Firewall" "Cortafuegos"): $([[ "$NET_MODE" == "internet" ]] && echo "STRICT + WebDAV" || echo "STANDARD LAN") — $(msg "modifiable dans Admin -> Sécurité" "switchable later in Admin -> Security" "cambiable después en Admin -> Seguridad"))"
 echo "  3. $(msg "Administrateur" "Admin user" "Administrador")    : ${ADMIN_USER}"
 echo "  4. $(msg "Nom du serveur" "Server name" "Servidor")    : ${SERVER_NAME}"
 echo "     $(msg "Port HTTPS Web" "Web HTTPS port" "Puerto HTTPS")    : ${WEB_PORT}"
 if [[ -n "$PUBLIC_DOMAIN" ]]; then
   echo "     $(msg "Domaine public" "Public domain" "Dominio público")    : ${PUBLIC_DOMAIN} $([[ -n "$LE_EMAIL" ]] && echo "(Let's Encrypt: ${LE_EMAIL})" || echo "(TLS self-signed)")"
 fi
-echo "     Calibre           : $(is_yes "$INSTALL_CALIBRE" && echo "ON" || echo "OFF")"
-echo "     IsrBox Office     : $(is_yes "$INSTALL_OFFICE" && echo "ON" || echo "OFF ($(msg "installable en 1 clic dans Admin" "1-click install in Admin" "instalable en 1 clic en Admin"))")"
+echo "     Firefox           : $(is_yes "$INSTALL_FIREFOX" && echo "ON" || echo "OFF (${LATER_HINT})")"
+echo "     Calibre           : $(is_yes "$INSTALL_CALIBRE" && echo "ON" || echo "OFF (${LATER_HINT})")"
+echo "     IsrBox Office     : $(is_yes "$INSTALL_OFFICE" && echo "ON" || echo "OFF (${LATER_HINT})")"
 echo "============================================================"
 tty_read "🚀 $(msg "Lancer l'installation ? [O/n]: " "Start installation? [Y/n]: " "¿Iniciar la instalación? [S/n]: ")" CONFIRM_GO "y"
 if ! is_yes "$CONFIRM_GO"; then
@@ -224,11 +227,48 @@ if [[ -f /etc/hosts ]]; then
 fi
 
 # ------------------------------------------------------------
-# STEP 1: DEPENDENCIES
+# STEP 1: CLOCK SYNC, SYSTEM UPDATE & DEPENDENCIES
 # ------------------------------------------------------------
-echo "📦 [1/6] $(msg "Installation des dépendances système..." "Installing system dependencies..." "Instalando dependencias del sistema...")"
+echo "🕒 [1/6] $(msg "Synchronisation de l'horloge, mise à jour du système et dépendances..." "Syncing system clock, upgrading OS & installing dependencies..." "Sincronizando reloj, actualizando el sistema e instalando dependencias...")"
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
+
+sync_system_clock() {
+  if command -v timedatectl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
+    timedatectl set-ntp true >/dev/null 2>&1 || true
+    systemctl restart systemd-timesyncd >/dev/null 2>&1 || true
+    sleep 2
+  fi
+  local synced="no"
+  if command -v timedatectl >/dev/null 2>&1; then
+    timedatectl status 2>/dev/null | grep -qi "System clock synchronized: yes" && synced="yes"
+  fi
+  if [[ "$synced" != "yes" ]] || [[ "${1:-}" == "force" ]]; then
+    local http_date=""
+    for url in "http://security.ubuntu.com" "http://archive.ubuntu.com" "http://deb.debian.org"; do
+      if command -v curl >/dev/null 2>&1; then
+        http_date="$(curl -sI --max-time 8 "$url" 2>/dev/null | awk 'BEGIN{IGNORECASE=1} /^Date:/ {sub(/^Date:[ \t]*/,""); sub(/\r$/,""); print; exit}')"
+      elif command -v wget >/dev/null 2>&1; then
+        http_date="$(wget -qS --spider --timeout=8 "$url" 2>&1 | awk 'BEGIN{IGNORECASE=1} /^[ \t]*Date:/ {sub(/^[ \t]*Date:[ \t]*/,""); sub(/\r$/,""); print; exit}')"
+      fi
+      [[ -n "$http_date" ]] && break
+    done
+    if [[ -n "$http_date" ]]; then
+      date -s "$http_date" >/dev/null 2>&1 || true
+      hwclock --systohc >/dev/null 2>&1 || true
+    fi
+  fi
+}
+
+sync_system_clock
+if ! apt-get update -qq; then
+  echo "⚠️  $(msg "Horloge décalée détectée — resynchronisation forcée de la date..." "Clock skew detected — forcing HTTP clock sync..." "Desfase horario detectado — sincronizando fecha vía HTTP...")"
+  sync_system_clock force
+  apt-get update -qq
+fi
+
+echo "⬆️  $(msg "Mise à jour complète du système (apt upgrade)..." "Upgrading system packages (apt upgrade)..." "Actualizando el sistema (apt upgrade)...")"
+apt-get upgrade -y -qq -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold"
+
 PKGS=(
   git curl rsync quota iptables
   samba smbclient wsdd-server avahi-daemon
@@ -539,8 +579,12 @@ python3 "${APP_BASE}/bin/samba-manager-db.py" --api-add-user "${ADMIN_USER}" "${
 usermod -aG smbusers "${ADMIN_USER}" || true
 python3 "${APP_BASE}/bin/samba-manager-db.py" --api-set-admins "${ADMIN_USER}" || true
 
-echo "🦊 $(msg "Installation de Firefox natif & TigerVNC/noVNC..." "Installing native Firefox & TigerVNC/noVNC..." "Instalando Firefox nativo y TigerVNC/noVNC...")"
-python3 -c "import sys; sys.path.insert(0, '${APP_BASE}/bin'); import firefox_manager as fm; fm.firefox_install()" || echo "⚠️ Firefox auto-install will complete automatically on first launch."
+if is_yes "$INSTALL_FIREFOX"; then
+  echo "🦊 $(msg "Installation de Firefox natif & TigerVNC/noVNC..." "Installing native Firefox & TigerVNC/noVNC..." "Instalando Firefox nativo y TigerVNC/noVNC...")"
+  python3 -c "import sys; sys.path.insert(0, '${APP_BASE}/bin'); import firefox_manager as fm; fm.firefox_install()" || echo "⚠️ Firefox auto-install can be retried anytime in Admin -> Firefox."
+else
+  echo "⏭️  $(msg "Firefox ignoré (installable en 1 clic plus tard dans Admin -> Vue d'ensemble / Firefox)." "Firefox skipped (1-click install anytime in Admin -> Overview / Firefox)." "Firefox omitido (instalable en 1 clic después en Admin -> Resumen / Firefox).")"
+fi
 
 if is_yes "$INSTALL_OFFICE"; then
   echo "📊 $(msg "Installation de Collabora Online (IsrBox Office)..." "Installing Collabora Online (IsrBox Office)..." "Instalando Collabora Online (IsrBox Office)...")"
@@ -560,6 +604,7 @@ fi
 echo "🛡️ $(msg "Application du durcissement Apache, Fail2ban & Pare-feu (${NET_MODE^^})..." "Applying Apache hardening, Fail2ban & Firewall (${NET_MODE^^})..." "Aplicando seguridad Apache, Fail2ban y Cortafuegos (${NET_MODE^^})...")"
 SEC_JSON="{\"require_2fa_admins\":${REQUIRE_2FA_ADMINS},\"require_2fa_all\":false,\"session_idle_timeout_min\":60,\"hsts_enabled\":${HSTS_VAL},\"fail2ban_enabled\":true,\"fail2ban_maxretry\":5,\"fail2ban_findtime_min\":15,\"fail2ban_bantime_min\":60,\"fail2ban_protect_ssh\":true,\"trust_proxy_headers\":false}"
 python3 "${APP_BASE}/bin/samba-manager-db.py" --api-sec-set-settings "${SEC_JSON}" >/dev/null 2>&1 || true
+python3 "${APP_BASE}/bin/samba-manager-db.py" --api-sec-set-mode-meta "${NET_MODE}" "${PUBLIC_DOMAIN}" >/dev/null 2>&1 || true
 
 if [[ "$NET_MODE" == "internet" ]]; then
   python3 "${APP_BASE}/bin/samba-manager-db.py" --api-webdav-set 1 0 >/dev/null 2>&1 || true
@@ -609,7 +654,7 @@ echo "✅ $(msg "IsrBox installé avec succès !" "IsrBox installed successfully
 echo "============================================================"
 echo "🌐 $(msg "Bureau Web" "Web Desktop" "Escritorio Web") : https://${DISPLAY_HOST}${URL_PORT_SUFFIX}"
 echo "🏷️  $(msg "Serveur" "Server" "Servidor")    : ${SERVER_NAME} (NetBIOS: ${NETBIOS_NAME})"
-echo "🌍 $(msg "Mode" "Mode" "Modo")       : ${NET_MODE^^}"
+echo "🌍 $(msg "Mode" "Mode" "Modo")       : ${NET_MODE^^} ($(msg "modifiable plus tard dans Admin -> Sécurité" "switchable anytime in Admin -> Security" "cambiable en Admin -> Seguridad"))"
 echo "👤 $(msg "Admin" "Admin" "Admin")      : ${ADMIN_USER}"
 echo "📁 $(msg "Données" "Data path" "Datos")    : ${DATA_DIR}"
 echo "💾 $(msg "Sauvegardes" "Backups" "Copias") : ${BACKUP_DIR}"
@@ -619,4 +664,5 @@ if [[ "$NET_MODE" == "internet" ]]; then
 else
   echo "🔌 $(msg "Ports LAN" "LAN Ports" "Puertos LAN")  : ${WEB_PORT}/tcp (Web), 445/tcp (SMB LAN), 51820/udp (WireGuard)"
 fi
+echo "📦 $(msg "Modules" "Modules" "Módulos")    : $(msg "Firefox, Calibre et Office sont installables/gérables à tout moment dans Admin." "Firefox, Calibre & Office can be installed anytime in Admin." "Firefox, Calibre y Office se pueden instalar en cualquier momento en Admin.")"
 echo "============================================================"

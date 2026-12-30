@@ -214,7 +214,15 @@ function renderOverviewAdminTab(d) {
     <div class="sec-card" style="margin-bottom:14px">
       <div class="sec-card-head">
         <h3>🧩 ${escHtml(fwTri('Services & Protection Status', 'État des services & protections', 'Estado de servicios y protecciones'))}</h3>
-        <span class="sec-pill ${smbOn ? 'ok' : 'err'}">SMB: ${smbOn ? 'OK' : 'OFF'}</span>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+          ${(() => {
+            const net = d.network || {};
+            const isWan = (net.mode === 'internet');
+            const wp = net.web_port || (d.firewall && d.firewall.detected_ports ? d.firewall.detected_ports.web : 8088);
+            return `<button type="button" class="sec-pill ${isWan ? 'ok' : ''}" style="cursor:pointer;border:1px solid var(--win-border)" onclick="admNavTo('security')" title="${escHtml(fwTri('Switch LAN / Internet mode', 'Basculer le mode LAN / Internet', 'Cambiar modo LAN / Internet'))}">${isWan ? '🌍 INTERNET' : '🏠 LAN'} · :${escHtml(String(wp))}</button>`;
+          })()}
+          <span class="sec-pill ${smbOn ? 'ok' : 'err'}">SMB: ${smbOn ? 'OK' : 'OFF'}</span>
+        </div>
       </div>
       <div class="adm-ov-services" style="margin-bottom:0">
         ${svcCard('monitoring', '📁', 'Samba (SMB)', smbOn ? 'ok' : 'err', smbOn ? fwTri('Active', 'Actif', 'Activo') : 'OFF',
@@ -223,18 +231,53 @@ function renderOverviewAdminTab(d) {
           fwTri('Network drive over HTTPS & App Passwords', 'Lecteur réseau HTTPS & mots de passe d\'application', 'Unidad de red HTTPS y contraseñas de aplicación'))}
         ${svcCard('office', '📊', 'IsrBox Office', off.ready ? 'ok' : (off.installed ? 'warn' : ''), off.ready ? fwTri('Ready', 'Actif', 'Activo') : (off.installed ? fwTri('Stopped', 'Arrêté', 'Detenido') : fwTri('Not installed', 'Non installé', 'No instalado')),
           fwTri('Collabora Online (DOCX, XLSX, PPTX)', 'Collabora Online (DOCX, XLSX, PPTX)', 'Collabora Online (DOCX, XLSX, PPTX)'))}
-        ${svcCard('firefox', '🦊', 'Firefox', ffEn ? 'ok' : 'err', ffEn ? `${ffLive} ${fwTri('active', 'actif(s)', 'activo(s)')}` : fwTri('Disabled', 'Désactivé', 'Desactivado'),
+        ${svcCard('firefox', '🦊', 'Firefox', (ff.installed === false) ? '' : (ffEn ? 'ok' : 'err'), (ff.installed === false) ? fwTri('Not installed', 'Non installé', 'No instalado') : (ffEn ? `${ffLive} ${fwTri('active', 'actif(s)', 'activo(s)')}` : fwTri('Disabled', 'Désactivé', 'Desactivado')),
           fwTri('Isolated remote browser & usage limits', 'Navigateur distant isolé & quotas', 'Navegador remoto aislado y cuotas'))}
         ${svcCard('firewall', '🔥', 'Firewall', fwOn ? 'ok' : 'err', fwOn ? fwTri('Protected', 'Protégé', 'Protegido') : fwTri('Open', 'Ouvert', 'Abierto'),
           `${fwCount} ${fwTri('active rule(s) · INPUT =', 'règle(s) active(s) · INPUT =', 'regla(s) activa(s) · INPUT =')} ${fwPolicy}`)}
         ${svcCard('vpn', '🔒', 'VPN WireGuard', wgOn ? 'ok' : 'warn', wgOn ? fwTri('Active', 'Actif', 'Activo') : 'OFF',
-          `${wgPeers} ${fwTri('configured client(s)', 'client(s) configuré(s)', 'cliente(s) configurado(s)')}`)}
+          `${wgPeers} ${fwTri('configured client(s)', 'client(s) configuré(s)', 'cliente(s) configuré(s)')}`)}
         ${svcCard('security', '🛡️', 'Fail2ban & 2FA', f2bOn ? 'ok' : 'warn', f2bOn ? 'Fail2ban ON' : 'Fail2ban OFF',
           `${tfaCount} ${fwTri('user(s) protected by 2FA', 'compte(s) protégé(s) par 2FA', 'usuario(s) protegidos con 2FA')}`)}
         ${svcCard('backups', '💾', t('tab_backups'), backups.length ? 'ok' : 'warn', `${backups.length} snap.`,
           `${fwTri('Latest:', 'Dernière :', 'Última:')} ${lastBkp}`)}
       </div>
     </div>
+
+    ${(() => {
+      const mods = d.optional_modules || {};
+      const ffInst = mods.firefox ? !!mods.firefox.installed : (ff.installed !== false);
+      const calInst = !!(mods.calibre && mods.calibre.installed);
+      const offInst = mods.office ? !!mods.office.installed : !!off.installed;
+      const modCard = (key, ico, name, installed, desc, cfgTab) => `
+        <div class="adm-svc-card" style="cursor:default">
+          <div class="adm-svc-top">
+            <span class="adm-svc-name"><span>${ico}</span>${escHtml(name)}</span>
+            <span class="sec-pill ${installed ? 'ok' : 'warn'}">${installed ? '✅ ' + escHtml(fwTri('Installed', 'Installé', 'Instalado')) : '⬜ ' + escHtml(fwTri('Not installed', 'Non installé', 'No instalado'))}</span>
+          </div>
+          <div class="adm-svc-desc">${escHtml(desc)}</div>
+          <div style="display:flex;gap:6px;margin-top:8px;justify-content:flex-end">
+            ${installed
+              ? (cfgTab ? `<button type="button" class="btn-win sec" style="padding:4px 10px;font-size:.75rem" onclick="admNavTo('${cfgTab}')">⚙️ ${escHtml(fwTri('Configure', 'Configurer', 'Configurar'))}</button>` : `<span style="font-size:.75rem;color:var(--win-muted)">${escHtml(fwTri('Ready to use', 'Prêt à l\'emploi', 'Listo para usar'))}</span>`)
+              : `<button type="button" class="btn-win" style="padding:4px 10px;font-size:.75rem" onclick="admInstallOptionalModule('${key}')">📥 ${escHtml(fwTri('Install now', 'Installer', 'Instalar'))}</button>`}
+          </div>
+        </div>`;
+      return `
+      <div class="sec-card" style="margin-bottom:14px">
+        <div class="sec-card-head">
+          <h3>📦 ${escHtml(fwTri('Optional Modules (Install Anytime)', 'Modules optionnels (Installables à tout moment)', 'Módulos opcionales (Instalables en cualquier momento)'))}</h3>
+          <span class="sec-pill">${[ffInst, calInst, offInst].filter(Boolean).length} / 3</span>
+        </div>
+        <div class="adm-ov-services" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr));margin-bottom:0">
+          ${modCard('firefox', '🦊', 'Firefox + TigerVNC/noVNC', ffInst,
+            fwTri('Remote web browser inside IsrBox with dynamic window resizing & quotas.', 'Navigateur web distant isolé dans IsrBox avec redimensionnement natif et quotas.', 'Navegador web remoto aislado en IsrBox con ajuste dinámico y cuotas.'), 'firefox')}
+          ${modCard('calibre', '📖', 'Calibre (EPUB Converter)', calInst,
+            fwTri('Converts EPUB books to/from DOCX, MOBI and PDF directly from File Explorer.', 'Convertit les livres EPUB ↔ DOCX, MOBI et PDF directement depuis l\'Explorateur.', 'Convierte libros EPUB ↔ DOCX, MOBI y PDF directamente desde el Explorador.'), null)}
+          ${modCard('office', '📊', 'IsrBox Office (Collabora)', offInst,
+            fwTri('Full web office suite for editing DOCX, XLSX, PPTX and ODF documents (~450 MB).', 'Suite bureautique web complète pour éditer DOCX, XLSX, PPTX et ODF (~450 Mo).', 'Suite ofimática web completa para editar DOCX, XLSX, PPTX y ODF (~450 MB).'), 'office')}
+        </div>
+      </div>`;
+    })()}
 
     <div class="sec-grid-2">
       <div class="sec-card">
@@ -250,7 +293,7 @@ function renderOverviewAdminTab(d) {
           </form>
           <button type="button" class="adm-quick-btn" onclick="admNavTo('disk')">💿 ${escHtml(t('tab_disk'))}</button>
           <button type="button" class="adm-quick-btn" onclick="admNavTo('firewall')">🔥 ${escHtml(t('tab_firewall'))}</button>
-          <button type="button" class="adm-quick-btn" onclick="admNavTo('office')">📊 ${escHtml(t('tab_office'))}</button>
+          <button type="button" class="adm-quick-btn" onclick="admNavTo('security')">🌍 ${escHtml(fwTri('LAN / Internet', 'Mode LAN / Internet', 'Modo LAN / Internet'))}</button>
         </div>
       </div>
 
@@ -1824,7 +1867,29 @@ function renderFirefoxAdminTab(d) {
   const blkText = (lim.blocked_domains || []).join('\n');
   const alwText = (lim.allowed_domains || []).join('\n');
 
+  const ffNotInstalledBanner = (ff.installed === false) ? `
+    <div class="sec-fw-banner is-off" style="margin-bottom:14px">
+      <div class="sec-fw-left">
+        <div class="sec-fw-icon">🦊</div>
+        <div>
+          <div class="sec-fw-title-row">
+            <h3>${escHtml(fwTri('Firefox is not installed yet', 'Firefox n\'est pas encore installé', 'Firefox aún no está instalado'))}</h3>
+            <span class="sec-pill warn">${escHtml(fwTri('Optional Module', 'Module optionnel', 'Módulo opcional'))}</span>
+          </div>
+          <div class="sec-fw-meta">
+            <span>${escHtml(fwTri('Install native Firefox (.deb) + TigerVNC & noVNC in 1 click (~2–3 min).', 'Installe Firefox natif (.deb) + TigerVNC & noVNC en 1 clic (~2–3 min).', 'Instala Firefox nativo (.deb) + TigerVNC y noVNC en 1 clic (~2–3 min).'))}</span>
+          </div>
+        </div>
+      </div>
+      <div class="sec-fw-actions">
+        <button type="button" class="btn-win" onclick="admInstallOptionalModule('firefox')">
+          📥 ${escHtml(fwTri('Install Firefox Now', 'Installer Firefox maintenant', 'Instalar Firefox ahora'))}
+        </button>
+      </div>
+    </div>` : '';
+
   return `
+    ${ffNotInstalledBanner}
     <div class="kpi-grid ff-live-kpi">${renderFirefoxLiveKpiHtml(ff)}</div>
 
     <div class="card">
@@ -1999,6 +2064,57 @@ function secAdmToggleFirewall(currentlyActive) {
   }
 }
 
+function admInstallOptionalModule(modKey) {
+  const names = {
+    firefox: 'Firefox + TigerVNC/noVNC',
+    calibre: 'Calibre (EPUB ↔ DOCX/MOBI)',
+    office: 'IsrBox Office / Collabora Online (~450 MB)',
+  };
+  const label = names[modKey] || modKey;
+  const q = fwTri(
+    `Install "${label}" now? This may take 1 to 5 minutes in the background.`,
+    `Installer « ${label} » maintenant ? Cela peut prendre 1 à 5 minutes.`,
+    `¿Instalar "${label}" ahora? Puede tardar de 1 a 5 minutos.`
+  );
+  if (!confirm(q)) return;
+  showToast(fwTri(`Installing ${label}...`, `Installation de ${label} en cours...`, `Instalando ${label}...`), 'ok');
+  fwSubmitQuick({ sub_action: 'install_module', module: modKey });
+}
+
+function secAdmOnNetModeChange(selectEl) {
+  const form = selectEl && selectEl.closest('form');
+  if (!form) return;
+  const mode = selectEl.value;
+  const portInp = form.querySelector('input[name="net_port"]');
+  const wanOpts = form.querySelector('.sec-net-wan-opts');
+  if (portInp) {
+    if (mode === 'internet' && (portInp.value === '' || portInp.value === '8088')) portInp.value = '443';
+    if (mode === 'lan' && (portInp.value === '' || portInp.value === '443')) portInp.value = '8088';
+  }
+  if (wanOpts) wanOpts.style.display = (mode === 'internet') ? '' : 'none';
+}
+
+function secAdmSwitchNetworkMode(e, formEl) {
+  e.preventDefault();
+  const mode = (formEl.querySelector('select[name="net_mode"]')?.value || 'lan');
+  const port = (formEl.querySelector('input[name="net_port"]')?.value || '').trim();
+  const curPort = String(formEl.dataset.curPort || '8088');
+  const portChanged = (port && port !== curPort);
+  const msg = mode === 'internet'
+    ? fwTri(
+        `Switch server to INTERNET mode (HTTPS port ${port || '443'}, strict firewall blocking WAN SMB 445, WebDAV HTTPS enabled, WireGuard public endpoint)?${portChanged ? '\n\nYour browser will automatically redirect to the new port.' : ''}`,
+        `Passer le serveur en mode INTERNET (port HTTPS ${port || '443'}, pare-feu strict bloquant SMB 445 sur WAN, WebDAV HTTPS activé, endpoint WireGuard public) ?${portChanged ? '\n\nVotre navigateur sera automatiquement redirigé vers le nouveau port.' : ''}`,
+        `¿Cambiar el servidor a modo INTERNET (puerto HTTPS ${port || '443'}, cortafuegos estricto bloqueando SMB 445 en WAN, WebDAV HTTPS activado)?${portChanged ? '\n\nTu navegador se redirigirá automáticamente al nuevo puerto.' : ''}`
+      )
+    : fwTri(
+        `Switch server to LAN mode (HTTPS port ${port || '8088'}, standard LAN firewall with local SMB 445 open, WireGuard LAN endpoint)?${portChanged ? '\n\nYour browser will automatically redirect to the new port.' : ''}`,
+        `Passer le serveur en mode LAN (port HTTPS ${port || '8088'}, pare-feu standard LAN avec SMB 445 local ouvert, endpoint WireGuard LAN) ?${portChanged ? '\n\nVotre navigateur sera automatiquement redirigé vers le nouveau port.' : ''}`,
+        `¿Cambiar el servidor a modo LAN (puerto HTTPS ${port || '8088'}, cortafuegos estándar LAN con SMB 445 abierto)?${portChanged ? '\n\nTu navegador se redirigirá automáticamente al nuevo puerto.' : ''}`
+      );
+  if (!confirm(msg)) return;
+  handleAdminForm(e, formEl);
+}
+
 function renderSecurityAdminTab(d) {
   const sec = d.security || {};
   const cfg = sec.settings || {
@@ -2023,6 +2139,9 @@ function renderSecurityAdminTab(d) {
   const fwRuleCount = Array.isArray(fwIn.rules) ? fwIn.rules.length : 0;
   const fwActive = (fwPolicy === 'DROP');
   const det = fw.detected_ports || { web: 8088, ssh: 22, wg: 51820 };
+  const net = d.network || { mode: (Number(det.web) === 443 ? 'internet' : 'lan'), web_port: det.web || 8088, lan_ip: '', public_domain: cfg.le_domain || '' };
+  const isInternetMode = (net.mode === 'internet');
+  const curWebPort = Number(net.web_port || det.web || 8088);
 
   const swRow = (name, checked, title, sub = '') => `
     <label class="sec-toggle-row">
@@ -2101,6 +2220,55 @@ function renderSecurityAdminTab(d) {
           🔥 ${escHtml(fwTri('View Firewall Rules', 'Voir le Firewall', 'Ver Firewall'))}
         </button>
       </div>
+    </div>
+
+    <!-- 1b. Network Exposure Switcher (LAN <-> Internet) -->
+    <div class="sec-card" style="margin-bottom:14px">
+      <div class="sec-card-head">
+        <h3>🌍 ${escHtml(fwTri('Network Mode: LAN ↔ Internet', 'Mode d\'exposition réseau : LAN ↔ Internet', 'Modo de red: LAN ↔ Internet'))}</h3>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+          <span class="sec-pill ${isInternetMode ? 'ok' : ''}">${isInternetMode ? '🌍 INTERNET' : '🏠 LAN'}</span>
+          <span class="sec-pill">HTTPS :${escHtml(String(curWebPort))}</span>
+          ${net.wg_endpoint ? `<span class="sec-pill">VPN: ${escHtml(net.wg_endpoint)}</span>` : ''}
+        </div>
+      </div>
+      <p style="margin:0 0 10px;font-size:.82rem;color:var(--win-muted)">
+        ${escHtml(fwTri(
+          'Switch your server between Local Network (LAN) and Public Internet exposure anytime. Automatically adjusts Apache HTTPS port, iptables firewall profile, WebDAV HTTPS, Fail2ban and WireGuard endpoint.',
+          'Basculez votre serveur entre Réseau Local (LAN) et exposition Internet à tout moment. Ajuste automatiquement le port HTTPS Apache, le profil pare-feu (standard/strict), WebDAV HTTPS, Fail2ban et l\'endpoint WireGuard.',
+          'Cambia tu servidor entre Red Local (LAN) e Internet en cualquier momento. Ajusta automáticamente el puerto HTTPS Apache, cortafuegos (estándar/estricto), WebDAV HTTPS, Fail2ban y el endpoint WireGuard.'
+        ))}
+      </p>
+      <form onsubmit="secAdmSwitchNetworkMode(event, this)" data-cur-port="${escHtml(String(curWebPort))}" class="act-stack" style="gap:10px">
+        <input type="hidden" name="sub_action" value="sec_switch_mode">
+        <div class="sec-num-grid" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr))">
+          <label class="sec-field">
+            <span>${escHtml(fwTri('Deployment Mode', 'Mode de déploiement', 'Modo de despliegue'))}</span>
+            <select name="net_mode" onchange="secAdmOnNetModeChange(this)">
+              <option value="lan" ${!isInternetMode ? 'selected' : ''}>🏠 ${escHtml(fwTri('LAN — Local network (SMB open)', 'LAN — Réseau local (SMB ouvert)', 'LAN — Red local (SMB abierto)'))}</option>
+              <option value="internet" ${isInternetMode ? 'selected' : ''}>🌍 ${escHtml(fwTri('Internet — Public (Strict FW + WebDAV)', 'Internet — Public (FW strict + WebDAV)', 'Internet — Público (FW estricto + WebDAV)'))}</option>
+            </select>
+          </label>
+          <label class="sec-field">
+            <span>${escHtml(fwTri('Web HTTPS Port', 'Port HTTPS Web', 'Puerto HTTPS Web'))}</span>
+            <input type="number" name="net_port" min="1" max="65535" value="${escHtml(String(curWebPort))}" required>
+          </label>
+          <label class="sec-field">
+            <span>${escHtml(fwTri('Public Domain (optional)', 'Domaine public (optionnel)', 'Dominio público (opcional)'))}</span>
+            <input type="text" name="net_domain" value="${escHtml(net.public_domain || cfg.le_domain || '')}" placeholder="box.mondomaine.com">
+          </label>
+        </div>
+        <div class="sec-net-wan-opts" style="${isInternetMode ? '' : 'display:none'}">
+          ${swRow('net_require_2fa_admins', cfg.require_2fa_admins,
+            fwTri('Require 2FA for administrators (recommended for Internet)', 'Exiger la 2FA pour les administrateurs (recommandé sur Internet)', 'Exigir 2FA para administradores (recomendado en Internet)'),
+            fwTri('After switching to Internet, you can issue a free Let\'s Encrypt SSL cert below.', 'Une fois en mode Internet, vous pouvez activer Let\'s Encrypt juste en dessous.', 'Tras cambiar a Internet, puedes emitir un certificado Let\'s Encrypt abajo.'))}
+        </div>
+        <div class="act-row" style="justify-content:flex-end">
+          <button type="submit" class="btn-win">
+            🔄 ${escHtml(fwTri('Apply Network Mode', 'Appliquer le mode réseau', 'Aplicar modo de red'))}
+          </button>
+        </div>
+      </form>
     </div>
 
     <!-- 2. Compact KPI Summary Strip -->

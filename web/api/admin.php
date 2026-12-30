@@ -612,6 +612,54 @@ if ($sub === 'add_user') {
     $okMsg = $en === '1'
         ? 'Collabora Office enabled & configured / Collabora Office activé et configuré.'
         : 'Collabora Office disabled / Collabora Office désactivé.';
+} elseif ($sub === 'sec_switch_mode') {
+    $mode = strtolower(trim((string)($_POST['net_mode'] ?? 'lan')));
+    $port = trim((string)($_POST['net_port'] ?? ''));
+    $dom = trim((string)($_POST['net_domain'] ?? ''));
+    $req2fa = isset($_POST['net_require_2fa_admins']) ? (!empty($_POST['net_require_2fa_admins']) ? '1' : '0') : '';
+    if (!in_array($mode, ['lan', 'internet'], true)) {
+        $msg = 'Invalid network mode (lan or internet).';
+    } elseif ($port !== '' && (!preg_match('/^\d{1,5}$/', $port) || (int)$port < 1 || (int)$port > 65535)) {
+        $msg = 'Invalid HTTPS port (1-65535).';
+    } else {
+        set_time_limit(180);
+        [$rc, $msg] = call_mgr(['--api-sec-switch-mode', $mode, $port, $dom, $req2fa], 180);
+        if ($rc === 0) {
+            $sw = json_decode($msg, true) ?: [];
+            $newPort = (int)($sw['new_port'] ?? ($mode === 'internet' ? 443 : 8088));
+            $portChanged = !empty($sw['port_changed']);
+            $reqHost = preg_replace('/:\d+$/', '', (string)($_SERVER['HTTP_HOST'] ?? ''));
+            $targetHost = $reqHost !== '' ? $reqHost : ($dom !== '' ? $dom : (string)($sw['lan_ip'] ?? ''));
+            $portSuffix = ($newPort === 443) ? '' : (':' . $newPort);
+            $newUrl = $targetHost !== '' ? ("https://{$targetHost}{$portSuffix}/") : '';
+            $extraOut = [
+                'port_changed' => $portChanged,
+                'new_port' => $newPort,
+                'new_url' => $newUrl,
+                'network_mode' => $mode,
+            ];
+            if ($portChanged) {
+                $refreshStatus = false;
+            }
+            $okMsg = $mode === 'internet'
+                ? "Server switched to INTERNET mode (HTTPS :{$newPort}, strict firewall, WebDAV ON)."
+                : "Server switched to LAN mode (HTTPS :{$newPort}, standard LAN firewall).";
+        }
+    }
+} elseif ($sub === 'install_module') {
+    $mod = strtolower(trim((string)($_POST['module'] ?? '')));
+    if (!in_array($mod, ['firefox', 'calibre', 'office'], true)) {
+        $msg = 'Invalid optional module name.';
+    } else {
+        set_time_limit(660);
+        [$rc, $msg] = call_mgr(['--api-module-install', $mod], 660);
+        $labels = [
+            'firefox' => 'Firefox + TigerVNC/noVNC installed / installé.',
+            'calibre' => 'Calibre (EPUB ↔ DOCX/MOBI) installed / installé.',
+            'office' => 'IsrBox Office (Collabora Online) installed / installé.',
+        ];
+        $okMsg = $labels[$mod] ?? 'Module installed.';
+    }
 }
 
 $statusObj = null;
@@ -622,9 +670,13 @@ if ($rc === 0 && $refreshStatus) {
     }
 }
 
-api_json([
+$out = [
     'ok' => $rc === 0,
     'message' => $rc === 0 ? $okMsg : $msg,
     'error' => $rc === 0 ? '' : $msg,
     'status' => $statusObj
-]);
+];
+if (!empty($extraOut) && is_array($extraOut)) {
+    $out = array_merge($out, $extraOut);
+}
+api_json($out);
