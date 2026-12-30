@@ -1189,33 +1189,36 @@ const WIN_TUTORIALS = {
     icon: '🧮',
     fr: {
       title: 'Calculatrice',
-      desc: 'Effectuez des calculs rapides à la souris ou directement au clavier.',
+      desc: '4 modes intégrés : Standard, Scientifique, Convertisseur d\'unités et Finance / TVA.',
       steps: [
-        'Tapez vos chiffres et opérateurs (+, -, *, /, Entrée) directement au clavier.',
-        'Utilisez %, √, x² et 1/x pour les opérations rapides.',
-        'Touche Échap ou C pour tout effacer, Retour arrière pour corriger un chiffre.'
+        'Standard & Scientifique : priorité opératoire, parenthèses ( ), trigonométrie (DEG/RAD), mémoire (MC/MR/M+/M−) et historique cliquable (🕘).',
+        'Unités : convertissez en direct stockage (Go/To/GiB), longueurs, poids, températures, surfaces, volumes, vitesses et temps.',
+        'TVA / Finance : calculez HT ↔ TTC (18%, 20%…), remises et mensualités de crédit en un clin d\'œil.',
+        'Cliquez sur le résultat (ou Ctrl+C) pour copier et utilisez Ctrl+V pour coller un nombre.'
       ],
-      tip: 'Gardez-la ouverte à côté de l\'Explorateur ou d\'Office pendant vos calculs.'
+      tip: 'Tous les raccourcis clavier (+, -, *, /, ^, %, (, ), Entrée, Échap) fonctionnent directement.'
     },
     en: {
       title: 'Calculator',
-      desc: 'Perform quick calculations with mouse or keyboard.',
+      desc: '4 built-in modes: Standard, Scientific, Unit Converter and Finance / VAT.',
       steps: [
-        'Type numbers and operators (+, -, *, /, Enter) directly on your keyboard.',
-        'Use %, √, x² and 1/x for quick math functions.',
-        'Press Esc or C to clear all, Backspace to fix the last digit.'
+        'Standard & Scientific: full operator precedence, parentheses, trigonometry (DEG/RAD), memory (MC/MR/M+/M−) and clickable history (🕘).',
+        'Converter: instant conversion for storage (GB/TB/GiB), length, weight, temperature, area, volume, speed and time.',
+        'Finance / VAT: compute tax-excl. ↔ tax-incl., discounts and monthly loan payments live.',
+        'Click the display (or press Ctrl+C) to copy and Ctrl+V to paste any number.'
       ],
-      tip: 'Keep it open beside Explorer or Office while crunching numbers.'
+      tip: 'Full keyboard input (+, -, *, /, ^, %, (, ), Enter, Esc) works out of the box.'
     },
     es: {
       title: 'Calculadora',
-      desc: 'Realiza cálculos rápidos con el ratón o el teclado.',
+      desc: '4 modos integrados: Estándar, Científica, Conversor de unidades y Finanzas / IVA.',
       steps: [
-        'Escribe números y operadores (+, -, *, /, Enter) directamente en tu teclado.',
-        'Usa %, √, x² y 1/x para operaciones rápidas.',
-        'Pulsa Esc o C para borrar todo, o Retroceso para corregir.'
+        'Estándar y Científica: precedencia de operadores, paréntesis, trigonometría (DEG/RAD), memoria (MC/MR/M+/M−) e historial (🕘).',
+        'Unidades: convierte al instante datos (GB/TB/GiB), longitud, peso, temperatura, área, volumen, velocidad y tiempo.',
+        'Finanzas / IVA: calcula sin/con IVA, descuentos y cuotas mensuales de préstamo.',
+        'Haz clic en el resultado (o Ctrl+C) para copiar y Ctrl+V para pegar un número.'
       ],
-      tip: 'Mantenla abierta junto al Explorador u Office mientras calculas.'
+      tip: 'Funciona con todos los atajos de teclado (+, -, *, /, ^, %, (, ), Enter, Esc).'
     }
   },
   generic: {
@@ -1758,73 +1761,507 @@ function triggerCreateDesktopShortcutSelected() {
   });
 })();
 
+/* Safe recursive-descent math expression evaluator (no eval) */
+function _calcSafeEval(rawExpr) {
+  const tokens = [];
+  const s = String(rawExpr || '').replace(/,/g, '.').replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-');
+  let i = 0;
+  while (i < s.length) {
+    const ch = s[i];
+    if (/\s/.test(ch)) { i++; continue; }
+    if (/[0-9.]/.test(ch)) {
+      let num = '';
+      while (i < s.length && /[0-9.]/.test(s[i])) num += s[i++];
+      if (i < s.length && (s[i] === 'e' || s[i] === 'E')) {
+        num += s[i++];
+        if (i < s.length && (s[i] === '+' || s[i] === '-')) num += s[i++];
+        while (i < s.length && /[0-9]/.test(s[i])) num += s[i++];
+      }
+      const v = parseFloat(num);
+      if (Number.isNaN(v)) return NaN;
+      tokens.push({ t: 'num', v });
+      continue;
+    }
+    if (s.slice(i, i + 3).toLowerCase() === 'mod') {
+      tokens.push({ t: 'op', v: 'mod' });
+      i += 3;
+      continue;
+    }
+    if ('+-*/^()'.includes(ch)) {
+      tokens.push({ t: ch === '(' || ch === ')' ? ch : 'op', v: ch });
+      i++;
+      continue;
+    }
+    return NaN;
+  }
+  if (!tokens.length) return 0;
+
+  let pos = 0;
+  const peek = () => tokens[pos] || null;
+  const consume = () => tokens[pos++];
+
+  function parseAddSub() {
+    let left = parseMulDiv();
+    while (peek() && peek().t === 'op' && (peek().v === '+' || peek().v === '-')) {
+      const op = consume().v;
+      const right = parseMulDiv();
+      left = op === '+' ? left + right : left - right;
+    }
+    return left;
+  }
+  function parseMulDiv() {
+    let left = parsePower();
+    while (peek() && peek().t === 'op' && (peek().v === '*' || peek().v === '/' || peek().v === 'mod')) {
+      const op = consume().v;
+      const right = parsePower();
+      if (op === '*') left *= right;
+      else if (op === '/') left = right === 0 ? NaN : left / right;
+      else left = right === 0 ? NaN : left % right;
+    }
+    return left;
+  }
+  function parsePower() {
+    let base = parseUnary();
+    if (peek() && peek().t === 'op' && peek().v === '^') {
+      consume();
+      const exp = parsePower(); // right-associative
+      base = Math.pow(base, exp);
+    }
+    return base;
+  }
+  function parseUnary() {
+    if (peek() && peek().t === 'op' && (peek().v === '+' || peek().v === '-')) {
+      const op = consume().v;
+      const v = parseUnary();
+      return op === '-' ? -v : v;
+    }
+    return parsePrimary();
+  }
+  function parsePrimary() {
+    const tk = peek();
+    if (!tk) return NaN;
+    if (tk.t === 'num') { consume(); return tk.v; }
+    if (tk.t === '(') {
+      consume();
+      const v = parseAddSub();
+      if (peek() && peek().t === ')') consume();
+      return v;
+    }
+    return NaN;
+  }
+
+  const out = parseAddSub();
+  return pos === tokens.length ? out : NaN;
+}
+
 function openCalculatorWindow() {
   const meta = createOSWindow({
     title: t('desk_calc'),
     icon: '🧮',
-    width: 315,
-    height: 440,
+    width: 392,
+    height: 555,
     type: 'calculator',
     singletonKey: 'app_calculator',
-    resizable: false
+    resizable: true
   });
-  if (meta.bodyEl.hasChildNodes()) return;
+  if (meta.bodyEl.hasChildNodes()) return meta;
 
-  const tpl = document.getElementById('tpl-calculator-body');
-  meta.bodyEl.appendChild(tpl.content.cloneNode(true));
+  const cT = (en, fr, es) => (typeof i18nTri === 'function' ? i18nTri(en, fr, es) : fr);
+  const histKey = 'isrbox_calc_hist_' + (typeof CUR_USER !== 'undefined' ? CUR_USER : 'u');
+  const memKey = 'isrbox_calc_mem_' + (typeof CUR_USER !== 'undefined' ? CUR_USER : 'u');
 
-  const exprEl = meta.bodyEl.querySelector('.calc-expr');
-  const valEl = meta.bodyEl.querySelector('.calc-val');
+  meta.bodyEl.innerHTML = `
+    <div class="calc-wrap">
+      <div class="calc-topbar">
+        <div class="calc-mode-tabs" role="tablist">
+          <button type="button" class="calc-mode-btn active" data-cmode="std">🧮 ${escHtml(cT('Standard', 'Standard', 'Estándar'))}</button>
+          <button type="button" class="calc-mode-btn" data-cmode="sci">🔬 ${escHtml(cT('Scientific', 'Scientif.', 'Cient.'))}</button>
+          <button type="button" class="calc-mode-btn" data-cmode="conv">📐 ${escHtml(cT('Convert', 'Unités', 'Unid.'))}</button>
+          <button type="button" class="calc-mode-btn" data-cmode="fin">💰 ${escHtml(cT('Finance', 'TVA / €', 'Finanz.'))}</button>
+        </div>
+        <button type="button" class="calc-hist-toggle" title="${escHtml(cT('Calculation history', 'Historique des calculs', 'Historial'))}">🕘</button>
+      </div>
 
+      <!-- PANE 1: Standard & Scientific Calculator -->
+      <div class="calc-pane active" data-cpane="calc">
+        <div class="calc-display">
+          <div class="calc-disp-top">
+            <div class="calc-disp-badges">
+              <span class="calc-pill calc-mem-pill" style="display:none">M</span>
+              <span class="calc-pill calc-ang-pill" style="display:none">DEG</span>
+            </div>
+            <div class="calc-expr"></div>
+            <button type="button" class="calc-copy-btn" title="${escHtml(cT('Copy result (Ctrl+C)', 'Copier le résultat (Ctrl+C)', 'Copiar resultado'))}">📋</button>
+          </div>
+          <div class="calc-val" title="${escHtml(cT('Click to copy', 'Cliquer pour copier', 'Clic para copiar'))}">0</div>
+        </div>
+
+        <div class="calc-membar">
+          <button type="button" class="calc-mbtn" data-m="mc" disabled title="${escHtml(cT('Memory Clear', 'Effacer mémoire', 'Borrar memoria'))}">MC</button>
+          <button type="button" class="calc-mbtn" data-m="mr" disabled title="${escHtml(cT('Memory Recall', 'Rappeler mémoire', 'Recuperar'))}">MR</button>
+          <button type="button" class="calc-mbtn" data-m="m+" title="${escHtml(cT('Memory Add', 'Ajouter à la mémoire', 'Sumar'))}">M+</button>
+          <button type="button" class="calc-mbtn" data-m="m-" title="${escHtml(cT('Memory Subtract', 'Soustraire de la mémoire', 'Restar'))}">M−</button>
+          <button type="button" class="calc-mbtn" data-m="ms" title="${escHtml(cT('Memory Store', 'Mémoriser', 'Guardar'))}">MS</button>
+        </div>
+
+        <!-- Scientific Extension Rows (shown in Scientific mode) -->
+        <div class="calc-sci-strip">
+          <button type="button" class="calc-btn sci calc-2nd-btn" data-k="2nd">2nd</button>
+          <button type="button" class="calc-btn sci calc-ang-btn" data-k="deg">DEG</button>
+          <button type="button" class="calc-btn sci" data-k="pi">π</button>
+          <button type="button" class="calc-btn sci" data-k="e">e</button>
+          <button type="button" class="calc-btn sci" data-k="abs">|x|</button>
+
+          <button type="button" class="calc-btn sci calc-trig" data-k="sin" data-alt="asin">sin</button>
+          <button type="button" class="calc-btn sci calc-trig" data-k="cos" data-alt="acos">cos</button>
+          <button type="button" class="calc-btn sci calc-trig" data-k="tan" data-alt="atan">tan</button>
+          <button type="button" class="calc-btn sci calc-trig" data-k="ln" data-alt="exp">ln</button>
+          <button type="button" class="calc-btn sci calc-trig" data-k="log" data-alt="pow10">log</button>
+
+          <button type="button" class="calc-btn sci" data-k="(">(</button>
+          <button type="button" class="calc-btn sci" data-k=")">)</button>
+          <button type="button" class="calc-btn sci" data-k="^">xʸ</button>
+          <button type="button" class="calc-btn sci" data-k="fact">n!</button>
+          <button type="button" class="calc-btn sci" data-k="mod">mod</button>
+        </div>
+
+        <div class="calc-keys">
+          <button type="button" class="calc-btn fn" data-k="pct">%</button>
+          <button type="button" class="calc-btn clr" data-k="ce">CE</button>
+          <button type="button" class="calc-btn clr" data-k="c">C</button>
+          <button type="button" class="calc-btn fn" data-k="bs">⌫</button>
+
+          <button type="button" class="calc-btn fn" data-k="inv">1/x</button>
+          <button type="button" class="calc-btn fn calc-trig" data-k="sqr" data-alt="cube">x²</button>
+          <button type="button" class="calc-btn fn calc-trig" data-k="sqrt" data-alt="cbrt">√x</button>
+          <button type="button" class="calc-btn op" data-k="/">÷</button>
+
+          <button type="button" class="calc-btn num" data-k="7">7</button>
+          <button type="button" class="calc-btn num" data-k="8">8</button>
+          <button type="button" class="calc-btn num" data-k="9">9</button>
+          <button type="button" class="calc-btn op" data-k="*">×</button>
+
+          <button type="button" class="calc-btn num" data-k="4">4</button>
+          <button type="button" class="calc-btn num" data-k="5">5</button>
+          <button type="button" class="calc-btn num" data-k="6">6</button>
+          <button type="button" class="calc-btn op" data-k="-">−</button>
+
+          <button type="button" class="calc-btn num" data-k="1">1</button>
+          <button type="button" class="calc-btn num" data-k="2">2</button>
+          <button type="button" class="calc-btn num" data-k="3">3</button>
+          <button type="button" class="calc-btn op" data-k="+">+</button>
+
+          <button type="button" class="calc-btn fn" data-k="neg">±</button>
+          <button type="button" class="calc-btn num" data-k="0">0</button>
+          <button type="button" class="calc-btn num" data-k=".">,</button>
+          <button type="button" class="calc-btn eq" data-k="=">=</button>
+        </div>
+      </div>
+
+      <!-- PANE 2: Unit Converter (8 everyday categories) -->
+      <div class="calc-pane" data-cpane="conv">
+        <div class="calc-scroll-pane">
+          <div class="calc-card">
+            <div class="calc-card-head"><span>📐 ${escHtml(cT('Category', 'Catégorie', 'Categoría'))}</span></div>
+            <div class="calc-cat-pills calc-conv-cats"></div>
+          </div>
+          <div class="calc-card">
+            <div class="calc-card-head">
+              <span>${escHtml(cT('From', 'Depuis', 'Desde'))}</span>
+              <button type="button" class="cmd-btn calc-conv-swap" style="padding:2px 8px;font-size:.72rem">⇄ ${escHtml(cT('Swap', 'Inverser', 'Invertir'))}</button>
+            </div>
+            <div class="calc-conv-row">
+              <input type="number" step="any" class="calc-conv-inp" value="1">
+              <select class="calc-conv-from" style="width:110px;padding:7px;border-radius:8px;background:var(--win-bg);color:var(--win-text);border:1px solid var(--win-border);font-weight:600"></select>
+            </div>
+            <div class="calc-card-head" style="margin-top:4px"><span>${escHtml(cT('To', 'Vers', 'Hacia'))}</span></div>
+            <div class="calc-conv-row">
+              <div class="calc-conv-out" title="${escHtml(cT('Click to copy', 'Cliquer pour copier', 'Clic para copiar'))}">
+                <span style="font-size:.74rem;opacity:.75">📋</span>
+                <span class="calc-conv-res">1</span>
+              </div>
+              <select class="calc-conv-to" style="width:110px;padding:7px;border-radius:8px;background:var(--win-bg);color:var(--win-text);border:1px solid var(--win-border);font-weight:600"></select>
+            </div>
+          </div>
+          <div class="calc-card">
+            <div class="calc-card-head"><span>⚡ ${escHtml(cT('All equivalents', 'Toutes les équivalences', 'Todas las equivalencias'))}</span></div>
+            <div class="calc-res-grid calc-conv-all"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PANE 3: Finance, VAT (TVA), Discounts & Loan -->
+      <div class="calc-pane" data-cpane="fin">
+        <div class="calc-scroll-pane">
+          <!-- VAT / TVA Calculator -->
+          <div class="calc-card">
+            <div class="calc-card-head">
+              <span>🧾 ${escHtml(cT('VAT / Tax (Excl. ↔ Incl.)', 'TVA (HT ↔ TTC)', 'IVA (Sin ↔ Con IVA)'))}</span>
+              <div style="display:flex;gap:3px">
+                <button type="button" class="calc-cat-pill calc-vat-pre" data-r="18">18%</button>
+                <button type="button" class="calc-cat-pill calc-vat-pre" data-r="20">20%</button>
+                <button type="button" class="calc-cat-pill calc-vat-pre" data-r="10">10%</button>
+                <button type="button" class="calc-cat-pill calc-vat-pre" data-r="5.5">5.5%</button>
+              </div>
+            </div>
+            <div class="calc-fld-grid">
+              <label class="calc-fld">${escHtml(cT('Amount', 'Montant', 'Importe'))}<input type="number" step="any" class="calc-vat-amt" value="100"></label>
+              <label class="calc-fld">${escHtml(cT('VAT rate (%)', 'Taux TVA (%)', 'Tasa (%)'))}<input type="number" step="any" class="calc-vat-rate" value="18"></label>
+            </div>
+            <div class="calc-res-grid">
+              <div class="calc-res-box accent"><span>${escHtml(cT('HT → TTC (+VAT)', 'HT → TTC (+TVA)', 'Con IVA'))}</span><strong class="calc-vat-ttc">118,00</strong></div>
+              <div class="calc-res-box"><span>${escHtml(cT('VAT amount', 'Montant TVA', 'Importe IVA'))}</span><strong class="calc-vat-tax">18,00</strong></div>
+              <div class="calc-res-box"><span>${escHtml(cT('TTC → HT (Excl.)', 'TTC → HT (Hors TVA)', 'Sin IVA'))}</span><strong class="calc-vat-ht">84,75</strong></div>
+              <div class="calc-res-box"><span>${escHtml(cT('VAT included', 'TVA incluse', 'IVA incluido'))}</span><strong class="calc-vat-inc">15,25</strong></div>
+            </div>
+          </div>
+
+          <!-- Discount & % Change -->
+          <div class="calc-card">
+            <div class="calc-card-head"><span>🏷️ ${escHtml(cT('Discount & % Change', 'Remise & Variation %', 'Descuento y Variación %'))}</span></div>
+            <div class="calc-fld-grid">
+              <label class="calc-fld">${escHtml(cT('Original price', 'Prix initial', 'Precio inicial'))}<input type="number" step="any" class="calc-disc-price" value="250"></label>
+              <label class="calc-fld">${escHtml(cT('Discount (%)', 'Remise (%)', 'Descuento (%)'))}<input type="number" step="any" class="calc-disc-pct" value="20"></label>
+            </div>
+            <div class="calc-res-grid">
+              <div class="calc-res-box accent"><span>${escHtml(cT('Final price', 'Prix final', 'Precio final'))}</span><strong class="calc-disc-final">200,00</strong></div>
+              <div class="calc-res-box"><span>${escHtml(cT('You save', 'Économie', 'Ahorro'))}</span><strong class="calc-disc-save">50,00</strong></div>
+            </div>
+          </div>
+
+          <!-- Loan / Monthly Payment -->
+          <div class="calc-card">
+            <div class="calc-card-head"><span>🏦 ${escHtml(cT('Loan Monthly Payment', 'Mensualité de crédit', 'Cuota de préstamo'))}</span></div>
+            <div style="display:grid;grid-template-columns:1.2fr .9fr .9fr;gap:6px">
+              <label class="calc-fld">${escHtml(cT('Principal', 'Montant', 'Capital'))}<input type="number" step="any" class="calc-loan-amt" value="10000"></label>
+              <label class="calc-fld">${escHtml(cT('Rate %/yr', 'Taux %/an', 'Interés %'))}<input type="number" step="any" class="calc-loan-rate" value="4.5"></label>
+              <label class="calc-fld">${escHtml(cT('Months', 'Mois', 'Meses'))}<input type="number" min="1" max="600" class="calc-loan-mo" value="36"></label>
+            </div>
+            <div class="calc-res-grid">
+              <div class="calc-res-box accent"><span>${escHtml(cT('Monthly payment', 'Mensualité', 'Cuota mensual'))}</span><strong class="calc-loan-pmt">297,47</strong></div>
+              <div class="calc-res-box"><span>${escHtml(cT('Total interest', 'Intérêts totaux', 'Intereses'))}</span><strong class="calc-loan-int">708,88</strong></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Slide-over History Drawer -->
+      <div class="calc-hist-drawer">
+        <div class="calc-hist-head">
+          <span>🕘 ${escHtml(cT('History', 'Historique', 'Historial'))}</span>
+          <div style="display:flex;gap:5px">
+            <button type="button" class="cmd-btn danger-txt calc-hist-clear" style="padding:2px 7px;font-size:.71rem">🗑️ ${escHtml(cT('Clear', 'Vider', 'Limpiar'))}</button>
+            <button type="button" class="cmd-btn calc-hist-close" style="padding:2px 7px;font-size:.71rem">✖</button>
+          </div>
+        </div>
+        <div class="calc-hist-list"></div>
+      </div>
+    </div>
+  `;
+
+  const wrap = meta.bodyEl.querySelector('.calc-wrap');
+  const exprEl = wrap.querySelector('.calc-expr');
+  const valEl = wrap.querySelector('.calc-val');
+  const memPill = wrap.querySelector('.calc-mem-pill');
+  const angPill = wrap.querySelector('.calc-ang-pill');
+  const copyBtn = wrap.querySelector('.calc-copy-btn');
+  const histDrawer = wrap.querySelector('.calc-hist-drawer');
+  const histList = wrap.querySelector('.calc-hist-list');
+  const histToggle = wrap.querySelector('.calc-hist-toggle');
+
+  let mode = 'std'; // 'std' | 'sci' | 'conv' | 'fin'
+  let angleDeg = true;
+  let secondFn = false;
+  let exprTokens = []; // array of strings for multi-term / parentheses expressions
   let current = '0';
-  let prev = null;
-  let operator = null;
   let resetNext = false;
+  let lastEvalExpr = '';
+  let memoryVal = (() => {
+    const raw = localStorage.getItem(memKey);
+    const n = raw !== null ? parseFloat(raw) : NaN;
+    return Number.isFinite(n) ? n : null;
+  })();
+  let historyArr = (() => {
+    try { return JSON.parse(localStorage.getItem(histKey) || '[]') || []; } catch (_) { return []; }
+  })();
 
+  const fmtDisplay = (rawStr) => {
+    if (rawStr === 'Error' || rawStr === 'NaN' || rawStr === 'Infinity' || rawStr === '-Infinity') return 'Error';
+    const str = String(rawStr);
+    if (str.includes('e') || str.includes('E')) return str.replace('.', ',');
+    const neg = str.startsWith('-');
+    const body = neg ? str.slice(1) : str;
+    const [intPart, decPart] = body.split(',');
+    const grouped = (intPart || '0').replace(/\B(?=(\d{3})+(?!\d))/g, '\u202F');
+    return (neg ? '−' : '') + grouped + (decPart !== undefined ? ',' + decPart : '');
+  };
   const fmtNum = (n) => {
-    if (!isFinite(n)) return 'Error';
-    const rounded = Math.round(n * 1e10) / 1e10;
+    if (!Number.isFinite(n)) return 'Error';
+    if (Math.abs(n) !== 0 && (Math.abs(n) >= 1e13 || Math.abs(n) < 1e-9)) {
+      return n.toExponential(6).replace(/\.?0+e/, 'e').replace('.', ',');
+    }
+    const rounded = Math.round(n * 1e11) / 1e11;
     return String(rounded).replace('.', ',');
   };
-  const parseNum = (s) => parseFloat(String(s).replace(',', '.')) || 0;
-
-  const refreshDisplay = () => {
-    valEl.textContent = current;
-    const opSym = { '+': '+', '-': '−', '*': '×', '/': '÷' }[operator] || '';
-    exprEl.textContent = (prev !== null && operator) ? `${fmtNum(prev)} ${opSym}` : '';
+  const parseNum = (s) => {
+    const v = parseFloat(String(s).replace(/\u202F|\s/g, '').replace('−', '-').replace(',', '.'));
+    return Number.isFinite(v) ? v : 0;
   };
+  const opSym = (op) => ({ '+': '+', '-': '−', '*': '×', '/': '÷', '^': '^', 'mod': 'mod' }[op] || op);
 
-  const compute = (a, b, op) => {
-    if (op === '+') return a + b;
-    if (op === '-') return a - b;
-    if (op === '*') return a * b;
-    if (op === '/') return b === 0 ? NaN : a / b;
-    return b;
-  };
+  function saveHistory() {
+    try { localStorage.setItem(histKey, JSON.stringify(historyArr.slice(0, 30))); } catch (_) {}
+  }
+  function pushCalcHistory(exprTxt, resStr) {
+    if (!exprTxt || resStr === 'Error') return;
+    historyArr.unshift({ expr: exprTxt, res: resStr });
+    if (historyArr.length > 30) historyArr.length = 30;
+    saveHistory();
+    renderHistory();
+  }
+  function renderHistory() {
+    if (!historyArr.length) {
+      histList.innerHTML = `<div style="text-align:center;color:var(--win-muted);font-size:.77rem;padding:24px 8px">${escHtml(cT('No calculations yet.', 'Aucun calcul enregistré.', 'Sin historial aún.'))}</div>`;
+      return;
+    }
+    histList.innerHTML = historyArr.map((it, idx) => `
+      <button type="button" class="calc-hist-item" data-hi="${idx}">
+        <small>${escHtml(it.expr)}</small>
+        <strong>${escHtml(fmtDisplay(it.res))}</strong>
+      </button>`).join('');
+    histList.querySelectorAll('.calc-hist-item').forEach(btn => {
+      btn.onclick = () => {
+        const it = historyArr[parseInt(btn.dataset.hi, 10)];
+        if (!it) return;
+        current = it.res;
+        resetNext = true;
+        histDrawer.classList.remove('open');
+        histToggle.classList.remove('active');
+        refreshDisplay();
+      };
+    });
+  }
+  renderHistory();
+
+  function syncMemoryUI() {
+    const has = memoryVal !== null;
+    memPill.style.display = has ? '' : 'none';
+    if (has) memPill.textContent = `M ${fmtDisplay(fmtNum(memoryVal))}`;
+    wrap.querySelector('[data-m="mc"]').disabled = !has;
+    wrap.querySelector('[data-m="mr"]').disabled = !has;
+    wrap.querySelector('[data-m="mr"]').classList.toggle('has-mem', has);
+  }
+  syncMemoryUI();
+
+  function refreshDisplay(customExpr = null) {
+    const pretty = fmtDisplay(current);
+    valEl.textContent = pretty;
+    valEl.classList.remove('sz-md', 'sz-sm');
+    if (pretty.length > 16) valEl.classList.add('sz-sm');
+    else if (pretty.length > 11) valEl.classList.add('sz-md');
+    if (customExpr !== null) {
+      exprEl.textContent = customExpr;
+    } else if (exprTokens.length) {
+      exprEl.textContent = exprTokens.map(tk => opSym(tk)).join(' ');
+    } else {
+      exprEl.textContent = lastEvalExpr;
+    }
+  }
+
+  function copyCurrentVal() {
+    const clean = current.replace(',', '.');
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(clean).then(() => {
+        copyBtn.textContent = '✓';
+        setTimeout(() => { copyBtn.textContent = '📋'; }, 1000);
+        showToast(cT('Result copied!', 'Résultat copié !', '¡Resultado copiado!'), 'ok');
+      }).catch(() => {});
+    }
+  }
+  copyBtn.onclick = copyCurrentVal;
+  valEl.onclick = copyCurrentVal;
+
+  function factorial(n) {
+    if (n < 0 || !Number.isInteger(n) || n > 170) return NaN;
+    let r = 1;
+    for (let i = 2; i <= n; i++) r *= i;
+    return r;
+  }
+
+  function applyUnary(fnKey) {
+    const v = parseNum(current);
+    const toRad = (x) => angleDeg ? (x * Math.PI / 180) : x;
+    const fromRad = (x) => angleDeg ? (x * 180 / Math.PI) : x;
+    let res = NaN;
+    let label = '';
+    switch (fnKey) {
+      case 'inv': res = v === 0 ? NaN : 1 / v; label = `1/(${fmtNum(v)})`; break;
+      case 'sqr': res = v * v; label = `(${fmtNum(v)})²`; break;
+      case 'cube': res = v * v * v; label = `(${fmtNum(v)})³`; break;
+      case 'sqrt': res = v < 0 ? NaN : Math.sqrt(v); label = `√(${fmtNum(v)})`; break;
+      case 'cbrt': res = Math.cbrt(v); label = `∛(${fmtNum(v)})`; break;
+      case 'abs': res = Math.abs(v); label = `|${fmtNum(v)}|`; break;
+      case 'fact': res = factorial(v); label = `${fmtNum(v)}!`; break;
+      case 'sin': res = Math.sin(toRad(v)); label = `sin(${fmtNum(v)})`; break;
+      case 'cos': res = Math.cos(toRad(v)); label = `cos(${fmtNum(v)})`; break;
+      case 'tan': res = Math.tan(toRad(v)); label = `tan(${fmtNum(v)})`; break;
+      case 'asin': res = fromRad(Math.asin(v)); label = `asin(${fmtNum(v)})`; break;
+      case 'acos': res = fromRad(Math.acos(v)); label = `acos(${fmtNum(v)})`; break;
+      case 'atan': res = fromRad(Math.atan(v)); label = `atan(${fmtNum(v)})`; break;
+      case 'ln': res = v <= 0 ? NaN : Math.log(v); label = `ln(${fmtNum(v)})`; break;
+      case 'log': res = v <= 0 ? NaN : Math.log10(v); label = `log(${fmtNum(v)})`; break;
+      case 'exp': res = Math.exp(v); label = `e^(${fmtNum(v)})`; break;
+      case 'pow10': res = Math.pow(10, v); label = `10^(${fmtNum(v)})`; break;
+      default: return;
+    }
+    current = fmtNum(res);
+    lastEvalExpr = `${label} =`;
+    resetNext = true;
+    refreshDisplay(lastEvalExpr);
+  }
 
   const handleKey = (k) => {
+    if (mode === 'conv' || mode === 'fin') return;
+    if (k === 'copy') { copyCurrentVal(); return; }
+    if (k === '2nd') {
+      secondFn = !secondFn;
+      wrap.querySelector('.calc-2nd-btn').classList.toggle('active', secondFn);
+      const lbls = {
+        sin: ['sin', 'sin⁻¹'], cos: ['cos', 'cos⁻¹'], tan: ['tan', 'tan⁻¹'],
+        ln: ['ln', 'eˣ'], log: ['log', '10ˣ'], sqr: ['x²', 'x³'], sqrt: ['√x', '∛x']
+      };
+      wrap.querySelectorAll('.calc-trig').forEach(btn => {
+        const base = btn.dataset.k;
+        if (lbls[base]) btn.textContent = secondFn ? lbls[base][1] : lbls[base][0];
+      });
+      return;
+    }
+    if (k === 'deg') {
+      angleDeg = !angleDeg;
+      const txt = angleDeg ? 'DEG' : 'RAD';
+      wrap.querySelector('.calc-ang-btn').textContent = txt;
+      angPill.textContent = txt;
+      return;
+    }
+    if (k === 'pi') { current = fmtNum(Math.PI); resetNext = true; lastEvalExpr = ''; refreshDisplay(); return; }
+    if (k === 'e') { current = fmtNum(Math.E); resetNext = true; lastEvalExpr = ''; refreshDisplay(); return; }
+
     if (/^[0-9]$/.test(k)) {
       if (resetNext || current === '0' || current === 'Error') {
-        current = k;
-        resetNext = false;
-      } else if (current.length < 16) {
+        current = k; resetNext = false; lastEvalExpr = '';
+      } else if (current.replace('-', '').length < 16) {
         current += k;
       }
     } else if (k === '.' || k === ',') {
       if (resetNext || current === 'Error') {
-        current = '0,';
-        resetNext = false;
+        current = '0,'; resetNext = false; lastEvalExpr = '';
       } else if (!current.includes(',')) {
         current += ',';
       }
     } else if (k === 'c') {
-      current = '0';
-      prev = null;
-      operator = null;
-      resetNext = false;
+      current = '0'; exprTokens = []; lastEvalExpr = ''; resetNext = false;
     } else if (k === 'ce') {
-      current = '0';
-      resetNext = false;
+      current = '0'; resetNext = false;
     } else if (k === 'bs') {
       if (resetNext || current === 'Error') {
         current = '0';
@@ -1838,49 +2275,318 @@ function openCalculatorWindow() {
       }
     } else if (k === 'pct') {
       const v = parseNum(current);
-      current = fmtNum(prev !== null ? (prev * v / 100) : (v / 100));
-      resetNext = true;
-    } else if (k === 'inv') {
-      const v = parseNum(current);
-      current = v === 0 ? 'Error' : fmtNum(1 / v);
-      resetNext = true;
-    } else if (k === 'sqr') {
-      const v = parseNum(current);
-      current = fmtNum(v * v);
-      resetNext = true;
-    } else if (k === 'sqrt') {
-      const v = parseNum(current);
-      current = v < 0 ? 'Error' : fmtNum(Math.sqrt(v));
-      resetNext = true;
-    } else if (['+', '-', '*', '/'].includes(k)) {
-      const v = parseNum(current);
-      if (prev !== null && operator && !resetNext) {
-        prev = compute(prev, v, operator);
-        current = fmtNum(prev);
-      } else {
-        prev = v;
+      // Classic percentage: if adding/subtracting after a number, compute % of previous base
+      let base = null;
+      if (exprTokens.length >= 2 && ['+', '-'].includes(exprTokens[exprTokens.length - 1])) {
+        base = _calcSafeEval(exprTokens.slice(0, -1).join(' '));
       }
-      operator = k;
+      current = fmtNum(base !== null && Number.isFinite(base) ? (base * v / 100) : (v / 100));
+      resetNext = true;
+    } else if (k === '(') {
+      if (exprTokens.length && !['+', '-', '*', '/', '^', 'mod', '('].includes(exprTokens[exprTokens.length - 1])) {
+        exprTokens.push('*');
+      }
+      exprTokens.push('(');
+      resetNext = true;
+    } else if (k === ')') {
+      const openCnt = exprTokens.filter(x => x === '(').length;
+      const closeCnt = exprTokens.filter(x => x === ')').length;
+      if (openCnt > closeCnt) {
+        if (!resetNext || exprTokens[exprTokens.length - 1] !== ')') exprTokens.push(current);
+        exprTokens.push(')');
+        resetNext = true;
+      }
+    } else if (['+', '-', '*', '/', '^', 'mod'].includes(k)) {
+      const lastTok = exprTokens[exprTokens.length - 1];
+      if (resetNext && ['+', '-', '*', '/', '^', 'mod'].includes(lastTok)) {
+        exprTokens[exprTokens.length - 1] = k;
+      } else {
+        if (lastTok !== ')') exprTokens.push(current);
+        // Live partial evaluation when no unclosed parentheses in standard mode
+        const openCnt = exprTokens.filter(x => x === '(').length;
+        const closeCnt = exprTokens.filter(x => x === ')').length;
+        if (openCnt === closeCnt) {
+          const partial = _calcSafeEval(exprTokens.join(' '));
+          if (Number.isFinite(partial)) current = fmtNum(partial);
+        }
+        exprTokens.push(k);
+      }
+      lastEvalExpr = '';
       resetNext = true;
     } else if (k === '=') {
-      if (prev !== null && operator) {
-        const v = parseNum(current);
-        const res = compute(prev, v, operator);
-        exprEl.textContent = `${fmtNum(prev)} ${({ '+': '+', '-': '−', '*': '×', '/': '÷' }[operator])} ${fmtNum(v)} =`;
-        valEl.textContent = fmtNum(res);
+      if (exprTokens.length) {
+        const finalTokens = exprTokens.slice();
+        const lastTok = finalTokens[finalTokens.length - 1];
+        if (lastTok !== ')') finalTokens.push(current);
+        let openCnt = finalTokens.filter(x => x === '(').length;
+        let closeCnt = finalTokens.filter(x => x === ')').length;
+        while (openCnt > closeCnt) { finalTokens.push(')'); closeCnt++; }
+        const fullExpr = finalTokens.join(' ');
+        const prettyExpr = finalTokens.map(tk => opSym(tk)).join(' ') + ' =';
+        const res = _calcSafeEval(fullExpr);
         current = fmtNum(res);
-        prev = null;
-        operator = null;
+        exprTokens = [];
+        lastEvalExpr = prettyExpr;
         resetNext = true;
+        pushCalcHistory(prettyExpr, current);
+        refreshDisplay(prettyExpr);
         return;
       }
+    } else if (['inv', 'sqr', 'cube', 'sqrt', 'cbrt', 'abs', 'fact', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'ln', 'log', 'exp', 'pow10'].includes(k)) {
+      applyUnary(k);
+      return;
     }
     refreshDisplay();
   };
 
-  meta.bodyEl.querySelectorAll('.calc-btn').forEach(btn => {
-    btn.addEventListener('click', () => handleKey(btn.dataset.k));
+  // Wire buttons
+  wrap.querySelectorAll('.calc-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const k = (secondFn && btn.dataset.alt) ? btn.dataset.alt : btn.dataset.k;
+      handleKey(k);
+    });
   });
+
+  // Memory buttons
+  wrap.querySelectorAll('.calc-mbtn').forEach(btn => {
+    btn.onclick = () => {
+      const m = btn.dataset.m;
+      const v = parseNum(current);
+      if (m === 'mc') { memoryVal = null; localStorage.removeItem(memKey); }
+      else if (m === 'mr' && memoryVal !== null) { current = fmtNum(memoryVal); resetNext = true; refreshDisplay(); }
+      else if (m === 'ms') { memoryVal = v; localStorage.setItem(memKey, String(memoryVal)); resetNext = true; }
+      else if (m === 'm+') { memoryVal = (memoryVal || 0) + v; localStorage.setItem(memKey, String(memoryVal)); resetNext = true; }
+      else if (m === 'm-') { memoryVal = (memoryVal || 0) - v; localStorage.setItem(memKey, String(memoryVal)); resetNext = true; }
+      syncMemoryUI();
+    };
+  });
+
+  // History drawer toggles
+  histToggle.onclick = () => {
+    const open = histDrawer.classList.toggle('open');
+    histToggle.classList.toggle('active', open);
+    if (open) renderHistory();
+  };
+  wrap.querySelector('.calc-hist-close').onclick = () => {
+    histDrawer.classList.remove('open');
+    histToggle.classList.remove('active');
+  };
+  wrap.querySelector('.calc-hist-clear').onclick = () => {
+    historyArr = [];
+    saveHistory();
+    renderHistory();
+  };
+
+  // Mode Switcher
+  function setCalcMode(m) {
+    mode = m;
+    wrap.querySelectorAll('.calc-mode-btn').forEach(b => b.classList.toggle('active', b.dataset.cmode === m));
+    const isCalc = (m === 'std' || m === 'sci');
+    wrap.classList.toggle('is-sci', m === 'sci');
+    angPill.style.display = m === 'sci' ? '' : 'none';
+    histToggle.style.display = isCalc ? '' : 'none';
+    if (!isCalc) { histDrawer.classList.remove('open'); histToggle.classList.remove('active'); }
+    wrap.querySelectorAll('.calc-pane').forEach(p => {
+      const target = isCalc ? 'calc' : m;
+      p.classList.toggle('active', p.dataset.cpane === target);
+    });
+  }
+  wrap.querySelectorAll('.calc-mode-btn').forEach(btn => {
+    btn.onclick = () => setCalcMode(btn.dataset.cmode);
+  });
+
+  // ── PANE 2: 8-Category Unit Converter ──
+  const CONV_CATS = {
+    data: {
+      lbl: cT('Data', 'Stockage', 'Datos'),
+      units: [
+        { k: 'B', l: 'Bytes (B)', f: 1 },
+        { k: 'KB', l: 'KB (10³)', f: 1e3 },
+        { k: 'MB', l: 'MB (10⁶)', f: 1e6 },
+        { k: 'GB', l: 'GB (10⁹)', f: 1e9 },
+        { k: 'TB', l: 'TB (10¹²)', f: 1e12 },
+        { k: 'KiB', l: 'KiB (2¹⁰)', f: 1024 },
+        { k: 'MiB', l: 'MiB (2²⁰)', f: 1048576 },
+        { k: 'GiB', l: 'GiB (2³⁰)', f: 1073741824 },
+      ],
+      defFrom: 'GB', defTo: 'MB'
+    },
+    length: {
+      lbl: cT('Length', 'Longueur', 'Longitud'),
+      units: [
+        { k: 'mm', l: 'mm', f: 0.001 }, { k: 'cm', l: 'cm', f: 0.01 }, { k: 'm', l: 'm', f: 1 }, { k: 'km', l: 'km', f: 1000 },
+        { k: 'in', l: 'pouce (in)', f: 0.0254 }, { k: 'ft', l: 'pied (ft)', f: 0.3048 }, { k: 'yd', l: 'yard', f: 0.9144 }, { k: 'mi', l: 'mile', f: 1609.344 }
+      ],
+      defFrom: 'm', defTo: 'cm'
+    },
+    mass: {
+      lbl: cT('Weight', 'Poids', 'Peso'),
+      units: [
+        { k: 'mg', l: 'mg', f: 1e-6 }, { k: 'g', l: 'g', f: 0.001 }, { k: 'kg', l: 'kg', f: 1 },
+        { k: 't', l: 'tonne', f: 1000 }, { k: 'oz', l: 'oz', f: 0.028349523 }, { k: 'lb', l: 'lb', f: 0.45359237 }
+      ],
+      defFrom: 'kg', defTo: 'lb'
+    },
+    temp: {
+      lbl: cT('Temp.', 'Temp.', 'Temp.'),
+      units: [{ k: 'C', l: '°C' }, { k: 'F', l: '°F' }, { k: 'K', l: 'Kelvin (K)' }],
+      defFrom: 'C', defTo: 'F',
+      custom: (v, from, to) => {
+        let c = from === 'C' ? v : (from === 'F' ? (v - 32) * 5 / 9 : v - 273.15);
+        return to === 'C' ? c : (to === 'F' ? c * 9 / 5 + 32 : c + 273.15);
+      }
+    },
+    area: {
+      lbl: cT('Area', 'Surface', 'Área'),
+      units: [
+        { k: 'cm2', l: 'cm²', f: 1e-4 }, { k: 'm2', l: 'm²', f: 1 }, { k: 'ha', l: 'hectare', f: 1e4 },
+        { k: 'km2', l: 'km²', f: 1e6 }, { k: 'ft2', l: 'ft²', f: 0.09290304 }
+      ],
+      defFrom: 'm2', defTo: 'ft2'
+    },
+    vol: {
+      lbl: cT('Volume', 'Volume', 'Volumen'),
+      units: [
+        { k: 'mL', l: 'mL', f: 0.001 }, { k: 'cL', l: 'cL', f: 0.01 }, { k: 'L', l: 'Litre (L)', f: 1 },
+        { k: 'm3', l: 'm³', f: 1000 }, { k: 'gal', l: 'Gallon US', f: 3.785411784 }
+      ],
+      defFrom: 'L', defTo: 'mL'
+    },
+    speed: {
+      lbl: cT('Speed', 'Vitesse', 'Veloc.'),
+      units: [
+        { k: 'ms', l: 'm/s', f: 1 }, { k: 'kmh', l: 'km/h', f: 1 / 3.6 },
+        { k: 'mph', l: 'mph', f: 0.44704 }, { k: 'kn', l: 'nœud (kn)', f: 0.514444 }
+      ],
+      defFrom: 'kmh', defTo: 'mph'
+    },
+    time: {
+      lbl: cT('Time', 'Temps', 'Tiempo'),
+      units: [
+        { k: 'ms', l: 'ms', f: 0.001 }, { k: 's', l: 'sec', f: 1 }, { k: 'min', l: 'min', f: 60 },
+        { k: 'h', l: 'heure', f: 3600 }, { k: 'd', l: 'jour', f: 86400 }
+      ],
+      defFrom: 'h', defTo: 'min'
+    }
+  };
+
+  let activeConvCat = 'data';
+  const convCatsEl = wrap.querySelector('.calc-conv-cats');
+  const convInp = wrap.querySelector('.calc-conv-inp');
+  const convFromSel = wrap.querySelector('.calc-conv-from');
+  const convToSel = wrap.querySelector('.calc-conv-to');
+  const convResEl = wrap.querySelector('.calc-conv-res');
+  const convAllEl = wrap.querySelector('.calc-conv-all');
+
+  function convertVal(catKey, val, fk, tk) {
+    const cat = CONV_CATS[catKey];
+    if (!cat || !Number.isFinite(val)) return NaN;
+    if (cat.custom) return cat.custom(val, fk, tk);
+    const fu = cat.units.find(u => u.k === fk);
+    const tu = cat.units.find(u => u.k === tk);
+    if (!fu || !tu) return NaN;
+    return (val * fu.f) / tu.f;
+  }
+
+  function updateConverter() {
+    const cat = CONV_CATS[activeConvCat];
+    const v = parseFloat(convInp.value);
+    const fk = convFromSel.value;
+    const tk = convToSel.value;
+    const out = convertVal(activeConvCat, Number.isFinite(v) ? v : 0, fk, tk);
+    convResEl.textContent = fmtDisplay(fmtNum(out));
+    convAllEl.innerHTML = cat.units.map(u => {
+      const r = convertVal(activeConvCat, Number.isFinite(v) ? v : 0, fk, u.k);
+      return `<div class="calc-res-box"><span>${escHtml(u.l)}</span><strong>${escHtml(fmtDisplay(fmtNum(r)))}</strong></div>`;
+    }).join('');
+  }
+
+  function selectConvCat(catKey) {
+    activeConvCat = catKey;
+    const cat = CONV_CATS[catKey];
+    convCatsEl.querySelectorAll('.calc-cat-pill').forEach(p => p.classList.toggle('active', p.dataset.cc === catKey));
+    const opts = cat.units.map(u => `<option value="${escHtml(u.k)}">${escHtml(u.l)}</option>`).join('');
+    convFromSel.innerHTML = opts;
+    convToSel.innerHTML = opts;
+    convFromSel.value = cat.defFrom;
+    convToSel.value = cat.defTo;
+    updateConverter();
+  }
+
+  convCatsEl.innerHTML = Object.entries(CONV_CATS).map(([k, v]) =>
+    `<button type="button" class="calc-cat-pill" data-cc="${k}">${escHtml(v.lbl)}</button>`
+  ).join('');
+  convCatsEl.querySelectorAll('.calc-cat-pill').forEach(btn => { btn.onclick = () => selectConvCat(btn.dataset.cc); });
+  convInp.oninput = updateConverter;
+  convFromSel.onchange = updateConverter;
+  convToSel.onchange = updateConverter;
+  wrap.querySelector('.calc-conv-swap').onclick = () => {
+    const a = convFromSel.value;
+    convFromSel.value = convToSel.value;
+    convToSel.value = a;
+    updateConverter();
+  };
+  wrap.querySelector('.calc-conv-out').onclick = () => {
+    const raw = convResEl.textContent.replace(/\u202F|\s/g, '').replace('−', '-').replace(',', '.');
+    if (navigator.clipboard) navigator.clipboard.writeText(raw).then(() => showToast(cT('Copied!', 'Copié !', '¡Copiado!'), 'ok'));
+  };
+  selectConvCat('data');
+
+  // ── PANE 3: Finance (VAT / Discount / Loan) ──
+  const fmtMoney = (n) => Number.isFinite(n) ? fmtDisplay(n.toFixed(2).replace('.', ',')) : '—';
+  function updateFinance() {
+    const amt = parseFloat(wrap.querySelector('.calc-vat-amt').value) || 0;
+    const rate = parseFloat(wrap.querySelector('.calc-vat-rate').value) || 0;
+    const ttc = amt * (1 + rate / 100);
+    const tax = ttc - amt;
+    const ht = rate > -100 ? amt / (1 + rate / 100) : 0;
+    const inc = amt - ht;
+    wrap.querySelector('.calc-vat-ttc').textContent = fmtMoney(ttc);
+    wrap.querySelector('.calc-vat-tax').textContent = fmtMoney(tax);
+    wrap.querySelector('.calc-vat-ht').textContent = fmtMoney(ht);
+    wrap.querySelector('.calc-vat-inc').textContent = fmtMoney(inc);
+
+    const dp = parseFloat(wrap.querySelector('.calc-disc-price').value) || 0;
+    const pct = parseFloat(wrap.querySelector('.calc-disc-pct').value) || 0;
+    const save = dp * (pct / 100);
+    wrap.querySelector('.calc-disc-final').textContent = fmtMoney(dp - save);
+    wrap.querySelector('.calc-disc-save').textContent = fmtMoney(save);
+
+    const P = Math.max(0, parseFloat(wrap.querySelector('.calc-loan-amt').value) || 0);
+    const yr = Math.max(0, parseFloat(wrap.querySelector('.calc-loan-rate').value) || 0);
+    const n = Math.max(1, parseInt(wrap.querySelector('.calc-loan-mo').value, 10) || 1);
+    const r = yr / 100 / 12;
+    const pmt = r === 0 ? (P / n) : (P * (r * Math.pow(1 + r, n)) / (Math.pow(1 + r, n) - 1));
+    const totInt = Math.max(0, pmt * n - P);
+    wrap.querySelector('.calc-loan-pmt').textContent = fmtMoney(pmt);
+    wrap.querySelector('.calc-loan-int').textContent = fmtMoney(totInt);
+  }
+  wrap.querySelectorAll('.calc-vat-amt, .calc-vat-rate, .calc-disc-price, .calc-disc-pct, .calc-loan-amt, .calc-loan-rate, .calc-loan-mo').forEach(el => {
+    el.addEventListener('input', updateFinance);
+  });
+  wrap.querySelectorAll('.calc-vat-pre').forEach(btn => {
+    btn.onclick = () => {
+      wrap.querySelector('.calc-vat-rate').value = btn.dataset.r;
+      updateFinance();
+    };
+  });
+  updateFinance();
+
+  // Paste number support (Ctrl+V)
+  const onPaste = (e) => {
+    if (focusedWindowId !== meta.id || (mode !== 'std' && mode !== 'sci')) return;
+    const txt = (e.clipboardData || window.clipboardData)?.getData('text') || '';
+    const v = parseNum(txt);
+    if (txt.trim() && Number.isFinite(v)) {
+      e.preventDefault();
+      current = fmtNum(v);
+      resetNext = false;
+      refreshDisplay();
+    }
+  };
+  window.addEventListener('paste', onPaste);
+  meta.cleanups.push(() => window.removeEventListener('paste', onPaste));
+
   meta.calcHandler = handleKey;
   return meta;
 }
@@ -3848,7 +4554,9 @@ document.addEventListener('keydown', (e) => {
     const activeWin = windowsRegistry.get(focusedWindowId);
     if (activeWin.type === 'calculator' && !activeWin.el.classList.contains('minimized') && activeWin.calcHandler) {
       const k = e.key;
-      if (/^[0-9+\-*/.,]$/.test(k)) { e.preventDefault(); activeWin.calcHandler(k); return; }
+      if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'c') { e.preventDefault(); activeWin.calcHandler('copy'); return; }
+      if (/^[0-9+\-*/.,^()]$/.test(k)) { e.preventDefault(); activeWin.calcHandler(k); return; }
+      if (k === '%') { e.preventDefault(); activeWin.calcHandler('pct'); return; }
       if (k === 'Enter' || k === '=') { e.preventDefault(); activeWin.calcHandler('='); return; }
       if (k === 'Backspace') { e.preventDefault(); activeWin.calcHandler('bs'); return; }
       if (k === 'Escape') { e.preventDefault(); activeWin.calcHandler('c'); return; }
