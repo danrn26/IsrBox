@@ -1447,7 +1447,7 @@ def api_files_list(conn, username, share_key, rel_path):
     if share_key not in roots:
         share_key = "home"
     info = roots[share_key]
-    base_real = os.path.realpath(info["path"])
+    base_real = os.path.realpath(info["base"])
     clean_rel = (rel_path or "").strip().strip("/").replace("\\", "/")
     if clean_rel and (".." in clean_rel.split("/") or "\x00" in clean_rel):
         raise RuntimeError("Invalid relative path.")
