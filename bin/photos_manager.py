@@ -78,10 +78,87 @@ def save_library(username, lib):
     _atomic_write_json(p, lib)
 
 
+CACHE_META_VER = 2
+
+
+def _clean_exif_str(val):
+    if val is None:
+        return ""
+    if isinstance(val, bytes):
+        try:
+            val = val.decode("utf-8", errors="replace")
+        except Exception:
+            return ""
+    return str(val).replace("\x00", "").strip()
+
+
+def _ratio_to_float(v):
+    try:
+        if isinstance(v, tuple) and len(v) == 2:
+            num, den = float(v[0]), float(v[1])
+            return num / den if den else 0.0
+        return float(v)
+    except Exception:
+        return None
+
+
+def _dms_to_deg(dms, ref):
+    try:
+        if not isinstance(dms, (tuple, list)) or len(dms) < 3:
+            return None
+        d = _ratio_to_float(dms[0])
+        m = _ratio_to_float(dms[1])
+        s = _ratio_to_float(dms[2])
+        if d is None or m is None or s is None:
+            return None
+        deg = d + (m / 60.0) + (s / 3600.0)
+        r = _clean_exif_str(ref).upper()
+        if r in ("S", "W"):
+            deg = -abs(deg)
+        if not (-180.0 <= deg <= 180.0):
+            return None
+        return round(deg, 6)
+    except Exception:
+        return None
+
+
+def _parse_gps_ifd(gps):
+    if not isinstance(gps, dict) or not gps:
+        return None, None, None
+    lat = _dms_to_deg(gps.get(2), gps.get(1))
+    lon = _dms_to_deg(gps.get(4), gps.get(3))
+    if lat is None or lon is None or not (-90.0 <= lat <= 90.0):
+        return None, None, None
+    alt = None
+    alt_v = _ratio_to_float(gps.get(6))
+    if alt_v is not None:
+        alt_ref = gps.get(5, 0)
+        if isinstance(alt_ref, bytes):
+            alt_ref = alt_ref[0] if alt_ref else 0
+        alt = round(-abs(alt_v) if int(alt_ref or 0) == 1 else abs(alt_v), 1)
+    return lat, lon, alt
+
+
+def _format_aspect(w, h):
+    if not w or not h:
+        return ""
+    import math
+    g = math.gcd(int(w), int(h))
+    rw, rh = int(w) // g, int(h) // g
+    if rw <= 21 and rh <= 21:
+        return f"{rw}:{rh}"
+    ratio = w / float(h)
+    presets = [(16, 9), (4, 3), (3, 2), (1, 1), (5, 4), (21, 9), (9, 16), (3, 4), (2, 3)]
+    for pw, ph in presets:
+        if abs(ratio - (pw / ph)) < 0.04:
+            return f"{pw}:{ph}"
+    return f"{ratio:.2f}:1"
+
+
 def _format_exposure(val):
     try:
-        f = float(val)
-        if f <= 0:
+        f = _ratio_to_float(val)
+        if f is None or f <= 0:
             return ""
         if f < 1.0:
             denom = round(1.0 / f)
@@ -94,7 +171,7 @@ def _format_exposure(val):
 def _parse_exif_datetime(raw):
     if not raw:
         return None
-    s = str(raw).strip().replace("\x00", "")
+    s = _clean_exif_str(raw)
     m = re.match(r"^(\d{4})[:\-](\d{2})[:\-](\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?", s)
     if not m:
         return None
@@ -109,47 +186,169 @@ def _parse_exif_datetime(raw):
         return None
 
 
+def _load_geocode_cache():
+    try:
+        os.makedirs(PHOTOS_VAR_DIR, exist_ok=True)
+    except Exception:
+        return {}
+    return _load_json(os.path.join(PHOTOS_VAR_DIR, "geocode_cache.json"), {})
+
+
+def _save_geocode_cache(cache):
+    try:
+        os.makedirs(PHOTOS_VAR_DIR, exist_ok=True)
+        _atomic_write_json(os.path.join(PHOTOS_VAR_DIR, "geocode_cache.json"), cache)
+    except Exception:
+        pass
+
+
+def photos_reverse_geocode(lat, lon, lang="fr"):
+    """Resolve (lat, lon) to a human-readable locality via Nominatim with persistent ~1km disk cache."""
+    try:
+        lat_f = round(float(lat), 6)
+        lon_f = round(float(lon), 6)
+    except Exception:
+        raise RuntimeError("Invalid GPS coordinates.")
+    if not (-90.0 <= lat_f <= 90.0 and -180.0 <= lon_f <= 180.0):
+        raise RuntimeError("GPS coordinates out of range.")
+
+    lang_clean = "en" if lang == "en" else ("es" if lang == "es" else "fr")
+    ckey = f"{lat_f:.2f},{lon_f:.2f},{lang_clean}"
+    cache = _load_geocode_cache()
+    if ckey in cache and isinstance(cache[ckey], dict):
+        out = dict(cache[ckey])
+        out["ok"] = True
+        out["cached"] = True
+        out["lat"] = lat_f
+        out["lon"] = lon_f
+        return out
+
+    import urllib.request
+    import urllib.parse
+    url = (
+        "https://nominatim.openstreetmap.org/reverse?"
+        + urllib.parse.urlencode({
+            "format": "jsonv2",
+            "lat": f"{lat_f:.6f}",
+            "lon": f"{lon_f:.6f}",
+            "zoom": "14",
+            "addressdetails": "1",
+            "accept-language": lang_clean,
+        })
+    )
+    req = urllib.request.Request(url, headers={"User-Agent": "IsrBox-Photos/1.0 (self-hosted gallery)"})
+    try:
+        with urllib.request.urlopen(req, timeout=4.5) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        addr = data.get("address") or {}
+        city = (
+            addr.get("city") or addr.get("town") or addr.get("village")
+            or addr.get("municipality") or addr.get("suburb") or addr.get("county") or ""
+        )
+        region = addr.get("state") or addr.get("region") or ""
+        country = addr.get("country") or ""
+        parts = [x for x in (city, region if region != city else "", country) if x]
+        short_place = ", ".join(parts) if parts else str(data.get("display_name") or "").split(",")[0].strip()
+        entry = {
+            "place": short_place or f"{lat_f:.4f}, {lon_f:.4f}",
+            "city": city,
+            "region": region,
+            "country": country,
+            "country_code": str(addr.get("country_code") or "").upper(),
+            "full": str(data.get("display_name") or short_place)[:200],
+        }
+        cache[ckey] = entry
+        _save_geocode_cache(cache)
+        return {"ok": True, "cached": False, "lat": lat_f, "lon": lon_f, **entry}
+    except Exception:
+        return {
+            "ok": True,
+            "cached": False,
+            "offline": True,
+            "lat": lat_f,
+            "lon": lon_f,
+            "place": f"{lat_f:.4f}, {lon_f:.4f}",
+            "city": "",
+            "region": "",
+            "country": "",
+            "country_code": "",
+            "full": f"{lat_f:.6f}, {lon_f:.6f}",
+        }
+
+
 def _extract_image_meta(abs_path, mtime_sec):
+    ext = abs_path.rsplit(".", 1)[-1].lower() if "." in abs_path else ""
     meta = {
+        "v": CACHE_META_VER,
         "w": 0,
         "h": 0,
+        "mp": "",
+        "aspect": "",
+        "format": ext.upper(),
+        "color_mode": "",
+        "dpi": "",
         "date_taken": int(mtime_sec),
+        "date_source": "file",
         "camera": "",
+        "lens": "",
         "iso": "",
         "fnumber": "",
         "exposure": "",
+        "exp_bias": "",
         "focal": "",
+        "focal35": "",
+        "flash": "",
+        "white_balance": "",
+        "metering": "",
+        "exp_program": "",
+        "software": "",
+        "artist": "",
+        "copyright": "",
+        "description": "",
+        "gps_lat": None,
+        "gps_lon": None,
+        "gps_alt": None,
     }
-    ext = abs_path.rsplit(".", 1)[-1].lower() if "." in abs_path else ""
     if not HAS_PIL or ext == "svg":
         return meta
 
     try:
         with Image.open(abs_path) as im:
             w, h = im.size
+            meta["format"] = str(im.format or ext).upper()
+            meta["color_mode"] = str(im.mode or "")
+            dpi_v = im.info.get("dpi")
+            if isinstance(dpi_v, (tuple, list)) and len(dpi_v) >= 2:
+                try:
+                    dx, dy = round(float(dpi_v[0])), round(float(dpi_v[1]))
+                    if dx > 0 and dy > 0:
+                        meta["dpi"] = f"{dx} DPI" if dx == dy else f"{dx}×{dy} DPI"
+                except Exception:
+                    pass
+
             exif = None
             try:
                 exif = im.getexif()
             except Exception:
                 exif = None
 
-            orient = 1
             if exif:
                 orient = int(exif.get(274, 1) or 1)
                 if orient in (5, 6, 7, 8):
                     w, h = h, w
 
-                make = str(exif.get(271, "") or "").strip().replace("\x00", "")
-                model = str(exif.get(272, "") or "").strip().replace("\x00", "")
+                make = _clean_exif_str(exif.get(271))
+                model = _clean_exif_str(exif.get(272))
                 if model:
-                    if make and not model.lower().startswith(make.lower()):
-                        meta["camera"] = f"{make} {model}".strip()
-                    else:
-                        meta["camera"] = model
+                    meta["camera"] = f"{make} {model}".strip() if (make and not model.lower().startswith(make.lower())) else model
                 elif make:
                     meta["camera"] = make
 
-                # DateTimeOriginal (36867 in ExifIFD 34665) or top-level DateTime (306)
+                meta["software"] = _clean_exif_str(exif.get(305))[:80]
+                meta["artist"] = _clean_exif_str(exif.get(315))[:80]
+                meta["copyright"] = _clean_exif_str(exif.get(33432))[:100]
+                meta["description"] = _clean_exif_str(exif.get(270))[:140]
+
                 dt_ts = None
                 try:
                     sub = exif.get_ifd(34665) if hasattr(exif, "get_ifd") else {}
@@ -158,30 +357,74 @@ def _extract_image_meta(abs_path, mtime_sec):
                 if isinstance(sub, dict):
                     dt_ts = _parse_exif_datetime(sub.get(36867) or sub.get(36868))
                     iso_v = sub.get(34855)
+                    if isinstance(iso_v, (tuple, list)) and iso_v:
+                        iso_v = iso_v[0]
                     if iso_v:
                         meta["iso"] = f"ISO {iso_v}"
-                    fn_v = sub.get(33437)
-                    if fn_v:
-                        try:
-                            meta["fnumber"] = f"f/{float(fn_v):.1f}"
-                        except Exception:
-                            pass
+                    fn_v = _ratio_to_float(sub.get(33437))
+                    if fn_v and fn_v > 0:
+                        meta["fnumber"] = f"f/{fn_v:.1f}"
                     exp_v = sub.get(33434)
-                    if exp_v:
+                    if exp_v is not None:
                         meta["exposure"] = _format_exposure(exp_v)
-                    fl_v = sub.get(37386)
-                    if fl_v:
+                    ev_v = _ratio_to_float(sub.get(37380))
+                    if ev_v is not None:
+                        meta["exp_bias"] = f"{ev_v:+.1f} EV" if abs(ev_v) > 0.01 else "0 EV"
+                    fl_v = _ratio_to_float(sub.get(37386))
+                    if fl_v and fl_v > 0:
+                        meta["focal"] = f"{round(fl_v, 1):g}mm"
+                    fl35 = sub.get(41989)
+                    if fl35:
                         try:
-                            meta["focal"] = f"{round(float(fl_v))}mm"
+                            meta["focal35"] = f"{int(fl35)}mm eq."
                         except Exception:
                             pass
+                    lens_m = _clean_exif_str(sub.get(42036))
+                    lens_mk = _clean_exif_str(sub.get(42035))
+                    if lens_m:
+                        meta["lens"] = f"{lens_mk} {lens_m}".strip() if (lens_mk and not lens_m.lower().startswith(lens_mk.lower())) else lens_m
+                    flash_v = sub.get(37385)
+                    if flash_v is not None:
+                        try:
+                            meta["flash"] = "On" if (int(flash_v) & 1) else "Off"
+                        except Exception:
+                            pass
+                    wb_v = sub.get(41987)
+                    if wb_v is not None:
+                        try:
+                            meta["white_balance"] = "Manual" if int(wb_v) == 1 else "Auto"
+                        except Exception:
+                            pass
+                    met_map = {1: "Average", 2: "Center-weighted", 3: "Spot", 4: "Multi-spot", 5: "Multi-segment", 6: "Partial"}
+                    if sub.get(37383) in met_map:
+                        meta["metering"] = met_map[sub.get(37383)]
+                    prog_map = {1: "Manual", 2: "Auto", 3: "Aperture Priority", 4: "Shutter Priority", 5: "Creative", 6: "Action", 7: "Portrait", 8: "Landscape"}
+                    if sub.get(34850) in prog_map:
+                        meta["exp_program"] = prog_map[sub.get(34850)]
+
                 if dt_ts is None:
                     dt_ts = _parse_exif_datetime(exif.get(306))
                 if dt_ts is not None:
                     meta["date_taken"] = dt_ts
+                    meta["date_source"] = "exif"
+
+                # GPSInfo IFD (34853)
+                try:
+                    gps_ifd = exif.get_ifd(34853) if hasattr(exif, "get_ifd") else {}
+                except Exception:
+                    gps_ifd = {}
+                lat, lon, alt = _parse_gps_ifd(gps_ifd)
+                if lat is not None and lon is not None:
+                    meta["gps_lat"] = lat
+                    meta["gps_lon"] = lon
+                    meta["gps_alt"] = alt
 
             meta["w"] = int(w)
             meta["h"] = int(h)
+            if w > 0 and h > 0:
+                mp = (w * h) / 1_000_000.0
+                meta["mp"] = f"{mp:.1f} MP" if mp >= 0.1 else f"{w}×{h}"
+                meta["aspect"] = _format_aspect(w, h)
     except Exception:
         pass
     return meta
@@ -194,6 +437,7 @@ def photos_scan(username, roots, share_filter="", max_items=MAX_SCAN_ITEMS):
     """
     cache_path = os.path.join(_user_dir(username), "index_cache.json")
     cache = _load_json(cache_path, {})
+    geo_cache = _load_geocode_cache()
     cache_dirty = False
     seen_cache_keys = set()
 
@@ -246,7 +490,7 @@ def photos_scan(username, roots, share_filter="", max_items=MAX_SCAN_ITEMS):
                 seen_cache_keys.add(ckey)
 
                 meta = cache.get(ckey)
-                if not isinstance(meta, dict):
+                if not isinstance(meta, dict) or meta.get("v") != CACHE_META_VER:
                     meta = _extract_image_meta(abs_p, st.st_mtime)
                     cache[ckey] = meta
                     cache_dirty = True
@@ -256,6 +500,16 @@ def photos_scan(username, roots, share_filter="", max_items=MAX_SCAN_ITEMS):
                     ym = datetime.fromtimestamp(dt_ts, tz=timezone.utc).strftime("%Y-%m")
                 except Exception:
                     ym = "1970-01"
+
+                glat = meta.get("gps_lat")
+                glon = meta.get("gps_lon")
+                cached_place = ""
+                if glat is not None and glon is not None:
+                    for lg in ("fr", "en", "es"):
+                        gk = f"{float(glat):.2f},{float(glon):.2f},{lg}"
+                        if gk in geo_cache and isinstance(geo_cache[gk], dict):
+                            cached_place = geo_cache[gk].get("place") or ""
+                            break
 
                 photos.append({
                     "id": pid,
@@ -267,14 +521,35 @@ def photos_scan(username, roots, share_filter="", max_items=MAX_SCAN_ITEMS):
                     "size": int(st.st_size),
                     "mtime": int(st.st_mtime),
                     "date": dt_ts,
+                    "date_source": meta.get("date_source") or "file",
                     "ym": ym,
                     "w": int(meta.get("w") or 0),
                     "h": int(meta.get("h") or 0),
+                    "mp": meta.get("mp") or "",
+                    "aspect": meta.get("aspect") or "",
+                    "format": meta.get("format") or ext.upper(),
+                    "color_mode": meta.get("color_mode") or "",
+                    "dpi": meta.get("dpi") or "",
                     "camera": meta.get("camera") or "",
+                    "lens": meta.get("lens") or "",
                     "iso": meta.get("iso") or "",
                     "fnumber": meta.get("fnumber") or "",
                     "exposure": meta.get("exposure") or "",
+                    "exp_bias": meta.get("exp_bias") or "",
                     "focal": meta.get("focal") or "",
+                    "focal35": meta.get("focal35") or "",
+                    "flash": meta.get("flash") or "",
+                    "white_balance": meta.get("white_balance") or "",
+                    "metering": meta.get("metering") or "",
+                    "exp_program": meta.get("exp_program") or "",
+                    "software": meta.get("software") or "",
+                    "artist": meta.get("artist") or "",
+                    "copyright": meta.get("copyright") or "",
+                    "description": meta.get("description") or "",
+                    "gps_lat": glat,
+                    "gps_lon": glon,
+                    "gps_alt": meta.get("gps_alt"),
+                    "place": cached_place,
                     "fav": pid in fav_set,
                     "rating": int(ratings.get(pid, 0) or 0),
                     "tags": list(tags_map.get(pid, []) or []),
@@ -329,6 +604,7 @@ def photos_scan(username, roots, share_filter="", max_items=MAX_SCAN_ITEMS):
             "total_bytes": total_bytes,
             "fav_count": sum(1 for p in photos if p["fav"]),
             "rated_count": sum(1 for p in photos if p["rating"] >= 4),
+            "geo_count": sum(1 for p in photos if p["gps_lat"] is not None and p["gps_lon"] is not None),
             "truncated": len(photos) >= max_items,
         },
     }

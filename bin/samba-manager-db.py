@@ -4770,6 +4770,12 @@ def dispatch_command(argv, conn):
                     pass
             return json.dumps({"ok": True, "share": normalize_share_key(sh), "rel": dst_rel})
 
+        elif cmd == "--api-photos-geocode":
+            lat = argv[2]
+            lon = argv[3]
+            lang = argv[4] if len(argv) > 4 else "fr"
+            return json.dumps(phm.photos_reverse_geocode(lat, lon, lang=lang))
+
         raise RuntimeError(f"Unknown photos command: {cmd}")
     elif cmd == "--api-wg-user-config":
         return json.dumps(api_wg_user_config(conn, argv[2]))

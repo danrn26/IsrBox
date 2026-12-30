@@ -171,6 +171,13 @@ switch ($action) {
         [$rc, $out] = call_mgr(['--api-photos-organize', $curUser, $tok], 300);
         break;
 
+    case 'geocode':
+        $lat = (string)($_POST['lat'] ?? '');
+        $lon = (string)($_POST['lon'] ?? '');
+        $lang = (string)($_POST['lang'] ?? 'fr');
+        [$rc, $out] = call_mgr(['--api-photos-geocode', $lat, $lon, $lang], 15);
+        break;
+
     default:
         api_json(['ok' => false, 'error' => 'Unknown photos action.'], 400);
 }

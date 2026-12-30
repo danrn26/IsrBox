@@ -177,8 +177,8 @@
       albums: [],
       allTags: [],
       photos: [],
-      stats: { total_count: 0, total_bytes: 0, fav_count: 0, rated_count: 0 },
-      view: opts.share ? ('folder:' + opts.share + '::' + (opts.folder || '')) : 'all', // all | recent | fav | rated | duplicates | album:<id> | folder:<share>::<path>
+      stats: { total_count: 0, total_bytes: 0, fav_count: 0, rated_count: 0, geo_count: 0 },
+      view: opts.share ? ('folder:' + opts.share + '::' + (opts.folder || '')) : 'all', // all | recent | fav | rated | geo | duplicates | album:<id> | folder:<share>::<path>
       tagFilter: '',
       search: '',
       sort: 'date_desc', // date_desc | date_asc | name_asc | name_desc | size_desc | rating_desc
@@ -194,6 +194,20 @@
       lbInfoOpen: false,
       slideshowTimer: null,
     };
+    const geoMemCache = new Map();
+
+    function uiLang() {
+      return (typeof currentLang !== 'undefined' && currentLang) || localStorage.getItem('win_ui_lang') || 'fr';
+    }
+
+    function openInPhotoEditor(p) {
+      if (!p) return;
+      if (typeof openPhotoEditorWindow === 'function') {
+        openPhotoEditorWindow(p.share, p.rel, p.name);
+      } else {
+        notify(tr('Photo Editor is not available.', 'L’Éditeur Photo n’est pas disponible.', 'El Editor de Fotos no está disponible.'), 'err');
+      }
+    }
 
     meta.bodyEl.innerHTML = `
       <div class="ph-shell ph-sz-md">
@@ -205,6 +219,7 @@
               <button type="button" class="ph-nav-btn" data-view="recent"><span class="ph-nav-left"><span>🕒</span><span class="ph-nav-lbl">${tr('Recent (30d)', 'Récentes (30j)', 'Recientes')}</span></span><span class="ph-nav-cnt" data-cnt="recent">0</span></button>
               <button type="button" class="ph-nav-btn" data-view="fav"><span class="ph-nav-left"><span>❤️</span><span class="ph-nav-lbl">${tr('Favorites', 'Favoris', 'Favoritos')}</span></span><span class="ph-nav-cnt" data-cnt="fav">0</span></button>
               <button type="button" class="ph-nav-btn" data-view="rated"><span class="ph-nav-left"><span>⭐</span><span class="ph-nav-lbl">${tr('Top Rated', 'Mieux notées', 'Mejor valoradas')}</span></span><span class="ph-nav-cnt" data-cnt="rated">0</span></button>
+              <button type="button" class="ph-nav-btn" data-view="geo"><span class="ph-nav-left"><span>📍</span><span class="ph-nav-lbl">${tr('Geotagged', 'Géolocalisées', 'Con ubicación')}</span></span><span class="ph-nav-cnt" data-cnt="geo">0</span></button>
               <button type="button" class="ph-nav-btn" data-view="duplicates"><span class="ph-nav-left"><span>🔍</span><span class="ph-nav-lbl">${tr('Duplicates', 'Doublons', 'Duplicados')}</span></span><span class="ph-nav-cnt" data-cnt="dups">—</span></button>
             </div>
 
@@ -235,7 +250,7 @@
         <main class="ph-main">
           <div class="ph-topbar">
             <div class="ph-bar-grp">
-              <input type="search" class="ph-search" placeholder="🔍 ${tr('Search photos, tags, camera…', 'Rechercher photo, tag, appareil…', 'Buscar fotos, etiquetas…')}">
+              <input type="search" class="ph-search" placeholder="🔍 ${tr('Search name, place, camera, tag…', 'Rechercher nom, lieu, appareil, tag…', 'Buscar nombre, lugar, cámara…')}">
               <select class="ph-sel act-sort" title="${tr('Sort by', 'Trier par')}">
                 <option value="date_desc">📅 ${tr('Newest first', 'Plus récentes', 'Más recientes')}</option>
                 <option value="date_asc">📅 ${tr('Oldest first', 'Plus anciennes', 'Más antiguas')}</option>
@@ -268,6 +283,7 @@
 
           <div class="ph-selbar">
             <span class="ph-sel-cnt">0</span>
+            <button type="button" class="ph-btn sm ph-edit-cta act-sel-edit" style="display:none" title="${tr('Edit in Photo Editor', 'Modifier dans Éditeur Photo', 'Editar en Editor de Fotos')}">🎨 ${tr('Edit', 'Éditer', 'Editar')}</button>
             <button type="button" class="ph-btn sm act-sel-fav">❤️ ${tr('Favorite', 'Favori')}</button>
             <button type="button" class="ph-btn sm act-sel-alb">📚 ${tr('+ Album', '+ Album')}</button>
             <button type="button" class="ph-btn sm act-sel-rm-alb" style="display:none">➖ ${tr('Remove from Album', 'Retirer de l’album')}</button>
@@ -294,10 +310,10 @@
               <button type="button" class="ph-btn sm act-lb-rotl" title="${tr('Rotate Left', 'Pivoter à gauche')}">↺</button>
               <button type="button" class="ph-btn sm act-lb-rotr" title="${tr('Rotate Right (R)', 'Pivoter à droite (R)')}">↻</button>
               <button type="button" class="ph-btn sm act-lb-fav" title="F">🤍</button>
-              <button type="button" class="ph-btn sm act-lb-edit" title="${tr('Edit in Photo Studio', 'Modifier dans Éditeur Photo')}">🎨</button>
+              <button type="button" class="ph-btn sm ph-edit-cta act-lb-edit" title="${tr('Edit in Photo Editor', 'Modifier dans Éditeur Photo', 'Editar en Editor de Fotos')}">🎨 ${tr('Edit', 'Éditer', 'Editar')}</button>
               <button type="button" class="ph-btn sm act-lb-wp" title="${tr('Set as Wallpaper', 'Définir comme fond d’écran')}">🖼️</button>
               <button type="button" class="ph-btn sm act-lb-dl" title="${tr('Download', 'Télécharger')}">⬇️</button>
-              <button type="button" class="ph-btn sm act-lb-info" title="I">ℹ️</button>
+              <button type="button" class="ph-btn sm act-lb-info" title="${tr('EXIF & Location Info (I)', 'Infos EXIF & Localisation (I)', 'Info EXIF y ubicación (I)')}">ℹ️ ${tr('Info', 'Infos', 'Info')}</button>
             </div>
           </div>
           <div class="ph-lb-mid">
@@ -379,6 +395,8 @@
         list = list.filter(p => p.fav);
       } else if (st.view === 'rated') {
         list = list.filter(p => p.rating >= 4);
+      } else if (st.view === 'geo') {
+        list = list.filter(p => p.gps_lat != null && p.gps_lon != null);
       } else if (st.view.startsWith('album:')) {
         const aid = st.view.slice(6);
         const alb = st.albums.find(a => a.id === aid);
@@ -399,7 +417,7 @@
       const q = (st.search || '').trim().toLowerCase();
       if (q) {
         list = list.filter(p => {
-          const hay = `${p.name} ${p.folder} ${p.camera} ${p.ym} ${(p.tags || []).join(' ')}`.toLowerCase();
+          const hay = `${p.name} ${p.folder} ${p.camera || ''} ${p.lens || ''} ${p.place || ''} ${p.software || ''} ${p.artist || ''} ${p.ym || ''} ${(p.tags || []).join(' ')}`.toLowerCase();
           return hay.includes(q);
         });
       }
@@ -419,10 +437,12 @@
     function renderSidebar() {
       const nowSec = Math.floor(Date.now() / 1000);
       const recCnt = st.photos.filter(p => (nowSec - (p.date || p.mtime)) <= 30 * 86400).length;
+      const geoCnt = st.photos.filter(p => p.gps_lat != null && p.gps_lon != null).length;
       shell.querySelector('[data-cnt="all"]').textContent = String(st.photos.length);
       shell.querySelector('[data-cnt="recent"]').textContent = String(recCnt);
       shell.querySelector('[data-cnt="fav"]').textContent = String(st.stats.fav_count || 0);
       shell.querySelector('[data-cnt="rated"]').textContent = String(st.stats.rated_count || 0);
+      shell.querySelector('[data-cnt="geo"]').textContent = String(geoCnt);
       if (st.duplicates) shell.querySelector('[data-cnt="dups"]').textContent = String(st.duplicates.duplicate_files || 0);
 
       shell.querySelectorAll('.ph-sidebar .ph-nav-btn[data-view]').forEach(b => {
@@ -511,17 +531,21 @@
       shell.classList.toggle('has-sel', n > 0);
       selBar.classList.toggle('show', n > 0);
       selBar.querySelector('.ph-sel-cnt').textContent = `${n} ${tr('selected', 'sélectionnée(s)')}`;
+      selBar.querySelector('.act-sel-edit').style.display = n === 1 ? 'inline-flex' : 'none';
       selBar.querySelector('.act-sel-rm-alb').style.display = st.view.startsWith('album:') ? 'inline-flex' : 'none';
     }
 
     function buildPhotoTile(p, listRef, idx) {
       const isSel = st.selected.has(p.id);
+      const hasGps = p.gps_lat != null && p.gps_lon != null;
       const tile = document.createElement('div');
       tile.className = 'ph-tile' + (isSel ? ' selected' : '') + (p.fav ? ' is-fav' : '');
       tile.innerHTML = `
         <button type="button" class="ph-tile-chk" title="${tr('Select', 'Sélectionner')}">${isSel ? '✓' : ''}</button>
+        <button type="button" class="ph-tile-edit" title="${tr('Edit in Photo Editor', 'Modifier dans Éditeur Photo', 'Editar en Editor de Fotos')}">🎨</button>
         <button type="button" class="ph-tile-fav" title="${tr('Favorite', 'Favori')}">${p.fav ? '❤️' : '🤍'}</button>
         <img src="${thumbUrl(p, st.cacheBust)}" loading="lazy" decoding="async" alt="${escHtml(p.name)}">
+        ${hasGps ? `<span class="ph-tile-gps" title="${escHtml(p.place || `${Number(p.gps_lat).toFixed(4)}, ${Number(p.gps_lon).toFixed(4)}`)}">📍</span>` : ''}
         <div class="ph-tile-cap">
           <span class="ph-tile-name">${escHtml(p.name)}</span>
           ${p.rating ? `<span class="ph-tile-stars">${'★'.repeat(p.rating)}</span>` : ''}
@@ -534,6 +558,10 @@
         tile.classList.toggle('selected', st.selected.has(p.id));
         tile.querySelector('.ph-tile-chk').textContent = st.selected.has(p.id) ? '✓' : '';
         syncSelBar();
+      };
+      tile.querySelector('.ph-tile-edit').onclick = (e) => {
+        e.stopPropagation();
+        openInPhotoEditor(p);
       };
       tile.querySelector('.ph-tile-fav').onclick = async (e) => {
         e.stopPropagation();
@@ -642,6 +670,7 @@
       if (st.view === 'recent') return tr('Recent (30 days)', 'Récentes (30 jours)', 'Recientes');
       if (st.view === 'fav') return tr('Favorites', 'Favoris', 'Favoritos');
       if (st.view === 'rated') return tr('Top Rated (4–5★)', 'Mieux notées (4–5★)', 'Mejor valoradas');
+      if (st.view === 'geo') return '📍 ' + tr('Geotagged Photos', 'Photos géolocalisées', 'Fotos geolocalizadas');
       if (st.view.startsWith('album:')) {
         const a = st.albums.find(x => x.id === st.view.slice(6));
         return '📚 ' + (a ? a.name : 'Album');
@@ -769,33 +798,98 @@
 
     function renderLightboxInfo(p) {
       const box = lbInfo.querySelector('.ph-info-scroll');
-      const camSpecs = [p.focal, p.fnumber, p.exposure, p.iso].filter(Boolean).join(' · ');
+      const dimParts = [];
+      if (p.w && p.h) dimParts.push(`${p.w} × ${p.h} px`);
+      if (p.mp) dimParts.push(p.mp);
+      if (p.aspect) dimParts.push(`(${p.aspect})`);
+      const techLine = [p.format, p.color_mode, p.dpi].filter(Boolean).join(' · ');
+      const focalLbl = p.focal ? (p.focal35 ? `${p.focal} (${p.focal35})` : p.focal) : (p.focal35 || '');
+      const shootPills = [focalLbl, p.fnumber, p.exposure, p.iso, p.exp_bias].filter(Boolean);
+      const exifRows = [
+        [tr('Camera', 'Appareil', 'Cámara'), p.camera],
+        [tr('Lens', 'Objectif', 'Lente'), p.lens],
+        [tr('Program', 'Mode', 'Modo'), p.exp_program],
+        [tr('Metering', 'Mesure', 'Medición'), p.metering],
+        [tr('White Bal.', 'Balance Bl.', 'Balance Bl.'), p.white_balance],
+        [tr('Flash', 'Flash', 'Flash'), p.flash],
+        [tr('Software', 'Logiciel', 'Software'), p.software],
+        [tr('Author', 'Auteur', 'Autor'), p.artist],
+        [tr('Copyright', 'Droits', 'Derechos'), p.copyright],
+        [tr('Description', 'Description', 'Descripción'), p.description],
+      ].filter(([, v]) => Boolean(v));
+      const hasExifBlock = shootPills.length > 0 || exifRows.length > 0;
+
+      const hasGps = p.gps_lat != null && p.gps_lon != null;
+      let geoHtml = `<small style="color:#64748b">${tr('No GPS coordinates in EXIF metadata.', 'Aucune coordonnée GPS dans les métadonnées EXIF.', 'Sin coordenadas GPS en los metadatos EXIF.')}</small>`;
+      let lat = 0, lon = 0, geoKey = '';
+      if (hasGps) {
+        lat = Number(p.gps_lat);
+        lon = Number(p.gps_lon);
+        geoKey = `${lat.toFixed(2)},${lon.toFixed(2)}:${uiLang()}`;
+        const cachedPlace = p.place || geoMemCache.get(geoKey) || '';
+        const coordText = `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+        const dLat = 0.008, dLon = 0.012;
+        const osmEmbed = `https://www.openstreetmap.org/export/embed.html?bbox=${(lon - dLon).toFixed(5)},${(lat - dLat).toFixed(5)},${(lon + dLon).toFixed(5)},${(lat + dLat).toFixed(5)}&layer=mapnik&marker=${lat.toFixed(5)},${lon.toFixed(5)}`;
+        const osmLink = `https://www.openstreetmap.org/?mlat=${lat.toFixed(6)}&mlon=${lon.toFixed(6)}#map=15/${lat.toFixed(6)}/${lon.toFixed(6)}`;
+        const gmapLink = `https://www.google.com/maps/search/?api=1&query=${lat.toFixed(6)},${lon.toFixed(6)}`;
+        geoHtml = `
+          <div class="ph-geo-card">
+            <div class="ph-geo-place"><span>📍</span><span class="act-geo-place-txt">${escHtml(cachedPlace || tr('Looking up locality…', 'Recherche de la localité…', 'Buscando localidad…'))}</span></div>
+            <div class="ph-geo-coords">
+              <span>${escHtml(coordText)}${p.gps_alt != null ? ` · ⛰️ ${Math.round(Number(p.gps_alt))} m` : ''}</span>
+              <button type="button" class="ph-btn sm act-copy-gps" title="${tr('Copy GPS coordinates', 'Copier les coordonnées GPS')}">📋</button>
+            </div>
+            <iframe class="ph-geo-map-frame" src="${osmEmbed}" loading="lazy" referrerpolicy="no-referrer" title="OpenStreetMap"></iframe>
+            <div class="ph-geo-links">
+              <a href="${osmLink}" target="_blank" rel="noopener noreferrer">🗺️ OpenStreetMap</a>
+              <a href="${gmapLink}" target="_blank" rel="noopener noreferrer">📍 Google Maps</a>
+            </div>
+          </div>
+        `;
+      }
+
       box.innerHTML = `
         <div class="ph-info-sec">
-          <h5>${tr('File', 'Fichier')}</h5>
+          <button type="button" class="ph-info-edit-cta act-info-edit">🎨 ${tr('Edit in Photo Editor', 'Modifier dans Éditeur Photo', 'Editar en Editor de Fotos')}</button>
+        </div>
+
+        <div class="ph-info-sec">
+          <h5>📄 ${tr('File & Image', 'Fichier & Image', 'Archivo e Imagen')}</h5>
           <div style="display:flex;gap:5px;align-items:center;margin-bottom:8px">
             <input type="text" class="ph-search act-lb-ren-inp" value="${escHtml(p.name)}" style="flex:1;width:auto">
             <button type="button" class="ph-btn sm act-lb-ren-ok">✓</button>
           </div>
           <div class="ph-info-kv">
-            <span>${tr('Date', 'Date')}</span><span>${escHtml(fmtDateFull(p.date))}</span>
-            <span>${tr('Dimensions', 'Dimensions')}</span><span>${p.w && p.h ? `${p.w} × ${p.h} px` : '—'}</span>
+            <span>${tr('Date', 'Date')}</span><span>${escHtml(fmtDateFull(p.date))}${p.date_source === 'exif' ? '<span class="ph-src-badge">EXIF</span>' : ''}</span>
+            <span>${tr('Dimensions', 'Dimensions')}</span><span>${dimParts.length ? escHtml(dimParts.join(' · ')) : '—'}</span>
+            ${techLine ? `<span>${tr('Format', 'Format')}</span><span>${escHtml(techLine)}</span>` : ''}
             <span>${tr('Size', 'Taille')}</span><span>${fmtSz(p.size)}</span>
             <span>${tr('Folder', 'Dossier')}</span><span>${escHtml(p.share + (p.folder ? ' / ' + p.folder : ''))}</span>
-            ${p.camera ? `<span>${tr('Camera', 'Appareil')}</span><span>${escHtml(p.camera)}</span>` : ''}
-            ${camSpecs ? `<span>EXIF</span><span>${escHtml(camSpecs)}</span>` : ''}
           </div>
         </div>
 
         <div class="ph-info-sec">
-          <h5>${tr('Rating', 'Note')}</h5>
+          <h5>📷 ${tr('Camera & EXIF', 'Appareil & EXIF', 'Cámara y EXIF')}</h5>
+          ${hasExifBlock ? `
+            ${shootPills.length ? `<div class="ph-exif-pills">${shootPills.map(v => `<span class="ph-exif-pill">${escHtml(v)}</span>`).join('')}</div>` : ''}
+            ${exifRows.length ? `<div class="ph-info-kv">${exifRows.map(([k, v]) => `<span>${escHtml(k)}</span><span>${escHtml(v)}</span>`).join('')}</div>` : ''}
+          ` : `<small style="color:#64748b">${tr('No EXIF camera data embedded in this image.', 'Aucune donnée EXIF appareil enregistrée dans cette image.', 'Sin datos EXIF de cámara.')}</small>`}
+        </div>
+
+        <div class="ph-info-sec">
+          <h5>📍 ${tr('Location & Map', 'Localité & Carte', 'Ubicación y Mapa')}</h5>
+          ${geoHtml}
+        </div>
+
+        <div class="ph-info-sec">
+          <h5>⭐ ${tr('Rating', 'Note')}</h5>
           <div class="ph-stars-row">
             ${[1, 2, 3, 4, 5].map(n => `<button type="button" class="ph-star-btn ${p.rating >= n ? 'on' : ''}" data-star="${n}">★</button>`).join('')}
           </div>
         </div>
 
         <div class="ph-info-sec">
-          <h5>${tr('Tags', 'Étiquettes')}</h5>
+          <h5>🏷️ ${tr('Tags', 'Étiquettes')}</h5>
           <div class="ph-tags-wrap" style="padding:0;margin-bottom:7px">
             ${(p.tags || []).map(t => `<span class="ph-tag-chip active act-rm-tag" data-t="${escHtml(t)}" title="${tr('Click to remove', 'Cliquer pour retirer')}">#${escHtml(t)} ×</span>`).join('') || `<small style="color:#64748b">${tr('No tags', 'Aucune étiquette')}</small>`}
           </div>
@@ -806,7 +900,7 @@
         </div>
 
         <div class="ph-info-sec">
-          <h5>${tr('Albums', 'Albums')}</h5>
+          <h5>📚 ${tr('Albums', 'Albums')}</h5>
           <div style="display:flex;flex-direction:column;gap:5px">
             ${st.albums.length ? st.albums.map(a => {
               const inA = (a.items || []).includes(p.id);
@@ -815,6 +909,36 @@
           </div>
         </div>
       `;
+
+      box.querySelector('.act-info-edit').onclick = () => openInPhotoEditor(p);
+
+      if (hasGps) {
+        const copyBtn = box.querySelector('.act-copy-gps');
+        if (copyBtn) {
+          copyBtn.onclick = () => {
+            const txt = `${lat.toFixed(6)}, ${lon.toFixed(6)}`;
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              navigator.clipboard.writeText(txt).then(() => notify('📋 ' + tr('Coordinates copied!', 'Coordonnées copiées !'), 'ok')).catch(() => {});
+            }
+          };
+        }
+        const placeEl = box.querySelector('.act-geo-place-txt');
+        const alreadyKnown = p.place || geoMemCache.get(geoKey);
+        if (!alreadyKnown && placeEl) {
+          const targetId = p.id;
+          apiPost('geocode', { lat: String(lat), lon: String(lon), lang: uiLang() }).then(res => {
+            const resolved = (res && res.place) ? res.place : `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+            geoMemCache.set(geoKey, resolved);
+            p.place = resolved;
+            const cur = st.lbList[st.lbIdx];
+            if (cur && cur.id === targetId && placeEl.isConnected) {
+              placeEl.textContent = resolved;
+            }
+          }).catch(() => {
+            if (placeEl.isConnected) placeEl.textContent = `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+          });
+        }
+      }
 
       box.querySelector('.act-lb-ren-ok').onclick = async () => {
         const nn = (box.querySelector('.act-lb-ren-inp').value || '').trim();
@@ -1110,6 +1234,10 @@
 
     // Multi-select batch actions
     const getSelectedObjects = () => st.photos.filter(p => st.selected.has(p.id));
+    selBar.querySelector('.act-sel-edit').onclick = () => {
+      const objs = getSelectedObjects();
+      if (objs.length === 1) openInPhotoEditor(objs[0]);
+    };
     selBar.querySelector('.act-sel-clear').onclick = () => { st.selected.clear(); renderAll(); };
     selBar.querySelector('.act-sel-fav').onclick = async () => {
       const res = await apiPost('meta', { op: 'toggle_favorite', payload: { ids: Array.from(st.selected), value: true } });
@@ -1218,10 +1346,7 @@
       renderAll();
       renderLightbox();
     };
-    lightbox.querySelector('.act-lb-edit').onclick = () => {
-      const p = st.lbList[st.lbIdx];
-      if (p && typeof openPhotoEditorWindow === 'function') openPhotoEditorWindow(p.share, p.rel, p.name);
-    };
+    lightbox.querySelector('.act-lb-edit').onclick = () => openInPhotoEditor(st.lbList[st.lbIdx]);
     lightbox.querySelector('.act-lb-wp').onclick = () => {
       const p = st.lbList[st.lbIdx];
       if (p && typeof setDesktopWallpaper === 'function') {
@@ -1250,17 +1375,46 @@
       else if (e.key === '+' || e.key === '=') { e.preventDefault(); st.lbZoom = Math.min(400, st.lbZoom + 25); renderLightbox(); }
       else if (e.key === '-') { e.preventDefault(); st.lbZoom = Math.max(25, st.lbZoom - 25); renderLightbox(); }
       else if (e.key === 'i' || e.key === 'I') { e.preventDefault(); st.lbInfoOpen = !st.lbInfoOpen; renderLightbox(); }
+      else if (e.key === 'e' || e.key === 'E') { e.preventDefault(); openInPhotoEditor(st.lbList[st.lbIdx]); }
       else if (e.key === 'f' || e.key === 'F') { e.preventDefault(); lightbox.querySelector('.act-lb-fav').click(); }
       else if (e.key === 'r' || e.key === 'R') { e.preventDefault(); rotateCurrentPhoto(90); }
     };
     window.addEventListener('keydown', onKey);
+
+    // Live two-way collaboration sync when Éditeur Photo saves an image
+    const onPhotoSaved = async (e) => {
+      const detail = (e && e.detail) || {};
+      const prevOpen = lightbox.classList.contains('open');
+      const prevCurId = prevOpen && st.lbList[st.lbIdx] ? st.lbList[st.lbIdx].id : '';
+      const savedId = (detail.share && detail.rel) ? `${detail.share}::${detail.rel}` : '';
+      st.duplicates = null;
+      st.cacheBust = Date.now();
+      await loadLibraryScan(true);
+      if (prevOpen) {
+        const refreshed = getFilteredPhotos();
+        const targetId = (prevCurId && refreshed.some(x => x.id === prevCurId)) ? prevCurId : savedId;
+        const nextIdx = refreshed.findIndex(x => x.id === targetId);
+        if (nextIdx >= 0) {
+          st.lbList = refreshed;
+          st.lbIdx = nextIdx;
+          renderLightbox();
+        } else if (refreshed.length) {
+          st.lbList = refreshed;
+          st.lbIdx = Math.min(st.lbIdx, refreshed.length - 1);
+          renderLightbox();
+        }
+      }
+    };
+    window.addEventListener('isrbox:photo-saved', onPhotoSaved);
+
     meta.cleanups.push(() => {
       stopSlideshow();
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('isrbox:photo-saved', onPhotoSaved);
     });
 
     meta._photosApi = {
-      refresh: () => loadLibraryScan(false),
+      refresh: () => { st.cacheBust = Date.now(); return loadLibraryScan(false); },
       jumpFolder: (sh, folder) => {
         st.view = `folder:${sh}::${folder || ''}`;
         loadLibraryScan(false);

@@ -452,6 +452,7 @@
           <div class="ps-topgroup">
             <button type="button" class="cmd-btn ps-act-new" title="${escHtml(psT('New canvas', 'Nouveau document', 'Nuevo lienzo'))}">📄 ${escHtml(psT('New', 'Nouveau', 'Nuevo'))}</button>
             <button type="button" class="cmd-btn ps-act-open-srv" title="${escHtml(psT('Open from IsrBox', 'Ouvrir depuis IsrBox', 'Abrir desde IsrBox'))}">📁 ${escHtml(psT('Open', 'Ouvrir', 'Abrir'))}</button>
+            <button type="button" class="cmd-btn ps-act-photos" title="${escHtml(psT('Open Photos Gallery', 'Ouvrir la galerie Photos', 'Abrir galería Fotos'))}">🖼️ ${escHtml(psT('Photos', 'Photos', 'Fotos'))}</button>
             <button type="button" class="cmd-btn ps-act-import-pc" title="${escHtml(psT('Import image from PC', 'Importer du PC', 'Importar del PC'))}">💻 ${escHtml(psT('Import', 'Importer', 'Importar'))}</button>
             <div class="cmd-sep"></div>
             <button type="button" class="cmd-btn primary ps-act-save" title="${escHtml(psT('Save (Ctrl+S)', 'Enregistrer (Ctrl+S)', 'Guardar (Ctrl+S)'))}">💾 ${escHtml(psT('Save', 'Enregistrer', 'Guardar'))}</button>
@@ -2208,6 +2209,7 @@
         doc.dirty = false;
         updateStatusBar();
         if (typeof reloadAllExplorerWindows === 'function') reloadAllExplorerWindows();
+        window.dispatchEvent(new CustomEvent('isrbox:photo-saved', { detail: { share, rel: cleanRel, name: fname } }));
         showToast(`💾 ${fname} — ${psT('Saved!', 'Enregistré !', '¡Guardado!')}`, 'ok');
       } catch (err) {
         showAjaxError(String(err && err.message ? err.message : err));
@@ -2263,6 +2265,12 @@
         });
       }
     };
+    const photosBtn = b.querySelector('.ps-act-photos');
+    if (photosBtn) {
+      photosBtn.onclick = () => {
+        if (typeof openPhotosWindow === 'function') openPhotosWindow();
+      };
+    }
     b.querySelector('.ps-act-import-pc').onclick = () => { fileInput.value = ''; fileInput.click(); };
     fileInput.onchange = () => {
       const f = fileInput.files && fileInput.files[0];
@@ -2610,6 +2618,7 @@
               const res = await resp.json();
               if (!res.ok) { showAjaxError(res.error || 'Save error'); return; }
               if (typeof reloadAllExplorerWindows === 'function') reloadAllExplorerWindows();
+              window.dispatchEvent(new CustomEvent('isrbox:photo-saved', { detail: { share, rel: cleanRel, name: fname } }));
               showToast(`💾 ${fname} (${formatByteSize(blobToSave.size)}) — ${psT('Saved!', 'Enregistré !', '¡Guardado!')}`, 'ok');
               convModal.classList.remove('open');
             } catch (err) {
