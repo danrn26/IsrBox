@@ -97,12 +97,38 @@ def _extract_chapter_images(body_html, img_store):
 
 
 def _xhtml_safe_body(raw_html):
-    """Normalize common HTML5 void tags so chapter XHTML parses cleanly on strict e-readers."""
+    """Normalize common HTML5 void tags and strip invalid XML control chars for strict e-readers."""
     s = str(raw_html or "")
-    s = re.sub(r"<(br|hr)(\s[^>]*)?(?<!/)>", r"<\1\2/>", s, flags=re.I)
-    s = re.sub(r"<(img)(\s[^>]*?)(?<!/)>", r"<\1\2/>", s, flags=re.I)
+    s = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", s)
+    s = re.sub(r"<(br|hr|wbr)(\s[^>]*)?(?<!/)>", r"<\1\2/>", s, flags=re.I)
+    s = re.sub(r"<(img|col)(\s[^>]*?)(?<!/)>", r"<\1\2/>", s, flags=re.I)
     s = s.replace("&nbsp;", "&#160;")
     return s
+
+
+def _inject_h2_anchors(body_html, chap_idx):
+    """Ensure every <h2> heading has a stable id and return (updated_html, [(id, title), ...])."""
+    subs = []
+    sec_num = 0
+
+    def _repl(m):
+        nonlocal sec_num
+        attrs, inner = m.group(1) or "", m.group(2) or ""
+        plain = html_lib.unescape(re.sub(r"<[^>]+>", "", inner)).strip()
+        if not plain:
+            return m.group(0)
+        sec_num += 1
+        m_id = re.search(r'\bid=["\']([^"\']+)["\']', attrs, re.I)
+        if m_id:
+            aid = m_id.group(1)
+            subs.append((aid, plain))
+            return m.group(0)
+        aid = f"c{chap_idx}_s{sec_num}"
+        subs.append((aid, plain))
+        return f'<h2 id="{aid}"{attrs}>{inner}</h2>'
+
+    updated = re.sub(r"<h2(\b[^>]*)>(.*?)</h2>", _repl, body_html, flags=re.I | re.S)
+    return updated, subs
 
 
 def read_epub_file(target_path, base_real):
@@ -114,6 +140,7 @@ def read_epub_file(target_path, base_real):
         "subtitle": "",
         "author": "",
         "language": "en",
+        "direction": "ltr",
         "publisher": "",
         "description": "",
         "isbn": "",
@@ -126,10 +153,19 @@ def read_epub_file(target_path, base_real):
     chapters = []
     css_parts = []
     cover_b64 = ""
+    studio_meta = {}
 
     with zipfile.ZipFile(target_path, "r") as zf:
         budget = {"used": 0}
         names = set(zf.namelist())
+        if "META-INF/isrbox-studio.json" in names:
+            try:
+                raw_sm = _safe_zip_read(zf, "META-INF/isrbox-studio.json", budget, max_entry=1024 * 1024)
+                parsed_sm = json.loads(raw_sm.decode("utf-8", errors="replace"))
+                if isinstance(parsed_sm, dict):
+                    studio_meta = parsed_sm
+            except Exception:
+                pass
         opf_path = ""
         if "META-INF/container.xml" in names:
             try:
@@ -179,7 +215,11 @@ def read_epub_file(target_path, base_real):
 
                 for m_el in oroot.iter():
                     t_low = m_el.tag.split("}")[-1].lower()
-                    if t_low == "meta":
+                    if t_low == "spine":
+                        ppd = (m_el.attrib.get("page-progression-direction") or "").strip().lower()
+                        if ppd in ("rtl", "ltr"):
+                            meta["direction"] = ppd
+                    elif t_low == "meta":
                         m_name = m_el.attrib.get("name", "")
                         m_prop = m_el.attrib.get("property", "")
                         if m_name == "cover":
@@ -208,6 +248,11 @@ def read_epub_file(target_path, base_real):
             except Exception:
                 pass
 
+        if meta["direction"] != "rtl":
+            lang_low = (meta.get("language") or "").lower()
+            if lang_low.startswith(("he", "iw", "ar", "fa", "ur")):
+                meta["direction"] = "rtl"
+
         for item in manifest.values():
             if "css" in item["type"] and item["href"] in names:
                 try:
@@ -227,6 +272,7 @@ def read_epub_file(target_path, base_real):
             except Exception:
                 pass
 
+        ch_studio_list = studio_meta.get("chapters") if isinstance(studio_meta.get("chapters"), list) else []
         idx = 1
         for sid in spine_ids:
             item = manifest.get(sid)
@@ -247,11 +293,14 @@ def read_epub_file(target_path, base_real):
             m_body = re.search(r"<body[^>]*>(.*?)</body>", raw_html, re.I | re.S)
             body_html = m_body.group(1).strip() if m_body else raw_html.strip()
             body_html = _inline_chapter_images(body_html, item["href"], zf, names, budget=budget)
-            chapters.append({"id": f"chap_{idx}", "title": ch_title, "html": body_html})
+            ch_extra = ch_studio_list[idx - 1] if (idx - 1) < len(ch_studio_list) and isinstance(ch_studio_list[idx - 1], dict) else {}
+            ch_status = ch_extra.get("status") if ch_extra.get("status") in ("draft", "review", "done") else "draft"
+            ch_note = str(ch_extra.get("note") or "")
+            chapters.append({"id": f"chap_{idx}", "title": ch_title, "html": body_html, "status": ch_status, "note": ch_note})
             idx += 1
 
     if not chapters:
-        chapters = [{"id": "chap_1", "title": "Chapter 1", "html": "<h1>Chapter 1</h1><p></p>"}]
+        chapters = [{"id": "chap_1", "title": "Chapter 1", "html": "<h1>Chapter 1</h1><p></p>", "status": "draft", "note": ""}]
     css_text = "\n\n".join(css_parts).strip()
     if not css_text:
         css_text = "body { font-family: Georgia, serif; line-height: 1.65; margin: 1.2em; }\nh1, h2, h3 { font-family: sans-serif; }\np { text-indent: 1.2em; margin: 0.4em 0; }\n"
@@ -280,6 +329,8 @@ def save_epub_file(username, target_path, base_real, payload_json):
     subtitle = html_lib.escape(str(meta.get("subtitle") or "").strip())
     author = html_lib.escape(str(meta.get("author") or username))
     lang = html_lib.escape(str(meta.get("language") or "en"))
+    direction = "rtl" if str(meta.get("direction") or "").strip().lower() == "rtl" else "ltr"
+    dir_attr = f' dir="{direction}"' if direction == "rtl" else ""
     publisher = html_lib.escape(str(meta.get("publisher") or "").strip())
     desc = html_lib.escape(str(meta.get("description") or "").strip())
     rights = html_lib.escape(str(meta.get("rights") or "").strip())
@@ -334,32 +385,68 @@ def save_epub_file(username, target_path, base_real, payload_json):
                 meta_cover_tag = '<meta name="cover" content="cover-img"/>'
                 cover_html = (
                     f'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n'
-                    f'<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="{lang}">\n'
+                    f'<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="{lang}"{dir_attr}>\n'
                     f'<head><meta charset="UTF-8"/><title>Cover</title><style>body{{margin:0;text-align:center}}img{{max-width:100%;max-height:100vh}}</style></head>\n'
                     f'<body><img src="{cover_fname}" alt="Cover"/></body></html>'
                 )
                 zf.writestr("OEBPS/cover.xhtml", cover_html.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
 
             img_store = []
+            studio_chapters = []
+            play_order = 0
+            has_subheadings = False
             for idx, ch in enumerate(chapters, 1):
                 cid = f"chap_{idx}"
                 cfname = f"{cid}.xhtml"
                 ctitle = html_lib.escape(str(ch.get("title") or f"Chapter {idx}"))
                 cbody = _extract_chapter_images(str(ch.get("html") or ""), img_store)
+                cbody, subs = _inject_h2_anchors(cbody, idx)
                 cbody = _xhtml_safe_body(cbody)
                 ch_xhtml = (
                     f'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n'
-                    f'<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="{lang}">\n'
+                    f'<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="{lang}"{dir_attr}>\n'
                     f'<head><meta charset="UTF-8"/><title>{ctitle}</title><link rel="stylesheet" type="text/css" href="style.css"/></head>\n'
                     f'<body>{cbody}</body></html>'
                 )
                 zf.writestr(f"OEBPS/{cfname}", ch_xhtml.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
                 manifest_items.append(f'<item id="{cid}" href="{cfname}" media-type="application/xhtml+xml"/>')
                 spine_items.append(f'<itemref idref="{cid}"/>')
-                nav_lis.append(f'      <li><a href="{cfname}">{ctitle}</a></li>')
-                ncx_points.append(
-                    f'    <navPoint id="navPoint-{idx}" playOrder="{idx}">'
-                    f'<navLabel><text>{ctitle}</text></navLabel><content src="{cfname}"/></navPoint>'
+                play_order += 1
+                ch_po = play_order
+                if subs:
+                    has_subheadings = True
+                    sub_nav = "\n".join(
+                        f'          <li><a href="{cfname}#{html_lib.escape(aid)}">{html_lib.escape(st)}</a></li>'
+                        for aid, st in subs
+                    )
+                    nav_lis.append(f'      <li><a href="{cfname}">{ctitle}</a>\n        <ol>\n{sub_nav}\n        </ol>\n      </li>')
+                    sub_ncx_parts = []
+                    for s_i, (aid, st) in enumerate(subs, 1):
+                        play_order += 1
+                        sub_ncx_parts.append(
+                            f'      <navPoint id="navPoint-{idx}-{s_i}" playOrder="{play_order}">'
+                            f'<navLabel><text>{html_lib.escape(st)}</text></navLabel>'
+                            f'<content src="{cfname}#{html_lib.escape(aid)}"/></navPoint>'
+                        )
+                    ncx_points.append(
+                        f'    <navPoint id="navPoint-{idx}" playOrder="{ch_po}">'
+                        f'<navLabel><text>{ctitle}</text></navLabel><content src="{cfname}"/>\n'
+                        + "\n".join(sub_ncx_parts) + '\n    </navPoint>'
+                    )
+                else:
+                    nav_lis.append(f'      <li><a href="{cfname}">{ctitle}</a></li>')
+                    ncx_points.append(
+                        f'    <navPoint id="navPoint-{idx}" playOrder="{ch_po}">'
+                        f'<navLabel><text>{ctitle}</text></navLabel><content src="{cfname}"/></navPoint>'
+                    )
+                st_val = ch.get("status") if ch.get("status") in ("draft", "review", "done") else "draft"
+                studio_chapters.append({"status": st_val, "note": str(ch.get("note") or "")[:4000]})
+
+            if any(c["status"] != "draft" or c["note"] for c in studio_chapters):
+                zf.writestr(
+                    "META-INF/isrbox-studio.json",
+                    json.dumps({"v": 1, "chapters": studio_chapters}, ensure_ascii=False).encode("utf-8"),
+                    compress_type=zipfile.ZIP_DEFLATED,
                 )
 
             for img in img_store:
@@ -368,16 +455,17 @@ def save_epub_file(username, target_path, base_real, payload_json):
 
             nav_xhtml = (
                 f'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n'
-                f'<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="{lang}">\n'
+                f'<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="{lang}"{dir_attr}>\n'
                 f'<head><meta charset="UTF-8"/><title>Table of Contents</title></head>\n'
                 f'<body><nav epub:type="toc" id="toc"><h1>Table of Contents</h1><ol>\n' + "\n".join(nav_lis) + '\n</ol></nav></body></html>'
             )
             zf.writestr("OEBPS/nav.xhtml", nav_xhtml.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
 
+            ncx_depth = 2 if has_subheadings else 1
             toc_ncx = (
                 f'<?xml version="1.0" encoding="UTF-8"?>\n'
                 f'<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">\n'
-                f'  <head><meta name="dtb:uid" content="{book_uid}"/><meta name="dtb:depth" content="1"/></head>\n'
+                f'  <head><meta name="dtb:uid" content="{book_uid}"/><meta name="dtb:depth" content="{ncx_depth}"/></head>\n'
                 f'  <docTitle><text>{title}</text></docTitle>\n'
                 f'  <navMap>\n' + "\n".join(ncx_points) + '\n  </navMap>\n</ncx>'
             )
@@ -405,6 +493,7 @@ def save_epub_file(username, target_path, base_real, payload_json):
             if meta_cover_tag:
                 extra_meta.append(meta_cover_tag)
 
+            spine_dir = f' page-progression-direction="{direction}"' if direction == "rtl" else ""
             opf_xml = (
                 f'<?xml version="1.0" encoding="UTF-8"?>\n'
                 f'<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="BookId">\n'
@@ -417,7 +506,7 @@ def save_epub_file(username, target_path, base_real, payload_json):
                 + ("\n".join("    " + tag for tag in extra_meta) + "\n" if extra_meta else "")
                 + '  </metadata>\n'
                 + '  <manifest>\n    ' + "\n    ".join(manifest_items) + '\n  </manifest>\n'
-                + '  <spine toc="ncx">\n    ' + "\n    ".join(spine_items) + '\n  </spine>\n'
+                + f'  <spine toc="ncx"{spine_dir}>\n    ' + "\n    ".join(spine_items) + '\n  </spine>\n'
                 + '</package>'
             )
             zf.writestr("OEBPS/content.opf", opf_xml.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)

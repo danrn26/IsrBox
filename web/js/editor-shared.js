@@ -39,7 +39,7 @@
   ]);
 
   const SAFE_HTML_ATTRS = new Set([
-    'href', 'src', 'alt', 'title', 'class', 'style', 'width', 'height', 'colspan', 'rowspan',
+    'id', 'epub:type', 'href', 'src', 'alt', 'title', 'class', 'style', 'width', 'height', 'colspan', 'rowspan',
     'align', 'valign', 'border', 'cellpadding', 'cellspacing', 'bgcolor', 'color', 'face',
     'size', 'dir', 'lang', 'start', 'type', 'target', 'rel'
   ]);
@@ -111,7 +111,8 @@
               const normV = rawV.replace(/[\x00-\x20]+/g, '').toLowerCase();
               const isSafeDataImg = n === 'src' && tag === 'IMG' && /^data:image\/(?:jpeg|jpg|png|gif|webp);base64,/i.test(normV);
               const isSafeUrl = /^(?:https?:\/\/|mailto:|#|cid:)/i.test(normV);
-              if (!isSafeUrl && !isSafeDataImg) {
+              const isSafeEpubLink = n === 'href' && tag === 'A' && /^chap_\d+\.xhtml(?:#[a-z0-9_-]+)?$/i.test(normV);
+              if (!isSafeUrl && !isSafeDataImg && !isSafeEpubLink) {
                 node.removeAttribute(attr.name);
               }
             } else if (n === 'target') {

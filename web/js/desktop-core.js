@@ -1116,34 +1116,37 @@ const WIN_TUTORIALS = {
   epub: {
     icon: '📚',
     fr: {
-      title: 'Studio EPUB & Livres',
-      desc: 'Lisez, éditez et convertissez vos livres numériques (EPUB, PDF, MOBI...).',
+      title: 'Éditeur EPUB 3',
+      desc: 'Rédigez, mettez en page, validez et publiez vos livres EPUB 3 (LTR & RTL).',
       steps: [
-        'Ouvrez un livre EPUB depuis vos dossiers IsrBox pour le lire confortablement.',
-        'Modifiez les métadonnées (titre, auteur, couverture) ou convertissez via Calibre.',
-        'Enregistrez le fichier converti directement dans votre bibliothèque IsrBox.'
+        'Organisez vos chapitres, pages préliminaires (dédicace, prologue, colophon), statuts et notes privées dans le panneau gauche.',
+        'Utilisez les menus « ＋ Insérer » et « ✨ Outils » pour lettrines, encadrés, notes de bas de page, images IsrBox et liens internes.',
+        'Basculez entre feuille Jour/Sépia/Nuit, Aperçu Live, code XHTML ou la Liseuse double page.',
+        'Vérifiez votre livre avec le Validateur EPUB 3 / XHTML puis exportez en EPUB, PDF, DOCX ou MOBI.'
       ],
-      tip: 'Si Calibre n\'est pas encore installé, activez-le en 1 clic dans Administration → Vue d\'ensemble.'
+      tip: 'Les titres H2 génèrent automatiquement une table des matières multi-niveaux dans votre EPUB.'
     },
     en: {
-      title: 'EPUB & Ebook Studio',
-      desc: 'Read, edit and convert digital books (EPUB, PDF, MOBI...).',
+      title: 'EPUB 3 Studio',
+      desc: 'Write, typeset, validate and publish complete EPUB 3 books (LTR & RTL).',
       steps: [
-        'Open any EPUB book from your IsrBox folders for comfortable reading.',
-        'Edit book metadata (title, author, cover) or convert formats via Calibre.',
-        'Save converted books straight back to your IsrBox library.'
+        'Organize chapters, front/back matter (dedication, prologue, colophon), status badges and private notes in the left panel.',
+        'Use the "+ Insert" and "Tools" menus for drop caps, callouts, footnotes, IsrBox images and chapter links.',
+        'Switch between Day/Sepia/Night paper sheets, Live Preview, XHTML source or the 2-Page E-Reader.',
+        'Validate XHTML & ISBN in the Stats tab, then export to EPUB, PDF, DOCX or MOBI.'
       ],
-      tip: 'If Calibre is not installed yet, enable it in 1 click under Admin → Overview.'
+      tip: 'H2 headings automatically build a nested multi-level Table of Contents inside your EPUB.'
     },
     es: {
-      title: 'Estudio EPUB y Libros',
-      desc: 'Lee, edita y convierte libros digitales (EPUB, PDF, MOBI...).',
+      title: 'Estudio EPUB 3',
+      desc: 'Escribe, maqueta, valida y publica libros EPUB 3 completos (LTR y RTL).',
       steps: [
-        'Abre cualquier libro EPUB desde tus carpetas IsrBox para leerlo cómodamente.',
-        'Edita metadatos (título, autor, portada) o convierte formatos con Calibre.',
-        'Guarda el archivo convertido directamente en tu biblioteca IsrBox.'
+        'Organiza capítulos, secciones (dedicatoria, prólogo, colofón), estados y notas privadas en el panel izquierdo.',
+        'Usa los menús «＋ Insertar» y «✨ Herramientas» para capitulares, recuadros, notas al pie, imágenes de IsrBox y enlaces internos.',
+        'Alterna entre papel Día/Sepia/Noche, Vista previa, código XHTML o el Lector a doble página.',
+        'Valida XHTML e ISBN en Datos y exporta a EPUB, PDF, DOCX o MOBI.'
       ],
-      tip: 'Si Calibre aún no está instalado, actívalo en 1 clic en Administración → Resumen.'
+      tip: 'Los títulos H2 generan automáticamente un índice multinivel dentro del archivo EPUB.'
     }
   },
   viewer: {
