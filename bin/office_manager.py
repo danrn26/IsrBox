@@ -40,13 +40,13 @@ SUPPORTED_OFFICE_EXTS = {
     "pptx", "ppt", "odp", "ppsx", "potx",
 }
 
-APACHE_OFFICE_MARKER = "# IsrBox Collabora Office Proxy v3"
+APACHE_OFFICE_MARKER = "# IsrBox Collabora Office Proxy v4"
 APACHE_OFFICE_BLOCK = f"""    {APACHE_OFFICE_MARKER}
     AllowEncodedSlashes NoDecode
     ProxyPreserveHost On
-    <LocationMatch "^/(browser|hosting|cool|lool|livez|readyz)">
+    <LocationMatch "^/(browser|hosting|cool|lool)">
         RequestHeader set X-Forwarded-Proto "https"
-        LimitRequestBody 0
+        LimitRequestBody 268435456
     </LocationMatch>
     ProxyPass /browser http://127.0.0.1:{COOL_PORT}/browser retry=0
     ProxyPassReverse /browser http://127.0.0.1:{COOL_PORT}/browser
@@ -56,15 +56,11 @@ APACHE_OFFICE_BLOCK = f"""    {APACHE_OFFICE_MARKER}
     ProxyPassReverse /hosting/capabilities http://127.0.0.1:{COOL_PORT}/hosting/capabilities
     ProxyPassMatch "/cool/(.*)/ws$" ws://127.0.0.1:{COOL_PORT}/cool/$1/ws nocanon timeout=3600
     ProxyPass /cool/ws ws://127.0.0.1:{COOL_PORT}/cool/ws nocanon timeout=3600
-    ProxyPass /cool/adminws ws://127.0.0.1:{COOL_PORT}/cool/adminws timeout=3600
+    ProxyPass /cool/adminws !
     ProxyPass /cool http://127.0.0.1:{COOL_PORT}/cool timeout=3600
     ProxyPassReverse /cool http://127.0.0.1:{COOL_PORT}/cool
     ProxyPass /lool http://127.0.0.1:{COOL_PORT}/cool timeout=3600
     ProxyPassReverse /lool http://127.0.0.1:{COOL_PORT}/cool
-    ProxyPass /livez http://127.0.0.1:{COOL_PORT}/livez retry=0
-    ProxyPassReverse /livez http://127.0.0.1:{COOL_PORT}/livez
-    ProxyPass /readyz http://127.0.0.1:{COOL_PORT}/readyz retry=0
-    ProxyPassReverse /readyz http://127.0.0.1:{COOL_PORT}/readyz
     # End IsrBox Collabora Office Proxy"""
 
 DEFAULT_CONFIG = {
@@ -76,6 +72,7 @@ DEFAULT_CONFIG = {
 }
 
 _DISCOVERY_CACHE = {"ts": 0.0, "actions": {}}
+_WOPI_KEY_CACHE = None
 
 
 # ==================== CONFIG & WOPI TOKENS ====================
@@ -114,18 +111,38 @@ def save_config(cfg):
 
 
 def _get_wopi_secret_key():
+    global _WOPI_KEY_CACHE
+    if _WOPI_KEY_CACHE is not None and len(_WOPI_KEY_CACHE) >= 32:
+        return _WOPI_KEY_CACHE
     if os.path.isfile(OFFICE_KEY_FILE):
         try:
-            raw = open(OFFICE_KEY_FILE, "rb").read().strip()
+            with open(OFFICE_KEY_FILE, "rb") as f:
+                raw = f.read()
             if len(raw) >= 32:
-                return raw
+                _WOPI_KEY_CACHE = raw[:64]
+                return _WOPI_KEY_CACHE
         except OSError:
             pass
     os.makedirs(OFFICE_DIR, mode=0o750, exist_ok=True)
-    key = os.urandom(32)
-    fd = os.open(OFFICE_KEY_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    key = os.urandom(32).hex().encode("ascii")
+    try:
+        fd = os.open(OFFICE_KEY_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(key)
+        _WOPI_KEY_CACHE = key
+        return key
+    except FileExistsError:
+        with open(OFFICE_KEY_FILE, "rb") as f:
+            raw = f.read()
+        if len(raw) >= 32:
+            _WOPI_KEY_CACHE = raw[:64]
+            return _WOPI_KEY_CACHE
+    tmp = OFFICE_KEY_FILE + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "wb") as f:
         f.write(key)
+    os.replace(tmp, OFFICE_KEY_FILE)
+    _WOPI_KEY_CACHE = key
     return key
 
 
@@ -493,6 +510,7 @@ def configure_coolwsd_xml():
             ["coolconfig", "set", "storage.wopi.alias_groups[@mode]", "groups"],
             ["coolconfig", "set", "user_interface.mode", "tabbed"],
             ["coolconfig", "set", "logging.level", "warning"],
+            ["coolconfig", "set", "admin_console.enable", "false"],
         ]
         for c in cmds:
             subprocess.run(c, capture_output=True, text=True, timeout=15)
@@ -508,6 +526,7 @@ def configure_coolwsd_xml():
 
     _set_text("./ssl/enable", "false")
     _set_text("./ssl/termination", "true")
+    _set_text("./admin_console/enable", "false")
     net_el = root.find("./net")
     if net_el is not None:
         proto_el = net_el.find("proto")

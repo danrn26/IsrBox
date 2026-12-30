@@ -25,6 +25,7 @@ MUTATING_CMDS = {
     "--api-pdf-install", "--api-archive-install",
     "--api-sec-set-settings", "--api-sec-apply-hardening", "--api-sec-letsencrypt",
     "--api-sec-f2b-unban", "--api-sec-2fa-admin-reset",
+    "--api-sec-2fa-verify", "--api-sec-2fa-confirm", "--api-sec-2fa-disable", "--api-sec-2fa-regen-codes",
     "--api-sec-switch-mode", "--api-sec-set-mode-meta", "--api-module-install",
     "--api-qc-hub-setup", "--api-qc-hub-add", "--api-qc-hub-toggle", "--api-qc-hub-del", "--api-qc-hub-ssl",
     "--api-qc-client-activate", "--api-qc-client-deactivate",
@@ -33,14 +34,24 @@ MUTATING_CMDS = {
 }
 
 MUTATE_LOCK = threading.Lock()
+CONCURRENCY_SEM = threading.Semaphore(64)
 
 class ThreadedUnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = True
     allow_reuse_address = True
 
 class APIHandler(socketserver.StreamRequestHandler):
+    timeout = 180
+
     def handle(self):
+        if not CONCURRENCY_SEM.acquire(timeout=15):
+            try:
+                self.wfile.write((json.dumps({"rc": 1, "out": "Server busy, please retry."}) + "\n").encode("utf-8"))
+            except Exception:
+                pass
+            return
         try:
+            self.request.settimeout(self.timeout)
             raw = self.rfile.readline(MAX_REQ_BYTES)
             if not raw:
                 return
@@ -61,6 +72,8 @@ class APIHandler(socketserver.StreamRequestHandler):
                 self.wfile.write((json.dumps({"rc": 1, "out": str(e)}) + "\n").encode("utf-8"))
             except Exception:
                 pass
+        finally:
+            CONCURRENCY_SEM.release()
 
 def main():
     if hasattr(db_mod, "cleanup_stale_tmp_files"):
@@ -69,9 +82,13 @@ def main():
     if os.path.exists(SOCK_PATH):
         os.unlink(SOCK_PATH)
 
-    srv = ThreadedUnixServer(SOCK_PATH, APIHandler)
-    os.chown(SOCK_PATH, pwd.getpwnam("root").pw_uid, grp.getgrnam("www-data").gr_gid)
-    os.chmod(SOCK_PATH, 0o660)
+    old_umask = os.umask(0o177)
+    try:
+        srv = ThreadedUnixServer(SOCK_PATH, APIHandler)
+        os.chown(SOCK_PATH, pwd.getpwnam("root").pw_uid, grp.getgrnam("www-data").gr_gid)
+        os.chmod(SOCK_PATH, 0o660)
+    finally:
+        os.umask(old_umask)
 
     def _shutdown_handler(signum, frame):
         threading.Thread(target=srv.shutdown, daemon=True).start()

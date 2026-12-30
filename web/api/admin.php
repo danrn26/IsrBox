@@ -289,7 +289,7 @@ if ($sub === 'add_user') {
 } elseif ($sub === 'set_backup_dir') {
     $dir = trim((string)($_POST['backup_dir'] ?? ''));
     $move = !empty($_POST['move_backups']) ? '1' : '0';
-    if ($dir === '' || str_contains($dir, "\0") || !str_starts_with($dir, '/')) {
+    if ($dir === '' || str_contains($dir, "\0") || !str_starts_with($dir, '/') || preg_match('#(^|/)\.\.(/|$)#', $dir)) {
         $msg = 'Invalid backup directory path.';
     } else {
         [$rc, $msg] = call_mgr(['--api-set-backup-dir', $dir, $move]);
@@ -300,7 +300,7 @@ if ($sub === 'add_user') {
 } elseif ($sub === 'set_data_dir') {
     $dir = trim((string)($_POST['data_dir'] ?? ''));
     $move = !empty($_POST['move_data']) ? '1' : '0';
-    if ($dir === '' || str_contains($dir, "\0") || !str_starts_with($dir, '/')) {
+    if ($dir === '' || str_contains($dir, "\0") || !str_starts_with($dir, '/') || preg_match('#(^|/)\.\.(/|$)#', $dir)) {
         $msg = 'Invalid data directory path.';
     } else {
         [$rc, $msg] = call_mgr(['--api-set-data-dir', $dir, $move]);
@@ -693,16 +693,16 @@ if ($sub === 'add_user') {
 } elseif ($sub === 'qc_hub_toggle') {
     $slug = strtolower(trim((string)($_POST['qc_slug'] ?? '')));
     $en = !empty($_POST['qc_enable']) ? '1' : '0';
-    if ($slug === '') {
-        $msg = 'Missing box slug.';
+    if ($slug === '' || !preg_match('/^[a-z0-9][a-z0-9-]{0,31}$/', $slug)) {
+        $msg = 'Invalid box slug.';
     } else {
         [$rc, $msg] = call_mgr(['--api-qc-hub-toggle', $slug, $en], 45);
         $okMsg = $en === '1' ? "Box '{$slug}' enabled / activée." : "Box '{$slug}' paused / en pause.";
     }
 } elseif ($sub === 'qc_hub_del') {
     $slug = strtolower(trim((string)($_POST['qc_slug'] ?? '')));
-    if ($slug === '') {
-        $msg = 'Missing box slug.';
+    if ($slug === '' || !preg_match('/^[a-z0-9][a-z0-9-]{0,31}$/', $slug)) {
+        $msg = 'Invalid box slug.';
     } else {
         [$rc, $msg] = call_mgr(['--api-qc-hub-del', $slug], 45);
         $okMsg = "Box '{$slug}' deleted / supprimée.";
@@ -710,8 +710,8 @@ if ($sub === 'add_user') {
 } elseif ($sub === 'qc_hub_ssl') {
     $slug = strtolower(trim((string)($_POST['qc_slug'] ?? '')));
     $em = trim((string)($_POST['qc_le_email'] ?? ''));
-    if ($slug === '' || $em === '') {
-        $msg = 'Box name and email are required for Let\'s Encrypt.';
+    if ($slug === '' || !preg_match('/^[a-z0-9][a-z0-9-]{0,31}$/', $slug) || !filter_var($em, FILTER_VALIDATE_EMAIL)) {
+        $msg = 'Valid box name and email are required for Let\'s Encrypt.';
     } else {
         set_time_limit(300);
         [$rc, $msg] = call_mgr(['--api-qc-hub-ssl', $slug, $em], 300);

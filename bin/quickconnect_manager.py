@@ -9,6 +9,7 @@ IsrBox QuickConnect Manager — Synology QuickConnect-style Remote Access (Zero-
   the public HTTPS URL + scannable mobile QR code.
 """
 import base64
+import ipaddress
 import json
 import os
 import re
@@ -29,9 +30,11 @@ APACHE_SITES_DIR = "/etc/apache2/sites-available"
 APACHE_MAIN_SITE = "/etc/apache2/sites-available/samba-manager.conf"
 APACHE_PORTS_CONF = "/etc/apache2/ports.conf"
 
-_DOMAIN_RE = re.compile(r"^[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])?$")
-_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,30}[a-z0-9]$|^[a-z0-9]$")
-_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_DOMAIN_RE = re.compile(r"^[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])?\Z")
+_SLUG_RE = re.compile(r"^([a-z0-9][a-z0-9-]{0,30}[a-z0-9]|[a-z0-9])\Z")
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+\Z")
+_WG_KEY_RE = re.compile(r"^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw48]=\Z")
+_QR_CACHE = {}
 
 
 def _ensure_state_dir():
@@ -53,9 +56,9 @@ def _read_json(path, default=None):
 def _write_json(path, data):
     _ensure_state_dir()
     tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
-    os.chmod(tmp, 0o600)
     os.replace(tmp, path)
 
 
@@ -123,6 +126,8 @@ def _wg_gen_keypair():
 def _qr_data_uri(text):
     if not text or not shutil.which("qrencode"):
         return ""
+    if text in _QR_CACHE:
+        return _QR_CACHE[text]
     try:
         r = subprocess.run(
             ["qrencode", "-t", "PNG", "-o", "-", "-s", "6", "-m", "2", text],
@@ -130,7 +135,11 @@ def _qr_data_uri(text):
             timeout=10,
         )
         if r.returncode == 0 and r.stdout:
-            return "data:image/png;base64," + base64.b64encode(r.stdout).decode("ascii")
+            uri = "data:image/png;base64," + base64.b64encode(r.stdout).decode("ascii")
+            if len(_QR_CACHE) > 256:
+                _QR_CACHE.clear()
+            _QR_CACHE[text] = uri
+            return uri
     except Exception:
         pass
     return ""
@@ -306,7 +315,9 @@ def _write_client_vhost(hub, client):
         "    SSLProxyCheckPeerExpire off\n"
         "    ProxyPreserveHost On\n"
         "    ProxyTimeout 3600\n"
-        "    LimitRequestBody 0\n"
+        "    LimitRequestBody 2147483648\n"
+        "    RequestHeader unset CF-Connecting-IP\n"
+        "    RequestHeader unset X-Forwarded-For\n"
         '    RequestHeader set X-Forwarded-Proto "https"\n'
         '    RequestHeader set X-Real-IP "%{REMOTE_ADDR}s"\n'
         "    RewriteEngine On\n"
@@ -368,14 +379,50 @@ def decode_activation_code(code_str):
         data = json.loads(base64.urlsafe_b64decode(b64 + pad).decode("utf-8"))
     except Exception:
         raise ValueError("Corrupted or invalid QuickConnect activation code.")
+    if not isinstance(data, dict):
+        raise ValueError("Invalid QuickConnect code format.")
     required = ("slug", "fqdn", "public_url", "hub_host", "hub_port", "hub_pub", "client_priv", "tunnel_ip")
     for k in required:
         if not data.get(k):
             raise ValueError(f"Incomplete QuickConnect code (missing {k}).")
-    if not _DOMAIN_RE.match(str(data["hub_host"]).lower()):
+    slug = str(data["slug"]).strip().lower()
+    fqdn = str(data["fqdn"]).strip().lower()
+    hub_host = str(data["hub_host"]).strip().lower()
+    pub_url = str(data["public_url"]).strip()
+    hub_pub = str(data["hub_pub"]).strip()
+    client_priv = str(data["client_priv"]).strip()
+    tunnel_ip = str(data["tunnel_ip"]).strip()
+    if not _SLUG_RE.match(slug):
+        raise ValueError("Invalid slug inside activation code.")
+    if not _DOMAIN_RE.match(fqdn):
+        raise ValueError("Invalid FQDN inside activation code.")
+    if not _DOMAIN_RE.match(hub_host):
         raise ValueError("Invalid hub hostname inside activation code.")
-    if not re.match(r"^10\.77\.0\.\d{1,3}$", str(data["tunnel_ip"])):
+    if not pub_url.startswith("https://") or any(ch in pub_url for ch in ("\r", "\n", " ", '"', "'", "<", ">")):
+        raise ValueError("Invalid public URL inside activation code (HTTPS required).")
+    if not _WG_KEY_RE.match(hub_pub) or not _WG_KEY_RE.match(client_priv):
+        raise ValueError("Invalid WireGuard key format inside activation code.")
+    try:
+        hport = int(data["hub_port"])
+        if not (1 <= hport <= 65535):
+            raise ValueError()
+    except Exception:
+        raise ValueError("Invalid hub port inside activation code.")
+    try:
+        ip_obj = ipaddress.IPv4Address(tunnel_ip)
+        octets = str(ip_obj).split(".")
+        if octets[:3] != WG_SUBNET_PREFIX.split(".") or not (2 <= int(octets[3]) <= 254):
+            raise ValueError()
+    except Exception:
         raise ValueError("Invalid tunnel IP inside activation code.")
+    data["slug"] = slug
+    data["fqdn"] = fqdn
+    data["hub_host"] = hub_host
+    data["hub_port"] = hport
+    data["hub_pub"] = hub_pub
+    data["client_priv"] = client_priv
+    data["tunnel_ip"] = str(ip_obj)
+    data["public_url"] = pub_url
     return data
 
 

@@ -43,7 +43,8 @@ namespace IsrBoxDrive
                     if (!recent)
                     {
                         File.WriteAllText(stamp, "1");
-                        Process.Start("explorer.exe", "\"" + Application.ExecutablePath + "\"");
+                        string winExplorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+                        Process.Start(winExplorer, "\"" + Application.ExecutablePath + "\"");
                         return;
                     }
                 }
@@ -965,7 +966,7 @@ namespace IsrBoxDrive
             string url = BuildEffectiveWebdavUrl();
             string user = (_txtUser.Text ?? "").Trim();
             string pass = _txtPass.Text ?? "";
-            if (string.IsNullOrEmpty(url) || !url.StartsWith("http", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(user) || string.IsNullOrEmpty(pass))
+            if (string.IsNullOrEmpty(url) || !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(user) || string.IsNullOrEmpty(pass))
             {
                 MessageBox.Show(Tr("Veuillez renseigner l'URL, l'utilisateur et le mot de passe.", "Please enter URL, username and password.", "Introduce URL, usuario y contrasena."), "IsrBox Drive", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
@@ -1040,7 +1041,7 @@ namespace IsrBoxDrive
             string pass = _txtPass.Text ?? "";
             string dl = SelectedDriveLetter();
 
-            if (string.IsNullOrEmpty(url) || !url.StartsWith("http", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(user) || string.IsNullOrEmpty(pass))
+            if (string.IsNullOrEmpty(url) || !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(user) || string.IsNullOrEmpty(pass))
             {
                 MessageBox.Show(this, Tr("Veuillez renseigner l'URL, l'utilisateur et le mot de passe.", "Please enter URL, username and password.", "Introduce URL, usuario y contrasena."), "IsrBox Drive", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;

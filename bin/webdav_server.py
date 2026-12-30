@@ -311,7 +311,10 @@ class DefaultIsrBoxBackend:
         pw = pwd.getpwnam(username)
         uid = pw.pw_uid
         gid = grp.getgrnam(group_name).gr_gid if group_name else pw.pw_gid
-        supp_groups = [g.gr_gid for g in grp.getgrall() if username in g.gr_mem]
+        try:
+            supp_groups = list(os.getgrouplist(username, pw.pw_gid))
+        except Exception:
+            supp_groups = [g.gr_gid for g in grp.getgrall() if username in g.gr_mem]
         if pw.pw_gid not in supp_groups:
             supp_groups.append(pw.pw_gid)
         if gid not in supp_groups:
@@ -368,37 +371,45 @@ class DefaultIsrBoxBackend:
             os.close(data_r)
             os.close(err_w)
             write_broken = False
+            out = b""
             try:
-                for chunk in chunk_iter:
-                    if not chunk:
-                        continue
-                    view = memoryview(chunk)
-                    sent = 0
-                    while sent < len(view):
-                        try:
-                            n = os.write(data_w, view[sent:])
-                            if n <= 0:
+                try:
+                    for chunk in chunk_iter:
+                        if not chunk:
+                            continue
+                        view = memoryview(chunk)
+                        sent = 0
+                        while sent < len(view):
+                            try:
+                                n = os.write(data_w, view[sent:])
+                                if n <= 0:
+                                    write_broken = True
+                                    break
+                                sent += n
+                            except BrokenPipeError:
                                 write_broken = True
                                 break
-                            sent += n
-                        except BrokenPipeError:
-                            write_broken = True
+                        if write_broken:
                             break
-                    if write_broken:
+                finally:
+                    try:
+                        os.close(data_w)
+                    except OSError:
+                        pass
+                while True:
+                    blk = os.read(err_r, 4096)
+                    if not blk:
                         break
+                    out += blk
             finally:
                 try:
-                    os.close(data_w)
+                    os.close(err_r)
                 except OSError:
                     pass
-            out = b""
-            while True:
-                blk = os.read(err_r, 4096)
-                if not blk:
-                    break
-                out += blk
-            os.close(err_r)
-            os.waitpid(pid, 0)
+                try:
+                    os.waitpid(pid, 0)
+                except ChildProcessError:
+                    pass
             msg = out.decode("utf-8", errors="replace")
             if msg == "OK":
                 return
@@ -421,12 +432,21 @@ class WebDAVHandler(BaseHTTPRequestHandler):
         # Keep systemd journal quiet for normal requests; errors go to stderr
         pass
 
+    timeout = 45
+
     def _client_ip(self):
         remote = self.client_address[0] if self.client_address else "0.0.0.0"
         if remote in ("127.0.0.1", "::1"):
             xff = self.headers.get("X-Forwarded-For", "")
             if xff:
                 parts = [p.strip() for p in xff.split(",") if p.strip()]
+                # Prefer X-Real-IP / first non-tunnel hop when proxied through QuickConnect Hub (10.77.0.1)
+                for p in reversed(parts):
+                    if p != "10.77.0.1" and p not in ("127.0.0.1", "::1"):
+                        return p
+                xreal = (self.headers.get("X-Real-IP") or "").strip()
+                if xreal and xreal != "10.77.0.1":
+                    return xreal
                 if parts:
                     return parts[-1]
         return remote
@@ -491,15 +511,21 @@ class WebDAVHandler(BaseHTTPRequestHandler):
             self._send_auth_required()
             return None
 
-        ok, reason = self.server.backend.authenticate(username, password)
-        if not ok:
-            _rate_limit_record_fail(ip, username, f"webdav_{reason or 'invalid'}")
+        clean_u = re.sub(r"[^a-zA-Z0-9._-]", "", username).strip(".-")
+        if not clean_u or ".." in clean_u:
+            _rate_limit_record_fail(ip, "invalid", "webdav_invalid_user")
             time.sleep(0.35)
             self._send_auth_required()
             return None
 
-        _rate_limit_clear(ip)
-        return re.sub(r"[^a-zA-Z0-9._-]", "", username)
+        ok, reason = self.server.backend.authenticate(clean_u, password)
+        if not ok:
+            _rate_limit_record_fail(ip, clean_u, f"webdav_{reason or 'invalid'}")
+            time.sleep(0.35)
+            self._send_auth_required()
+            return None
+
+        return clean_u
 
     def _resolve_dav_target(self, username, parts):
         """
@@ -1135,16 +1161,22 @@ class WebDAVHandler(BaseHTTPRequestHandler):
         if not token:
             token = f"urn:uuid:{uuid.uuid4()}"
             owner = user
-            if body and b"<!ENTITY" not in body and b"<!entity" not in body:
-                try:
-                    root = ET.fromstring(body)
-                    for el in root.iter():
-                        if el.tag.endswith("owner") and el.text and el.text.strip():
-                            owner = el.text.strip()[:128]
-                            break
-                except Exception:
-                    pass
+            if body:
+                bchk = body.replace(b"\x00", b"").lower()
+                if b"<!entity" not in bchk and b"<!doctype" not in bchk:
+                    try:
+                        root = ET.fromstring(body)
+                        for el in root.iter():
+                            if el.tag.endswith("owner") and el.text and el.text.strip():
+                                owner = el.text.strip()[:128]
+                                break
+                    except Exception:
+                        pass
             with _LOCKS_MUTEX:
+                if len(_LOCKS) >= 1024:
+                    oldest = sorted(_LOCKS.items(), key=lambda kv: kv[1].get("expires", 0))[:256]
+                    for k, _ in oldest:
+                        _LOCKS.pop(k, None)
                 _LOCKS[token] = {
                     "path": self.path,
                     "owner": owner,

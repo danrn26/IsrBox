@@ -555,6 +555,9 @@ def _apply_header_footer_to_page(fitz, page, hf_cfg, num, total):
         page.insert_textbox(box, txt, **kw)
 
 
+_WM_PNG_CACHE = {}
+
+
 def _apply_watermark_to_page(fitz, page, wm):
     text = str(wm.get("text") or "").strip()
     if not text:
@@ -566,31 +569,40 @@ def _apply_watermark_to_page(fitz, page, wm):
     opacity = max(0.04, min(0.85, float(wm.get("opacity", 0.18))))
     col = _hex_to_rgb01(wm.get("color", "#dc2626"), (0.86, 0.15, 0.15))
 
-    # Render watermark via Pillow RGBA image for consistent opacity + arbitrary rotation on every PyMuPDF version
+    # Render watermark via Pillow RGBA image (capped to 1600px max side + cached across pages)
     PILImage = _import_pil()
     if PILImage is not None:
+        PILImage.MAX_IMAGE_PIXELS = 35_000_000
         from PIL import ImageDraw, ImageFont
-        scale = 2
-        w_px = max(200, int(pw * scale))
-        h_px = max(200, int(ph * scale))
-        img = PILImage.new("RGBA", (w_px, h_px), (0, 0, 0, 0))
-        txt_layer = PILImage.new("RGBA", (w_px, h_px), (0, 0, 0, 0))
-        draw = ImageDraw.Draw(txt_layer)
-        ttf_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-        try:
-            font = ImageFont.truetype(ttf_path, int(fsize * scale)) if os.path.isfile(ttf_path) else ImageFont.load_default()
-        except Exception:
-            font = ImageFont.load_default()
-        bbox = draw.textbbox((0, 0), text, font=font)
-        tw = bbox[2] - bbox[0]
-        th = bbox[3] - bbox[1]
-        rgba = (int(col[0] * 255), int(col[1] * 255), int(col[2] * 255), int(opacity * 255))
-        draw.text(((w_px - tw) / 2, (h_px - th) / 2), text, font=font, fill=rgba)
-        rotated = txt_layer.rotate(angle, resample=PILImage.BICUBIC, expand=False)
-        img.alpha_composite(rotated)
-        buf = io.BytesIO()
-        img.save(buf, format="PNG")
-        page.insert_image(rect, stream=buf.getvalue(), keep_proportion=False, overlay=True)
+        max_dim = max(pw, ph, 1.0)
+        scale = min(2.0, 1600.0 / max_dim)
+        w_px = max(200, min(1600, int(pw * scale)))
+        h_px = max(200, min(1600, int(ph * scale)))
+        cache_key = (text, w_px, h_px, round(fsize * scale), round(angle, 1), round(opacity, 2), col)
+        png_bytes = _WM_PNG_CACHE.get(cache_key)
+        if png_bytes is None:
+            img = PILImage.new("RGBA", (w_px, h_px), (0, 0, 0, 0))
+            txt_layer = PILImage.new("RGBA", (w_px, h_px), (0, 0, 0, 0))
+            draw = ImageDraw.Draw(txt_layer)
+            ttf_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+            try:
+                font = ImageFont.truetype(ttf_path, max(10, int(fsize * scale))) if os.path.isfile(ttf_path) else ImageFont.load_default()
+            except Exception:
+                font = ImageFont.load_default()
+            bbox = draw.textbbox((0, 0), text, font=font)
+            tw = bbox[2] - bbox[0]
+            th = bbox[3] - bbox[1]
+            rgba = (int(col[0] * 255), int(col[1] * 255), int(col[2] * 255), int(opacity * 255))
+            draw.text(((w_px - tw) / 2, (h_px - th) / 2), text, font=font, fill=rgba)
+            rotated = txt_layer.rotate(angle, resample=PILImage.BICUBIC, expand=False)
+            img.alpha_composite(rotated)
+            buf = io.BytesIO()
+            img.save(buf, format="PNG")
+            png_bytes = buf.getvalue()
+            if len(_WM_PNG_CACHE) > 24:
+                _WM_PNG_CACHE.clear()
+            _WM_PNG_CACHE[cache_key] = png_bytes
+        page.insert_image(rect, stream=png_bytes, keep_proportion=False, overlay=True)
         return
 
     # Vector fallback if PIL unavailable

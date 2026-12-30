@@ -537,14 +537,16 @@ def apply_apache_hardening(enable_hsts=False, reload_now=True):
         "TraceEnable Off\n\n"
         "<IfModule mod_ssl.c>\n"
         "    SSLProtocol all -SSLv3 -TLSv1 -TLSv1.1\n"
+        "    SSLCipherSuite ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305\n"
         "    SSLHonorCipherOrder off\n"
+        "    SSLCompression off\n"
         "    SSLSessionTickets off\n"
         "</IfModule>\n\n"
         "<IfModule mod_headers.c>\n"
         '    Header always set X-Content-Type-Options "nosniff"\n'
         '    Header always set X-Frame-Options "SAMEORIGIN"\n'
         '    Header always set Referrer-Policy "same-origin"\n'
-        '    Header always set Permissions-Policy "geolocation=(), microphone=(), camera=()"\n'
+        '    Header always set Permissions-Policy "geolocation=(), microphone=(), camera=(), payment=(), usb=()"\n'
         '    Header always set Content-Security-Policy "object-src \'none\'; base-uri \'self\'; frame-ancestors \'self\'"\n'
         f"{hsts_line}"
         "</IfModule>\n\n"
@@ -564,6 +566,29 @@ def apply_apache_hardening(enable_hsts=False, reload_now=True):
     with open(APACHE_SEC_CONF, "w", encoding="utf-8") as f:
         f.write(conf_txt)
     os.chmod(APACHE_SEC_CONF, 0o644)
+
+    # Also apply hardened PHP Apache INI (fixes PCRE JIT warnings & disables expose_php)
+    try:
+        import glob as _glob
+        php_ini_txt = (
+            "; Managed by IsrBox Security Manager\n"
+            "pcre.jit = 0\n"
+            "expose_php = Off\n"
+            "display_errors = Off\n"
+            "log_errors = On\n"
+            "session.use_strict_mode = 1\n"
+            "session.use_only_cookies = 1\n"
+            "session.cookie_httponly = 1\n"
+            "session.cookie_samesite = Lax\n"
+        )
+        for conf_d in _glob.glob("/etc/php/*/apache2/conf.d"):
+            if os.path.isdir(conf_d):
+                ini_p = os.path.join(conf_d, "99-isrbox-hardening.ini")
+                with open(ini_p, "w", encoding="utf-8") as pf:
+                    pf.write(php_ini_txt)
+                os.chmod(ini_p, 0o644)
+    except OSError:
+        pass
 
     if shutil.which("a2enmod"):
         subprocess.run(["a2enmod", "headers", "ssl", "deflate", "expires"], capture_output=True, timeout=15)

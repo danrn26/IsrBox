@@ -7,6 +7,7 @@
   function getServerBase() {
     // Empty on web (same-origin); configurable when wrapped inside Capacitor later
     const saved = (localStorage.getItem('isrbox_server_url') || '').trim().replace(/\/+$/, '');
+    if (saved && !/^https?:\/\/[^/\s]+$/i.test(saved)) return '';
     return saved || '';
   }
 
@@ -111,6 +112,16 @@
     return fullUrl('/?' + q.toString());
   }
 
+  function photoThumbUrl(share, rel, dim = 240) {
+    const q = new URLSearchParams({
+      thumb: '1',
+      share: share || 'home',
+      rel: rel || '',
+      dim: String(dim),
+    });
+    return fullUrl('/api/photos.php?' + q.toString());
+  }
+
   global.IsrMobileAPI = {
     boot,
     fullUrl,
@@ -118,5 +129,6 @@
     apiPost,
     apiUpload,
     fileDownloadUrl,
+    photoThumbUrl,
   };
 })(window);

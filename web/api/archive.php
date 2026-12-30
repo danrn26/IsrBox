@@ -164,6 +164,7 @@ switch ($action) {
     case 'extract':
         set_time_limit(600);
         $rawJson = (string)($_POST['payload'] ?? '{}');
+        if (strlen($rawJson) > 2 * 1024 * 1024) { api_json(['ok' => false, 'error' => 'Payload exceeds 2 MB limit.'], 413); }
         $payload = json_decode($rawJson, true);
         if (!is_array($payload)) {
             api_json(['ok' => false, 'error' => 'Invalid JSON payload.'], 400);
@@ -175,6 +176,7 @@ switch ($action) {
     case 'create':
         set_time_limit(600);
         $rawJson = (string)($_POST['payload'] ?? '{}');
+        if (strlen($rawJson) > 2 * 1024 * 1024) { api_json(['ok' => false, 'error' => 'Payload exceeds 2 MB limit.'], 413); }
         $payload = json_decode($rawJson, true);
         if (!is_array($payload)) {
             api_json(['ok' => false, 'error' => 'Invalid JSON payload.'], 400);
@@ -186,6 +188,7 @@ switch ($action) {
     case 'add':
         set_time_limit(600);
         $rawJson = (string)($_POST['payload'] ?? '{}');
+        if (strlen($rawJson) > 2 * 1024 * 1024) { api_json(['ok' => false, 'error' => 'Payload exceeds 2 MB limit.'], 413); }
         $payload = json_decode($rawJson, true);
         if (!is_array($payload)) {
             api_json(['ok' => false, 'error' => 'Invalid JSON payload.'], 400);
@@ -197,6 +200,7 @@ switch ($action) {
     case 'delete':
         set_time_limit(300);
         $rawJson = (string)($_POST['payload'] ?? '{}');
+        if (strlen($rawJson) > 2 * 1024 * 1024) { api_json(['ok' => false, 'error' => 'Payload exceeds 2 MB limit.'], 413); }
         $payload = json_decode($rawJson, true);
         if (!is_array($payload)) {
             api_json(['ok' => false, 'error' => 'Invalid JSON payload.'], 400);
@@ -217,6 +221,7 @@ switch ($action) {
     case 'convert':
         set_time_limit(600);
         $rawJson = (string)($_POST['payload'] ?? '{}');
+        if (strlen($rawJson) > 2 * 1024 * 1024) { api_json(['ok' => false, 'error' => 'Payload exceeds 2 MB limit.'], 413); }
         $payload = json_decode($rawJson, true);
         if (!is_array($payload)) {
             api_json(['ok' => false, 'error' => 'Invalid JSON payload.'], 400);

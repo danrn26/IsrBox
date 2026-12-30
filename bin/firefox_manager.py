@@ -34,10 +34,31 @@ DISPLAY_MIN = 20
 DISPLAY_MAX = 99
 
 _LOCK = threading.Lock()
-_SAFE_USER_RE = re.compile(r"^[a-zA-Z0-9._-]{1,64}$")
-_DOMAIN_RE = re.compile(r"^[a-zA-Z0-9.-]{1,253}$")
+_SAFE_USER_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}\Z")
+_DOMAIN_RE = re.compile(r"^[a-zA-Z0-9.-]{1,253}\Z")
 _LAST_STOP_REASONS = {}
 _WATCHDOG_STARTED = False
+
+
+def _safe_write_owned(path, data, uid, gid, mode=0o600):
+    """Write a file safely without following symlinks and set ownership/mode via FD."""
+    if os.path.islink(path):
+        os.unlink(path)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, mode)
+    try:
+        raw = data if isinstance(data, (bytes, bytearray)) else str(data).encode("utf-8")
+        os.fchown(fd, uid, gid)
+        os.fchmod(fd, mode)
+        view = memoryview(raw)
+        sent = 0
+        while sent < len(view):
+            n = os.write(fd, view[sent:])
+            if n <= 0:
+                raise OSError("Short write")
+            sent += n
+    finally:
+        os.close(fd)
 
 DEFAULT_LIMITS = {
     "enabled": True,
@@ -729,13 +750,9 @@ def _write_vnc_passwd(pw_file, vnc_pass, uid, gid, use_tigervnc):
         )
         if r.returncode != 0 or len(r.stdout) < 8:
             raise RuntimeError(f"tigervncpasswd failed: {(r.stderr or b'').decode('utf-8', errors='replace')[:200]}")
-        with open(pw_file, "wb") as f:
-            f.write(r.stdout)
+        _safe_write_owned(pw_file, r.stdout, uid, gid, 0o600)
     else:
-        with open(pw_file, "w", encoding="utf-8") as f:
-            f.write(vnc_pass + "\n")
-    os.chown(pw_file, uid, gid)
-    os.chmod(pw_file, 0o600)
+        _safe_write_owned(pw_file, vnc_pass + "\n", uid, gid, 0o600)
 
 
 def ensure_tigervnc_installed():
@@ -996,31 +1013,27 @@ def _prepare_user_env(username, lang, data_dir):
         except OSError:
             pass
     prefs_js_path = os.path.join(prof_dir, "prefs.js")
-    if os.path.isfile(prefs_js_path):
+    if os.path.isfile(prefs_js_path) and not os.path.islink(prefs_js_path):
         try:
             with open(prefs_js_path, "r", encoding="utf-8", errors="ignore") as f:
                 lines = f.readlines()
             filtered = [ln for ln in lines if "toolkit.startup.recent_crashes" not in ln]
             if len(filtered) != len(lines):
-                with open(prefs_js_path, "w", encoding="utf-8") as f:
-                    f.writelines(filtered)
-                os.chown(prefs_js_path, uid, smb_gid)
-                os.chmod(prefs_js_path, 0o600)
+                _safe_write_owned(prefs_js_path, "".join(filtered), uid, smb_gid, 0o600)
         except OSError:
             pass
 
-    os.makedirs(downloads_dir, exist_ok=True)
-    try:
-        os.chown(downloads_dir, uid, smb_gid)
-        os.chmod(downloads_dir, 0o770)
-    except OSError:
-        pass
+    if not os.path.islink(downloads_dir):
+        os.makedirs(downloads_dir, exist_ok=True)
+        try:
+            if not os.path.islink(downloads_dir):
+                os.chown(downloads_dir, uid, smb_gid)
+                os.chmod(downloads_dir, 0o770)
+        except OSError:
+            pass
 
     rc_path = os.path.join(cfg_dir, "rc.xml")
-    with open(rc_path, "w", encoding="utf-8") as f:
-        f.write(OPENBOX_RC_XML)
-    os.chown(rc_path, uid, smb_gid)
-    os.chmod(rc_path, 0o600)
+    _safe_write_owned(rc_path, OPENBOX_RC_XML, uid, smb_gid, 0o600)
 
     accept_lang = {
         "fr": "fr-FR, fr, en-US, en",
@@ -1061,10 +1074,7 @@ user_pref("browser.aboutwelcome.enabled", false);
 user_pref("trailhead.firstrun.didSeeAboutWelcome", true);
 user_pref("browser.tabs.inTitlebar", 0);
 """
-    with open(user_js_path, "w", encoding="utf-8") as f:
-        f.write(user_js)
-    os.chown(user_js_path, uid, smb_gid)
-    os.chmod(user_js_path, 0o600)
+    _safe_write_owned(user_js_path, user_js, uid, smb_gid, 0o600)
 
     return {
         "uid": uid,
@@ -1095,7 +1105,8 @@ def _build_novnc_url(token, vnc_password, resize_mode="scale"):
     ws_path = quote(f"firefox-vnc/websockify?token={token}", safe="")
     pw = quote(vnc_password, safe="")
     rmode = "remote" if resize_mode == "remote" else "scale"
-    return f"/firefox-vnc/vnc.html?autoconnect=1&resize={rmode}&reconnect=1&reconnect_delay=2000&show_dot=true&path={ws_path}&password={pw}"
+    # Pass VNC password via URL hash fragment so it is never sent to Apache access logs
+    return f"/firefox-vnc/vnc.html?autoconnect=1&resize={rmode}&reconnect=1&reconnect_delay=2000&show_dot=true&path={ws_path}#password={pw}"
 
 
 def _build_user_limits_meta(limits, username, sess=None, used_today_sec=None):

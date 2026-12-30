@@ -44,21 +44,21 @@ function isr_client_ip(array $policy): string {
     if (empty($policy['trust_proxy_headers']) || !isr_is_private_or_loopback_ip($remote)) {
         return $remote;
     }
-    if (!empty($_SERVER['HTTP_CF_CONNECTING_IP']) && filter_var($_SERVER['HTTP_CF_CONNECTING_IP'], FILTER_VALIDATE_IP)) {
-        return (string)$_SERVER['HTTP_CF_CONNECTING_IP'];
-    }
     if (!empty($_SERVER['HTTP_X_FORWARDED_FOR'])) {
         $parts = array_reverse(array_map('trim', explode(',', (string)$_SERVER['HTTP_X_FORWARDED_FOR'])));
         foreach ($parts as $cand) {
-            if (filter_var($cand, FILTER_VALIDATE_IP) && !isr_is_private_or_loopback_ip($cand)) {
+            if ($cand !== '10.77.0.1' && filter_var($cand, FILTER_VALIDATE_IP) && !isr_is_private_or_loopback_ip($cand)) {
                 return $cand;
             }
         }
         foreach ($parts as $cand) {
-            if (filter_var($cand, FILTER_VALIDATE_IP)) {
+            if ($cand !== '10.77.0.1' && filter_var($cand, FILTER_VALIDATE_IP)) {
                 return $cand;
             }
         }
+    }
+    if (!empty($_SERVER['HTTP_X_REAL_IP']) && $_SERVER['HTTP_X_REAL_IP'] !== '10.77.0.1' && filter_var($_SERVER['HTTP_X_REAL_IP'], FILTER_VALIDATE_IP)) {
+        return (string)$_SERVER['HTTP_X_REAL_IP'];
     }
     return $remote;
 }
@@ -89,8 +89,11 @@ if (!empty($_SESSION['smb_user']) && $session_idle_min > 0 && !empty($_SESSION['
     header('Location: /?idle=1');
     exit;
 }
-if (!empty($_SESSION['smb_user'])) {
-    $_SESSION['last_activity'] = time();
+if (!empty($_SESSION['smb_user']) && !isset($_GET['ajax_admin_monitoring']) && !isset($_GET['ajax_admin_firefox'])) {
+    $nowAct = time();
+    if (($nowAct - (int)($_SESSION['last_activity'] ?? 0)) >= 30) {
+        $_SESSION['last_activity'] = $nowAct;
+    }
 }
 
 // Expire stale pending 2FA challenges after 5 minutes
@@ -115,67 +118,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
     // Release session lock before slow PAM/socket calls or rate-limit sleep
     @session_write_close();
 
-    if (!is_dir(TMP_UPLOAD_DIR)) @mkdir(TMP_UPLOAD_DIR, 0770, true);
-    $rl_file = TMP_UPLOAD_DIR . '/rl_' . hash('sha256', $client_ip) . '.json';
     $attemptUser = strtolower(trim((string)($postAct === 'login_2fa' ? $pendingUser : ($_POST['username'] ?? ''))));
-    $rl_user_file = $attemptUser !== '' ? (TMP_UPLOAD_DIR . '/rlu_' . hash('sha256', $attemptUser) . '.json') : null;
-    $now = time();
 
-    $readRl = function(string $fp) use ($now): array {
-        $raw = @file_get_contents($fp);
-        $arr = is_string($raw) ? (json_decode($raw, true) ?: []) : [];
-        return array_values(array_filter($arr, fn($ts) => ($now - (int)$ts) < 900));
-    };
-
-    $rl = [];
-    $rl_fp = @fopen($rl_file, 'c+');
-    if ($rl_fp && @flock($rl_fp, LOCK_EX)) {
-        $raw_rl = stream_get_contents($rl_fp);
-        $rl = is_string($raw_rl) ? (json_decode($raw_rl, true) ?: []) : [];
-        $rl = array_values(array_filter($rl, fn($ts) => ($now - (int)$ts) < 900));
-    }
-    $rl_u = $rl_user_file ? $readRl($rl_user_file) : [];
-
-    $recordFail = function(string $failUser, string $reason) use (&$rl, &$rl_u, $rl_fp, $rl_file, $rl_user_file, $now, $client_ip) {
-        $rl[] = $now;
-        if ($rl_fp) {
-            ftruncate($rl_fp, 0);
-            rewind($rl_fp);
-            fwrite($rl_fp, json_encode($rl));
-            fflush($rl_fp);
-            @flock($rl_fp, LOCK_UN);
-            @fclose($rl_fp);
-        } else {
-            @file_put_contents($rl_file, json_encode($rl), LOCK_EX);
-        }
-        if ($rl_user_file) {
-            $rl_u[] = $now;
-            @file_put_contents($rl_user_file, json_encode($rl_u), LOCK_EX);
+    $recordFail = function(string $failUser, string $reason) use ($client_ip) {
+        $uKey = strtolower(trim($failUser));
+        api_rate_limit('login_ip', $client_ip, 5, 900, 'fail');
+        if ($uKey !== '') {
+            api_rate_limit('login_user', $uKey, 8, 900, 'fail');
         }
         error_log("SambaManager auth failure user=" . preg_replace('/[^a-zA-Z0-9._-]/', '_', $failUser) . " rhost={$client_ip} reason={$reason}");
         @call_mgr(['--api-sec-log-fail', $client_ip, $failUser, $reason]);
         usleep(400000);
     };
 
-    if (count($rl) >= 5 || count($rl_u) >= 8) {
-        if ($rl_fp) { @flock($rl_fp, LOCK_UN); @fclose($rl_fp); }
+    $ipBlocked = api_rate_limit('login_ip', $client_ip, 5, 900, 'check');
+    $userBlocked = ($attemptUser !== '') && api_rate_limit('login_user', $attemptUser, 8, 900, 'check');
+
+    if ($ipBlocked || $userBlocked) {
         @call_mgr(['--api-sec-log-fail', $client_ip, $attemptUser, 'rate_limited']);
         $login_err = 'Too many failed attempts (15 min) / Trop de tentatives (15 min) / Demasiados intentos (15 min).';
     } elseif (!hash_equals($sessionCsrf, (string)($_POST['csrf'] ?? ''))) {
-        if ($rl_fp) { @flock($rl_fp, LOCK_UN); @fclose($rl_fp); }
         $login_err = 'Session expired / Session expirée / Sesión caducada.';
     } elseif ($postAct === 'login_2fa') {
         $code = trim((string)($_POST['totp_code'] ?? ''));
         if ($pendingUser === '') {
-            if ($rl_fp) { @flock($rl_fp, LOCK_UN); @fclose($rl_fp); }
             $login_err = '2FA session expired. Please sign in again.';
         } else {
             [$vRc, $vOut] = call_mgr(['--api-sec-2fa-verify', $pendingUser, $code]);
             $vRes = json_decode($vOut, true);
             if ($vRc === 0 && !empty($vRes['ok'])) {
-                if ($rl_fp) { @flock($rl_fp, LOCK_UN); @fclose($rl_fp); }
-                if (is_file($rl_file)) @unlink($rl_file);
-                if ($rl_user_file && is_file($rl_user_file)) @unlink($rl_user_file);
+                api_rate_limit('login_user', strtolower($pendingUser), 8, 900, 'clear');
                 api_start_session(false);
                 unset($_SESSION['pending_2fa_user'], $_SESSION['pending_2fa_admin'], $_SESSION['pending_2fa_at']);
                 session_regenerate_id(true);
@@ -198,11 +170,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
         [$rc, $out] = call_mgr(['--api-auth', $u, $p]);
         $auth = json_decode($out, true);
         if ($rc === 0 && !empty($auth['ok'])) {
-            if ($rl_fp) { @flock($rl_fp, LOCK_UN); @fclose($rl_fp); }
-            if (is_file($rl_file)) @unlink($rl_file);
-            if ($rl_user_file && is_file($rl_user_file)) @unlink($rl_user_file);
             api_start_session(false);
             if (!empty($auth['requires_2fa'])) {
+                // Keep rate-limit intact until 2FA succeeds (prevents 2FA brute-force reset)
                 session_regenerate_id(true);
                 $_SESSION['pending_2fa_user'] = $auth['user'];
                 $_SESSION['pending_2fa_admin'] = !empty($auth['is_admin']);
@@ -211,6 +181,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
                 header('Location: /');
                 exit;
             }
+            api_rate_limit('login_user', strtolower((string)$auth['user']), 8, 900, 'clear');
             session_regenerate_id(true);
             $_SESSION['smb_user'] = $auth['user'];
             $_SESSION['is_admin'] = !empty($auth['is_admin']);
@@ -452,9 +423,15 @@ if (isset($_GET['download_file'])) {
         header('Content-Disposition: ' . $disp . '; filename="' . str_replace(['"', "\r", "\n"], '', (string)$meta['name']) . '"');
         header('Accept-Ranges: bytes');
         $rangeHdr = (string)($_SERVER['HTTP_RANGE'] ?? '');
-        if ($inline && $fileSize > 0 && preg_match('/^bytes=(\d*)-(\d*)$/', trim($rangeHdr), $rm)) {
-            $start = ($rm[1] !== '') ? (int)$rm[1] : 0;
-            $end = ($rm[2] !== '') ? (int)$rm[2] : ($fileSize - 1);
+        if ($fileSize > 0 && preg_match('/^bytes=(\d*)-(\d*)$/', trim($rangeHdr), $rm) && ($rm[1] !== '' || $rm[2] !== '')) {
+            if ($rm[1] === '' && $rm[2] !== '') {
+                $suffix = (int)$rm[2];
+                $start = max(0, $fileSize - $suffix);
+                $end = $fileSize - 1;
+            } else {
+                $start = (int)$rm[1];
+                $end = ($rm[2] !== '') ? (int)$rm[2] : ($fileSize - 1);
+            }
             if ($start >= $fileSize || $end < $start) {
                 http_response_code(416);
                 header("Content-Range: bytes */{$fileSize}");
@@ -473,6 +450,7 @@ if (isset($_GET['download_file'])) {
                     $chunk = fread($fp, min(65536, $rem));
                     if ($chunk === false || $chunk === '') break;
                     echo $chunk;
+                    @flush();
                     $rem -= strlen($chunk);
                 }
                 fclose($fp);
@@ -548,9 +526,12 @@ $csrf_token = (string)$_SESSION['csrf'];
 
 $init_share = $_GET['share'] ?? 'home';
 $init_path = $_GET['path'] ?? '';
-[$fRc, $fJson] = call_mgr(['--api-files-list', $cur_user, $init_share, $init_path]);
-$fdata = json_decode($fJson, true) ?: [];
-if ($fRc !== 0 && !$flash) $flash = ['err', $fJson];
+$fdata = [];
+if (!$force_2fa_setup) {
+    [$fRc, $fJson] = call_mgr(['--api-files-list', $cur_user, $init_share, $init_path]);
+    $fdata = json_decode($fJson, true) ?: [];
+    if ($fRc !== 0 && !$flash) $flash = ['err', $fJson];
+}
 
 // Lazy-load heavy --api-status asynchronously in admin-panel.js so desktop renders immediately
 $data = [];

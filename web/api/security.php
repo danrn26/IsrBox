@@ -21,10 +21,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && !empty($_GET['download_win_d
         exit('IsrBox Drive Windows client files not found on server.');
     }
 
-    $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-        || (($_SERVER['SERVER_PORT'] ?? '') == '443')
-        || (strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https');
-    $scheme = $isHttps ? 'https' : 'http';
+    $scheme = api_is_https() ? 'https' : 'http';
     $host = preg_replace('/[^a-zA-Z0-9.\-:\[\]]/', '', (string)($_SERVER['HTTP_HOST'] ?? 'localhost:8088'));
     $serverUrl = $scheme . '://' . $host . '/webdav/';
 
@@ -93,6 +90,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && !empty($_GET['download_win_d
     $eocd = pack('VvvvvVVv', 0x06054b50, 0, 0, $count, $count, strlen($centralDir), $offset, 0);
     $zipBytes = $localData . $centralDir . $eocd;
 
+    while (ob_get_level() > 0) {
+        @ob_end_clean();
+    }
     header('Content-Type: application/zip');
     header('Content-Disposition: attachment; filename="IsrBox-Drive-Windows.zip"');
     header('Content-Length: ' . strlen($zipBytes));
@@ -107,6 +107,11 @@ $allowSetup = in_array($action, ['2fa_status', '2fa_begin', '2fa_confirm'], true
 $auth = api_require_auth($allowSetup);
 $curUser = $auth['user'];
 $isAdmin = $auth['is_admin'];
+
+$isSensitive2fa = in_array($action, ['2fa_confirm', '2fa_disable', '2fa_regen_codes'], true);
+if ($isSensitive2fa && api_rate_limit('sec2fa', $curUser, 6, 900, 'check')) {
+    api_json(['ok' => false, 'error' => 'Too many 2FA verification attempts. Please wait 15 minutes.'], 429);
+}
 
 switch ($action) {
     case '2fa_status':
@@ -152,6 +157,10 @@ switch ($action) {
 
 $decoded = json_decode($out, true);
 if ($rc !== 0) {
+    if ($isSensitive2fa) {
+        api_rate_limit('sec2fa', $curUser, 6, 900, 'fail');
+        usleep(350000);
+    }
     $errMsg = (is_array($decoded) && !empty($decoded['error'])) ? (string)$decoded['error'] : ($out ?: 'Security backend error.');
     api_json(['ok' => false, 'error' => $errMsg], 200);
 }
@@ -160,6 +169,14 @@ if (!is_array($decoded)) {
 }
 if (!array_key_exists('ok', $decoded)) {
     $decoded['ok'] = true;
+}
+if ($isSensitive2fa) {
+    if (!empty($decoded['ok'])) {
+        api_rate_limit('sec2fa', $curUser, 6, 900, 'clear');
+    } else {
+        api_rate_limit('sec2fa', $curUser, 6, 900, 'fail');
+        usleep(350000);
+    }
 }
 if ($action === '2fa_confirm' && !empty($decoded['ok']) && !empty($decoded['enabled'])) {
     api_clear_force_2fa_setup();

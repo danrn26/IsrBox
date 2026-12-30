@@ -700,6 +700,8 @@ blockquote { border-right: 3px solid #3b82f6; padding-right: 1em; margin: 1em 1.
     let savedRange = null;
     let liveDebounce = null;
     let outlineDebounce = null;
+    let statsDebounce = null;
+    let closeActiveEreader = null;
     let dragSrcIdx = null;
 
     // Dropdown management
@@ -814,7 +816,7 @@ blockquote { border-right: 3px solid #3b82f6; padding-right: 1em; margin: 1em 1.
         night: 'body { background:#18181b !important; color:#e4e4e7 !important; } a { color:#60cdff; } .callout { background:#27272a !important; color:#e4e4e7 !important; }'
       }[state.previewTheme] || '';
       const rawHtml = state.viewMode === 'xhtml' ? xhtmlEl.value : richEl.innerHTML;
-      liveFrame.srcdoc = `<!DOCTYPE html><html dir="${dir}"><head><meta charset="UTF-8"><style>${U().sanitizeCss(state.book.css || '')}\n${palette}\nimg{max-width:100%;height:auto;}</style></head><body>${U().sanitizeHtml(rawHtml)}</body></html>`;
+      liveFrame.srcdoc = `<!DOCTYPE html><html dir="${dir}"><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline';"><style>${U().sanitizeCss(state.book.css || '')}\n${palette}\nimg{max-width:100%;height:auto;}</style></head><body>${U().sanitizeHtml(rawHtml)}</body></html>`;
     }
 
     function scheduleLivePreview() {
@@ -826,6 +828,12 @@ blockquote { border-right: 3px solid #3b82f6; padding-right: 1em; margin: 1em 1.
         clearTimeout(outlineDebounce);
         outlineDebounce = setTimeout(refreshOutlineInSidebar, 400);
       }
+    }
+
+    function scheduleUpdateStats() {
+      dirtyBadge.classList.toggle('is-dirty', state.dirty);
+      clearTimeout(statsDebounce);
+      statsDebounce = setTimeout(updateStats, 180);
     }
 
     function updateStats() {
@@ -1044,8 +1052,12 @@ ${bodySec}
     // Upgraded Full E-Reader Modal (Keyboard Nav + 2-Page Spread + Progress Bar)
     function openFullEreaderModal() {
       syncChapterFromEditor();
-      const old = document.getElementById('ep-ereader-modal');
-      if (old) old.remove();
+      if (typeof closeActiveEreader === 'function') {
+        closeActiveEreader();
+      } else {
+        const old = document.getElementById('ep-ereader-modal');
+        if (old) old.remove();
+      }
 
       const modal = document.createElement('div');
       modal.id = 'ep-ereader-modal';
@@ -1103,8 +1115,10 @@ ${bodySec}
       };
       function closeModal() {
         document.removeEventListener('keydown', onErKey);
+        if (closeActiveEreader === closeModal) closeActiveEreader = null;
         modal.remove();
       }
+      closeActiveEreader = closeModal;
       modal.onclick = (e) => { if (e.target === modal) closeModal(); };
       document.addEventListener('keydown', onErKey);
       document.body.appendChild(modal);
@@ -1136,7 +1150,7 @@ ${bodySec}
         const content = erIdx === -1
           ? `<div style="text-align:center;padding:10px"><img src="${escHtml(safeCover)}" style="max-width:100%;max-height:85vh;border-radius:6px"/></div>`
           : U().sanitizeHtml(state.book.chapters[erIdx]?.html || '');
-        frame.srcdoc = `<!DOCTYPE html><html dir="${dir}"><head><meta charset="UTF-8"><style>${U().sanitizeCss(state.book.css || '')}\nbody{font-size:${erZoom}% !important;}\n${palette}\n${spreadCss}\nimg{max-width:100%;height:auto;}</style></head><body>${content}</body></html>`;
+        frame.srcdoc = `<!DOCTYPE html><html dir="${dir}"><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline';"><style>${U().sanitizeCss(state.book.css || '')}\nbody{font-size:${erZoom}% !important;}\n${palette}\n${spreadCss}\nimg{max-width:100%;height:auto;}</style></head><body>${content}</body></html>`;
         const totalSlots = state.book.chapters.length + (hasCover ? 1 : 0);
         const curSlot = erIdx - minIdx + 1;
         const pct = Math.round((curSlot / Math.max(1, totalSlots)) * 100);
@@ -2231,8 +2245,8 @@ ${bodySec}
     };
 
     // Input & keyboard shortcuts
-    richEl.addEventListener('input', () => { markDirty(true); updateStats(); scheduleLivePreview(); });
-    xhtmlEl.addEventListener('input', () => { markDirty(true); updateStats(); scheduleLivePreview(); });
+    richEl.addEventListener('input', () => { markDirty(true); scheduleUpdateStats(); scheduleLivePreview(); });
+    xhtmlEl.addEventListener('input', () => { markDirty(true); scheduleUpdateStats(); scheduleLivePreview(); });
     chTitleInp.addEventListener('input', () => {
       if (state.book.chapters[state.curCh]) state.book.chapters[state.curCh].title = chTitleInp.value;
       markDirty(true);
@@ -2282,6 +2296,8 @@ ${bodySec}
       clearInterval(autoSaveTimer);
       clearTimeout(liveDebounce);
       clearTimeout(outlineDebounce);
+      clearTimeout(statsDebounce);
+      if (typeof closeActiveEreader === 'function') closeActiveEreader();
       document.removeEventListener('click', onDocClickCloseDrops);
       if (state.speaking && window.speechSynthesis) window.speechSynthesis.cancel();
     });

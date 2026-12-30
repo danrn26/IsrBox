@@ -93,7 +93,10 @@ class DefaultWopiBackend:
         pw = pwd.getpwnam(username)
         uid = pw.pw_uid
         gid = grp.getgrnam(group_name).gr_gid if group_name else pw.pw_gid
-        supp_groups = [g.gr_gid for g in grp.getgrall() if username in g.gr_mem]
+        try:
+            supp_groups = list(os.getgrouplist(username, pw.pw_gid))
+        except Exception:
+            supp_groups = [g.gr_gid for g in grp.getgrall() if username in g.gr_mem]
         if pw.pw_gid not in supp_groups:
             supp_groups.append(pw.pw_gid)
         if gid not in supp_groups:
@@ -236,6 +239,7 @@ class DefaultWopiBackend:
 class WopiHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "IsrBox-WOPI/1.0"
+    timeout = 60
 
     def log_message(self, fmt, *args):
         pass

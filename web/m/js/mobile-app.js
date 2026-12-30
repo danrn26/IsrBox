@@ -123,10 +123,12 @@
     photoFolder: 'Pictures',
     photoEntries: [],
     photoLoaded: false,
+    photoError: '',
 
     // Docs tab
     docsEntries: [],
     docsLoaded: false,
+    docsError: '',
 
     // Mail tab
     mailSub: 'inbox', // inbox | contacts | calendar
@@ -137,18 +139,22 @@
     mailMessages: [],
     mailSearch: '',
     mailLoaded: false,
+    mailError: '',
     contacts: [],
     events: [],
 
     // Account tab
     tfaStatus: null,
     webdavStatus: null,
+    accountLoaded: false,
     wgData: null,
 
     // Upload target override
     uploadTarget: null,
     deferredInstallPrompt: null,
   };
+
+  let fileSearchTimer = null;
 
   /* -------------------- DOM Refs -------------------- */
   const $title = document.getElementById('m-title');
@@ -174,6 +180,47 @@
   /* -------------------- Helpers -------------------- */
   function esc(s) {
     return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function sanitizeMailHtml(rawHtml) {
+    try {
+      const doc = new DOMParser().parseFromString(String(rawHtml || ''), 'text/html');
+      doc.querySelectorAll('script,iframe,object,embed,applet,form,input,button,textarea,select,meta,base,link,style,svg,math,noscript,template,audio,video,source').forEach((el) => el.remove());
+      doc.body.querySelectorAll('*').forEach((el) => {
+        for (const attr of Array.from(el.attributes)) {
+          const name = attr.name.toLowerCase();
+          const val = (attr.value || '').trim();
+          if (name.startsWith('on') || name === 'srcdoc' || name === 'formaction' || name === 'xlink:href' || name === 'background') {
+            el.removeAttribute(attr.name);
+            continue;
+          }
+          if (name === 'style') {
+            const cleanStyle = val.replace(/url\s*\([^)]*\)/gi, '').replace(/expression\s*\([^)]*\)/gi, '').replace(/@import[^;]*;?/gi, '');
+            if (cleanStyle.trim()) el.setAttribute('style', cleanStyle);
+            else el.removeAttribute('style');
+            continue;
+          }
+          if (name === 'href') {
+            if (el.tagName === 'A' && /^(https?:\/\/|mailto:|#)/i.test(val)) {
+              el.setAttribute('target', '_blank');
+              el.setAttribute('rel', 'noopener noreferrer');
+            } else {
+              el.removeAttribute(attr.name);
+            }
+            continue;
+          }
+          if (name === 'src') {
+            if (el.tagName === 'IMG' && /^data:image\/(png|jpeg|jpg|gif|webp|bmp);base64,/i.test(val)) {
+              continue;
+            }
+            el.removeAttribute(attr.name);
+          }
+        }
+      });
+      return doc.body.innerHTML;
+    } catch (_) {
+      return `<pre>${esc(rawHtml || '')}</pre>`;
+    }
   }
 
   function fmtBytes(n) {
@@ -663,21 +710,40 @@
         </div>
       </div>` : '';
 
-    const rowsHtml = list.length ? list.map((e, idx) => {
-      const isImg = !e.is_dir && IMG_EXTS.has(String(e.ext || '').toUpperCase());
-      const thumb = isImg
-        ? `<img loading="lazy" src="${esc(API.fileDownloadUrl(state.share, e.rel, true))}" alt="">`
-        : fileIcon(e);
-      return `
-        <div class="m-row" data-idx="${idx}">
-          <div class="m-row-ico">${thumb}</div>
-          <div class="m-row-info">
-            <div class="m-row-name">${esc(e.name)}</div>
-            <div class="m-row-meta">${e.is_dir ? '📁' : fmtBytes(e.size)} · ${esc(e.mtime || '')}</div>
-          </div>
-          <button type="button" class="m-row-more" data-more="${idx}" aria-label="Menu">⋮</button>
-        </div>`;
-    }).join('') : `<div class="m-empty"><div class="m-empty-ico">📂</div>${esc(t('empty_dir'))}</div>`;
+    function buildFilesRows(filteredList) {
+      return filteredList.length ? filteredList.map((e, idx) => {
+        const isImg = !e.is_dir && IMG_EXTS.has(String(e.ext || '').toUpperCase());
+        const thumb = isImg
+          ? `<img loading="lazy" src="${esc(API.photoThumbUrl(state.share, e.rel, 160))}" alt="">`
+          : fileIcon(e);
+        return `
+          <div class="m-row" data-idx="${idx}">
+            <div class="m-row-ico">${thumb}</div>
+            <div class="m-row-info">
+              <div class="m-row-name">${esc(e.name)}</div>
+              <div class="m-row-meta">${e.is_dir ? '📁' : fmtBytes(e.size)} · ${esc(e.mtime || '')}</div>
+            </div>
+            <button type="button" class="m-row-more" data-more="${idx}" aria-label="Menu">⋮</button>
+          </div>`;
+      }).join('') : `<div class="m-empty"><div class="m-empty-ico">📂</div>${esc(t('empty_dir'))}</div>`;
+    }
+
+    function bindFileRowEvents(listBox, filteredList) {
+      listBox.querySelectorAll('.m-row').forEach((row) => {
+        row.onclick = (ev) => {
+          if (ev.target.closest('.m-row-more')) return;
+          const item = filteredList[Number(row.dataset.idx)];
+          if (item) openEntry(item, state.share, filteredList);
+        };
+      });
+      listBox.querySelectorAll('.m-row-more').forEach((btn) => {
+        btn.onclick = (ev) => {
+          ev.stopPropagation();
+          const item = filteredList[Number(btn.dataset.more)];
+          if (item) showEntryActions(item, state.share);
+        };
+      });
+    }
 
     $content.innerHTML = `
       <div class="m-pills">${pillsHtml}</div>
@@ -686,8 +752,11 @@
         <input type="search" class="m-input" id="m-file-q" placeholder="🔍 ${esc(t('search'))}" value="${esc(state.fileSearch)}">
       </div>
       ${pasteBanner}
-      <div class="m-list">${rowsHtml}</div>
+      <div class="m-list" id="m-file-list">${buildFilesRows(list)}</div>
     `;
+
+    const listEl = document.getElementById('m-file-list');
+    bindFileRowEvents(listEl, list);
 
     $content.querySelectorAll('[data-sh]').forEach((b) => {
       b.onclick = () => { state.fileSearch = ''; loadFiles(b.dataset.sh, ''); };
@@ -696,7 +765,18 @@
       b.onclick = () => { state.fileSearch = ''; loadFiles(state.share, b.dataset.cp); };
     });
     const qInp = document.getElementById('m-file-q');
-    qInp.oninput = () => { state.fileSearch = qInp.value; renderFilesTab(); document.getElementById('m-file-q').focus(); };
+    qInp.oninput = () => {
+      state.fileSearch = qInp.value;
+      clearTimeout(fileSearchTimer);
+      fileSearchTimer = setTimeout(() => {
+        const ql = state.fileSearch.trim().toLowerCase();
+        const filtered = state.entries.filter((e) => !ql || String(e.name || '').toLowerCase().includes(ql));
+        const box = document.getElementById('m-file-list');
+        if (!box) return;
+        box.innerHTML = buildFilesRows(filtered);
+        bindFileRowEvents(box, filtered);
+      }, 150);
+    };
 
     const pBtn = document.getElementById('m-paste-btn');
     if (pBtn) {
@@ -717,34 +797,29 @@
       };
       document.getElementById('m-paste-clr').onclick = () => { state.clipboard = null; renderFilesTab(); };
     }
-
-    $content.querySelectorAll('.m-row').forEach((row) => {
-      row.onclick = (ev) => {
-        if (ev.target.closest('.m-row-more')) return;
-        const item = list[Number(row.dataset.idx)];
-        if (item) openEntry(item, state.share, list);
-      };
-    });
-    $content.querySelectorAll('.m-row-more').forEach((btn) => {
-      btn.onclick = (ev) => {
-        ev.stopPropagation();
-        const item = list[Number(btn.dataset.more)];
-        if (item) showEntryActions(item, state.share);
-      };
-    });
   }
 
   /* -------------------- TAB 2: PHOTOS & MEDIA -------------------- */
   async function loadPhotos(folder = state.photoFolder) {
     state.photoFolder = folder;
-    const q = new URLSearchParams({ ajax_list: '1', share: 'home', path: folder });
-    const res = await API.apiGet('/?' + q.toString());
-    if (res && res.ok) {
-      state.photoEntries = (res.entries || []).filter((e) => {
-        if (e.is_dir) return false;
-        const x = String(e.ext || '').toUpperCase();
-        return IMG_EXTS.has(x) || VID_EXTS.has(x) || AUD_EXTS.has(x);
-      });
+    state.photoError = '';
+    try {
+      const q = new URLSearchParams({ ajax_list: '1', share: 'home', path: folder });
+      const res = await API.apiGet('/?' + q.toString());
+      if (res && res.ok) {
+        state.photoEntries = (res.entries || []).filter((e) => {
+          if (e.is_dir) return false;
+          const x = String(e.ext || '').toUpperCase();
+          return IMG_EXTS.has(x) || VID_EXTS.has(x) || AUD_EXTS.has(x);
+        });
+      } else {
+        state.photoEntries = [];
+        state.photoError = res?.error || 'Error loading media';
+      }
+    } catch (_) {
+      state.photoEntries = [];
+      state.photoError = 'Network error';
+    } finally {
       state.photoLoaded = true;
     }
     if (state.tab === 'photos') render();
@@ -786,6 +861,13 @@
       <button type="button" class="m-pill ${f.key === state.photoFolder ? 'active' : ''}" data-pf="${f.key}">${f.label}</button>
     `).join('');
 
+    if (state.photoError) {
+      $content.innerHTML = `<div class="m-pills">${pills}</div><div class="m-empty"><div class="m-empty-ico">⚠️</div><div>${esc(state.photoError)}</div><button type="button" class="m-btn primary sm" id="m-ph-retry" style="margin-top:10px">🔄 Retry</button></div>`;
+      $content.querySelectorAll('[data-pf]').forEach((b) => { b.onclick = () => loadPhotos(b.dataset.pf); });
+      document.getElementById('m-ph-retry').onclick = () => loadPhotos(state.photoFolder);
+      return;
+    }
+
     const imgsOnly = state.photoEntries.filter((e) => IMG_EXTS.has(String(e.ext || '').toUpperCase()));
     const tiles = state.photoEntries.length ? (
       state.photoFolder === 'Music'
@@ -800,7 +882,7 @@
         : `<div class="m-grid">${state.photoEntries.map((e, i) => {
             const x = String(e.ext || '').toUpperCase();
             if (IMG_EXTS.has(x)) {
-              return `<div class="m-photo-tile" data-pidx="${i}"><img loading="lazy" src="${esc(API.fileDownloadUrl('home', e.rel, true))}" alt="${esc(e.name)}"></div>`;
+              return `<div class="m-photo-tile" data-pidx="${i}"><img loading="lazy" src="${esc(API.photoThumbUrl('home', e.rel, 280))}" alt="${esc(e.name)}"></div>`;
             }
             return `<div class="m-photo-tile" data-pidx="${i}" style="display:flex;align-items:center;justify-content:center;font-size:2rem">🎬<span class="m-vid-tag">${esc(x)}</span></div>`;
           }).join('')}</div>`
@@ -818,16 +900,24 @@
 
   /* -------------------- TAB 3: MAIL, CONTACTS & CALENDAR -------------------- */
   async function loadMailInit() {
-    const r = await API.apiPost('/api/mail.php', { action: 'accounts_list' });
-    if (r && r.ok) {
-      state.mailAccounts = r.accounts || [];
-      if (!state.mailAccountId && state.mailAccounts.length) {
-        state.mailAccountId = Number(state.mailAccounts[0].id);
+    state.mailError = '';
+    try {
+      const r = await API.apiPost('/api/mail.php', { action: 'accounts_list' });
+      if (r && r.ok) {
+        state.mailAccounts = r.accounts || [];
+        if (!state.mailAccountId && state.mailAccounts.length) {
+          state.mailAccountId = Number(state.mailAccounts[0].id);
+        }
+        if (state.mailAccountId) {
+          await Promise.all([loadMailFolders(), loadMailMessages()]);
+        }
+      } else {
+        state.mailError = r?.error || 'Error loading mail';
       }
+    } catch (_) {
+      state.mailError = 'Network error';
+    } finally {
       state.mailLoaded = true;
-      if (state.mailAccountId) {
-        await Promise.all([loadMailFolders(), loadMailMessages()]);
-      }
     }
     if (state.tab === 'mail') render();
   }
@@ -887,7 +977,7 @@
 
     const hasHtml = !!(msg.body_html && String(msg.body_html).trim());
     const bodyEl = hasHtml
-      ? `<iframe id="m-mail-frame" class="m-iframe-full" sandbox="allow-popups allow-popups-to-escape-sandbox"></iframe>`
+      ? `<iframe id="m-mail-frame" class="m-iframe-full" sandbox="allow-popups"></iframe>`
       : `<pre style="margin:0;padding:14px;white-space:pre-wrap;font-family:inherit;font-size:.92rem;flex:1">${esc(msg.body_text || '')}</pre>`;
 
     openOverlay(
@@ -904,7 +994,7 @@
 
     if (hasHtml) {
       const fr = document.getElementById('m-mail-frame');
-      fr.srcdoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font-family:-apple-system,sans-serif;margin:14px;color:#111;line-height:1.5;word-break:break-word}img{max-width:100%;height:auto}</style></head><body>${msg.body_html}</body></html>`;
+      fr.srcdoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline';"><style>body{font-family:-apple-system,sans-serif;margin:14px;color:#111;line-height:1.5;word-break:break-word}img{max-width:100%;height:auto}</style></head><body>${sanitizeMailHtml(msg.body_html)}</body></html>`;
     }
 
     document.getElementById('m-ml-reply').onclick = () => {
@@ -1095,6 +1185,12 @@
         loadMailInit();
         return;
       }
+      if (state.mailError) {
+        $content.innerHTML = subPills + `<div class="m-empty"><div class="m-empty-ico">⚠️</div><div>${esc(state.mailError)}</div><button type="button" class="m-btn primary sm" id="m-ml-retry" style="margin-top:10px">🔄 Retry</button></div>`;
+        bindMailSubPills();
+        document.getElementById('m-ml-retry').onclick = () => { state.mailLoaded = false; renderMailTab(); };
+        return;
+      }
       if (!state.mailAccounts.length) {
         $content.innerHTML = subPills + `<div class="m-empty"><div class="m-empty-ico">✉️</div>${esc(t('mail_no_acc'))}</div>`;
         bindMailSubPills();
@@ -1196,14 +1292,24 @@
 
   /* -------------------- TAB 4: DOCS (OFFICE & PDF) -------------------- */
   async function loadDocs() {
-    const q = new URLSearchParams({ ajax_list: '1', share: 'home', path: 'Documents' });
-    const res = await API.apiGet('/?' + q.toString());
-    if (res && res.ok) {
-      state.docsEntries = (res.entries || []).filter((e) => {
-        if (e.is_dir) return false;
-        const x = String(e.ext || '').toUpperCase();
-        return x === 'PDF' || OFFICE_EXTS.has(x) || TEXT_EXTS.has(x) || x === 'EPUB';
-      });
+    state.docsError = '';
+    try {
+      const q = new URLSearchParams({ ajax_list: '1', share: 'home', path: 'Documents' });
+      const res = await API.apiGet('/?' + q.toString());
+      if (res && res.ok) {
+        state.docsEntries = (res.entries || []).filter((e) => {
+          if (e.is_dir) return false;
+          const x = String(e.ext || '').toUpperCase();
+          return x === 'PDF' || OFFICE_EXTS.has(x) || TEXT_EXTS.has(x) || x === 'EPUB';
+        });
+      } else {
+        state.docsEntries = [];
+        state.docsError = res?.error || 'Error loading documents';
+      }
+    } catch (_) {
+      state.docsEntries = [];
+      state.docsError = 'Network error';
+    } finally {
       state.docsLoaded = true;
     }
     if (state.tab === 'docs') render();
@@ -1232,6 +1338,15 @@
         <button type="button" class="m-doc-btn" data-newdoc="xlsx"><span>📗</span>Excel</button>
         <button type="button" class="m-doc-btn" data-newdoc="pptx"><span>📙</span>Slides</button>
       </div>` : `<div class="m-alert info">ℹ️ ${esc(t('office_off'))}</div>`;
+
+    if (state.docsError) {
+      $content.innerHTML = `${creators}<div class="m-empty"><div class="m-empty-ico">⚠️</div><div>${esc(state.docsError)}</div><button type="button" class="m-btn primary sm" id="m-doc-retry" style="margin-top:10px">🔄 Retry</button></div>`;
+      $content.querySelectorAll('[data-newdoc]').forEach((b) => {
+        b.onclick = () => showNewOfficeDocSheet(b.dataset.newdoc, 'home', 'Documents');
+      });
+      document.getElementById('m-doc-retry').onclick = loadDocs;
+      return;
+    }
 
     const rows = state.docsEntries.length ? state.docsEntries.map((e, i) => `
       <div class="m-row" data-didx="${i}">
@@ -1265,12 +1380,15 @@
 
   /* -------------------- TAB 5: ACCOUNT & TOOLS -------------------- */
   async function loadAccountExtras() {
-    const [r2fa, rWd] = await Promise.all([
-      API.apiPost('/api/security.php', { action: '2fa_status' }),
-      API.apiPost('/api/security.php', { action: 'webdav_status' }),
-    ]);
-    if (r2fa && r2fa.ok) state.tfaStatus = r2fa;
-    if (rWd && rWd.ok) state.webdavStatus = rWd;
+    state.accountLoaded = true;
+    try {
+      const [r2fa, rWd] = await Promise.all([
+        API.apiPost('/api/security.php', { action: '2fa_status' }),
+        API.apiPost('/api/security.php', { action: 'webdav_status' }),
+      ]);
+      if (r2fa && r2fa.ok) state.tfaStatus = r2fa;
+      if (rWd && rWd.ok) state.webdavStatus = rWd;
+    } catch (_) {}
     if (state.tab === 'account') render();
   }
 
@@ -1294,8 +1412,8 @@
       <div class="m-sheet-title">🔑 ${esc(t('change_pass'))}</div>
       <form id="m-pw-form" class="m-form">
         <label class="m-field"><span>${esc(t('old_pass'))}</span><input type="password" name="old_pass" required></label>
-        <label class="m-field"><span>${esc(t('new_pass'))}</span><input type="password" name="new_pass" minlength="4" required></label>
-        <label class="m-field"><span>${esc(t('confirm_pass'))}</span><input type="password" name="confirm_pass" minlength="4" required></label>
+        <label class="m-field"><span>${esc(t('new_pass'))}</span><input type="password" name="new_pass" minlength="6" required></label>
+        <label class="m-field"><span>${esc(t('confirm_pass'))}</span><input type="password" name="confirm_pass" minlength="6" required></label>
         <div style="display:flex;gap:8px">
           <button type="button" class="m-btn ghost full" id="m-pw-cancel">${esc(t('cancel'))}</button>
           <button type="submit" class="m-btn primary full">${esc(t('save'))}</button>
@@ -1322,7 +1440,7 @@
     $headAct.innerHTML = '';
     $fab.style.display = 'none';
 
-    if (!state.tfaStatus && !BOOT.force2fa) {
+    if (!state.accountLoaded && !BOOT.force2fa) {
       loadAccountExtras();
     }
 

@@ -312,16 +312,37 @@ systemctl daemon-reload
 systemctl enable samba-manager-api.service >/dev/null 2>&1
 systemctl restart samba-manager-api.service
 
+[[ "${INST_LANG}" =~ ^(fr|en|es)$ ]] || INST_LANG="fr"
 sed -i "s/const DEFAULT_UI_LANG = '[^']*';/const DEFAULT_UI_LANG = '${INST_LANG}';/" "${WEB_DIR}/index.php" 2>/dev/null || true
-chown -R www-data:www-data "$WEB_DIR" "$TMP_DIR"
-chmod -R u=rwX,go=rX "$WEB_DIR"
-chmod 775 "$TMP_DIR"
+chown -R root:www-data "$WEB_DIR"
+chmod -R u=rwX,g=rX,o= "$WEB_DIR"
+chown root:www-data "$TMP_DIR"
+chmod 770 "$TMP_DIR"
+
+PHP_VER="$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;' 2>/dev/null || true)"
+if [[ -n "$PHP_VER" && -d "/etc/php/${PHP_VER}/apache2/conf.d" ]]; then
+cat << EOF_PHPINI > "/etc/php/${PHP_VER}/apache2/conf.d/99-samba-manager.ini"
+upload_max_filesize = 2G
+post_max_size = 2G
+max_execution_time = 300
+memory_limit = 512M
+pcre.jit = 0
+expose_php = Off
+display_errors = Off
+log_errors = On
+session.use_strict_mode = 1
+session.use_only_cookies = 1
+session.cookie_httponly = 1
+session.cookie_secure = 1
+session.cookie_samesite = Lax
+EOF_PHPINI
+fi
 
 IP_ADDR=$(hostname -I | awk '{print $1}')
 SSL_DIR="${CFG_DIR}/ssl"
 mkdir -p "$SSL_DIR"
 if [[ ! -f "${SSL_DIR}/server.crt" ]]; then
-   openssl req -x509 -nodes -days 3650 -newkey rsa:2048 \
+   (umask 077 && (openssl req -x509 -nodes -days 3650 -newkey rsa:2048 \
       -keyout "${SSL_DIR}/server.key" \
       -out "${SSL_DIR}/server.crt" \
       -subj "/CN=$(hostname -f)" \
@@ -329,8 +350,9 @@ if [[ ! -f "${SSL_DIR}/server.crt" ]]; then
    openssl req -x509 -nodes -days 3650 -newkey rsa:2048 \
       -keyout "${SSL_DIR}/server.key" \
       -out "${SSL_DIR}/server.crt" \
-      -subj "/CN=$(hostname -f)" >/dev/null 2>&1
+      -subj "/CN=$(hostname -f)" >/dev/null 2>&1))
    chmod 600 "${SSL_DIR}/server.key"
+   chmod 644 "${SSL_DIR}/server.crt"
 fi
 
 cat << EOF_APACHE > /etc/apache2/sites-available/samba-manager.conf
@@ -351,10 +373,12 @@ Listen 8088
     Header always set X-Content-Type-Options "nosniff"
     Header always set X-Frame-Options "SAMEORIGIN"
     Header always set Referrer-Policy "same-origin"
+    Header always set Permissions-Policy "geolocation=(), microphone=(), camera=(), payment=(), usb=()"
+    Header always set Content-Security-Policy "object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
 
     <Directory ${WEB_DIR}>
         Options -Indexes +FollowSymLinks
-        AllowOverride All
+        AllowOverride None
         Require all granted
     </Directory>
     ErrorLog \${APACHE_LOG_DIR}/samba-manager-error.log

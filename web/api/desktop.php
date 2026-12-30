@@ -35,12 +35,12 @@ if ($act === 'ajax_upload') {
         api_json(['ok' => false, 'error' => "Upload error (code $errCode)"]);
     }
     if (!is_dir(TMP_UPLOAD_DIR) && !@mkdir(TMP_UPLOAD_DIR, 0770, true)) {
-        api_json(['ok' => false, 'error' => "Cannot create temp dir " . TMP_UPLOAD_DIR]);
+        api_json(['ok' => false, 'error' => 'Cannot prepare temporary upload storage.'], 500);
     }
     @chmod(TMP_UPLOAD_DIR, 0770);
     $staged = TMP_UPLOAD_DIR . '/up_' . bin2hex(random_bytes(12));
     if (!@move_uploaded_file($_FILES['file']['tmp_name'], $staged)) {
-        api_json(['ok' => false, 'error' => "Cannot write temp file in " . TMP_UPLOAD_DIR]);
+        api_json(['ok' => false, 'error' => 'Cannot save temporary uploaded file.'], 500);
     }
     @chmod($staged, 0600);
     try {
@@ -90,13 +90,25 @@ if ($act === 'ajax_upload') {
     [$rc, $msg] = call_mgr(['--api-files-delete', $cur_user, $sh, $itemRel]);
     api_json(['ok' => $rc === 0, 'error' => $rc === 0 ? '' : $msg]);
 } elseif ($act === 'ajax_change_own_pass') {
+    if (api_rate_limit('chgpass', $cur_user, 6, 900, 'check')) {
+        api_json(['ok' => false, 'error' => 'Too many password change attempts. Please wait 15 minutes.'], 429);
+    }
     $oldP = (string)($_POST['old_pass'] ?? '');
     $newP = (string)($_POST['new_pass'] ?? '');
     $cnfP = (string)($_POST['confirm_pass'] ?? '');
-    if ($newP === '' || $newP !== $cnfP) {
-        api_json(['ok' => false, 'error' => 'Password confirmation does not match.']);
+    if (strlen($newP) < 6 || $newP !== $cnfP) {
+        api_json(['ok' => false, 'error' => 'Password must be at least 6 characters and match confirmation.']);
     }
     [$rc, $msg] = call_mgr(['--api-user-passwd', $cur_user, $oldP, $newP]);
+    if ($rc === 0) {
+        api_rate_limit('chgpass', $cur_user, 6, 900, 'clear');
+        api_start_session(false);
+        @session_regenerate_id(true);
+        @session_write_close();
+    } else {
+        api_rate_limit('chgpass', $cur_user, 6, 900, 'fail');
+        usleep(350000);
+    }
     api_json(['ok' => $rc === 0, 'error' => $rc === 0 ? '' : $msg]);
 } elseif ($act === 'ajax_read_file') {
     $sh = clean_str($_POST['share'] ?? 'home', 64) ?: 'home';

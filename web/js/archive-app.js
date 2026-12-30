@@ -934,10 +934,11 @@
           share: st.arcShare, rel: st.arcRel, entry: item.path, password: st.arcPassword, name: st.arcName
         });
         if (res.kind === 'image') {
-          bodyEl.innerHTML = `
-            <img class="arc-prev-img" src="${res.data_uri}" alt="${escHtml(res.name)}">
-            <small style="color:var(--win-muted)">${escHtml(res.mime)} · ${fmtSz(res.size)}</small>
-          `;
+          const okUri = /^data:image\/(?:png|jpe?g|gif|webp|bmp);base64,[A-Za-z0-9+/=\s]+$/i.test(String(res.data_uri || ''));
+          bodyEl.innerHTML = okUri
+            ? `<img class="arc-prev-img" alt="${escHtml(res.name)}"><small style="color:var(--win-muted)">${escHtml(res.mime)} · ${fmtSz(res.size)}</small>`
+            : `<small style="color:var(--win-muted)">${tr('Image preview blocked (invalid data URI).', 'Aperçu image bloqué.')}</small>`;
+          if (okUri) bodyEl.querySelector('.arc-prev-img').src = res.data_uri;
         } else if (res.kind === 'text') {
           bodyEl.innerHTML = `
             <small style="color:var(--win-muted)">${fmtSz(res.size)}${res.truncated ? ' (' + tr('truncated', 'tronqué') + ')' : ''}</small>

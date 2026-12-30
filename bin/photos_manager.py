@@ -19,6 +19,7 @@ MAX_SCAN_ITEMS = 12000
 
 try:
     from PIL import Image, ImageOps
+    Image.MAX_IMAGE_PIXELS = 35_000_000
     HAS_PIL = True
 except ImportError:
     Image = None
@@ -27,8 +28,10 @@ except ImportError:
 
 
 def _clean_user(username):
-    u = re.sub(r"[^a-zA-Z0-9._-]", "_", str(username or "user"))
-    return u or "user"
+    u = re.sub(r"[^a-zA-Z0-9._-]", "_", str(username or "user")).strip(".-")
+    if not u or u in (".", "..") or ".." in u:
+        return "user"
+    return u[:64]
 
 
 def _user_dir(username):
@@ -681,6 +684,8 @@ def photos_get_or_create_thumb(username, abs_path, max_dim=420):
 
             _chown_thumb_readable(tdir, final_p)
             return {"ok": True, "path": final_p, "mime": mime}
+        except Image.DecompressionBombError:
+            raise RuntimeError("Image resolution exceeds safe safety limit.")
         except Exception:
             pass
 
@@ -891,20 +896,37 @@ def photos_find_duplicates(roots, share_filter=""):
     for sz, items in by_size.items():
         if len(items) < 2:
             continue
-        by_hash = {}
+        # Phase 2a: fast 4KB head+tail partial hash to eliminate non-duplicates without reading full files
+        by_partial = {}
         for it in items:
             try:
-                h = hashlib.sha256()
+                ph = hashlib.blake2b(digest_size=16)
                 with open(it["abs"], "rb") as f:
-                    while True:
-                        chunk = f.read(262144)
-                        if not chunk:
-                            break
-                        h.update(chunk)
-                digest = h.hexdigest()
-                by_hash.setdefault(digest, []).append({k: v for k, v in it.items() if k != "abs"})
+                    ph.update(f.read(4096))
+                    if sz > 8192:
+                        f.seek(-4096, os.SEEK_END)
+                        ph.update(f.read(4096))
+                by_partial.setdefault(ph.hexdigest(), []).append(it)
             except OSError:
                 continue
+        # Phase 2b: full SHA-256 only on colliding partial hashes
+        by_hash = {}
+        for p_items in by_partial.values():
+            if len(p_items) < 2:
+                continue
+            for it in p_items:
+                try:
+                    h = hashlib.sha256()
+                    with open(it["abs"], "rb") as f:
+                        while True:
+                            chunk = f.read(262144)
+                            if not chunk:
+                                break
+                            h.update(chunk)
+                    digest = h.hexdigest()
+                    by_hash.setdefault(digest, []).append({k: v for k, v in it.items() if k != "abs"})
+                except OSError:
+                    continue
         for digest, dups in by_hash.items():
             if len(dups) >= 2:
                 dups.sort(key=lambda x: (x["share"], x["rel"]))

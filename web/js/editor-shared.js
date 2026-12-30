@@ -18,13 +18,19 @@
 
   function sanitizeCss(rawCss) {
     let s = String(rawCss || '');
-    // Neutralize any HTML tag breakout (<style> / </style>) and dangerous CSS directives
+    // Neutralize any HTML tag breakout (<style> / </style>), remote url(), and dangerous CSS directives
     s = s.replace(/</g, '\\3c ').replace(/-->/g, '');
     s = s.replace(/@import\b[^;\n]*;?/gi, '');
     s = s.replace(/expression\s*\(/gi, 'blocked(');
     s = s.replace(/-moz-binding\s*:/gi, 'x-blocked:');
     s = s.replace(/\bbehavior\s*:/gi, 'x-blocked:');
-    s = s.replace(/url\s*\(\s*(['"]?)\s*(?:javascript|vbscript|data\s*:\s*text\/html)/gi, 'url($1about:invalid');
+    s = s.replace(/url\s*\(\s*(['"]?)([^)'"]*)\1\s*\)/gi, (_, q, inner) => {
+      const v = String(inner || '').trim();
+      if (/^data:image\/(?:png|jpeg|jpg|gif|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(v)) {
+        return `url(${q}${v}${q})`;
+      }
+      return 'url(about:invalid)';
+    });
     return s;
   }
 
@@ -42,6 +48,10 @@
     'id', 'epub:type', 'href', 'src', 'alt', 'title', 'class', 'style', 'width', 'height', 'colspan', 'rowspan',
     'align', 'valign', 'border', 'cellpadding', 'cellspacing', 'bgcolor', 'color', 'face',
     'size', 'dir', 'lang', 'start', 'type', 'target', 'rel'
+  ]);
+
+  const SAFE_EDITOR_CLASSES = new Set([
+    'callout', 'epigraph', 'dropcap', 'page-break', 'footnote', 'note', 'quote', 'caption', 'center', 'dedication'
   ]);
 
   const SAFE_CSS_PROPS = new Set([
@@ -102,18 +112,38 @@
               node.removeAttribute(attr.name);
               continue;
             }
-            if (n === 'style') {
+            if (n === 'id') {
+              const cleanId = String(attr.value || '').replace(/[^a-zA-Z0-9_-]/g, '');
+              if (cleanId) node.setAttribute('id', cleanId.startsWith('ed-') ? cleanId : ('ed-' + cleanId));
+              else node.removeAttribute('id');
+            } else if (n === 'class') {
+              const kept = String(attr.value || '').split(/\s+/).filter(c => SAFE_EDITOR_CLASSES.has(c.toLowerCase()));
+              if (kept.length) node.setAttribute('class', kept.join(' '));
+              else node.removeAttribute('class');
+            } else if (n === 'style') {
               const cleanStyle = sanitizeInlineStyle(attr.value);
               if (cleanStyle) node.setAttribute('style', cleanStyle);
               else node.removeAttribute('style');
-            } else if (n === 'href' || n === 'src') {
+            } else if (n === 'href') {
+              if (tag !== 'A') { node.removeAttribute(attr.name); continue; }
               const rawV = String(attr.value || '').trim();
               const normV = rawV.replace(/[\x00-\x20]+/g, '').toLowerCase();
-              const isSafeDataImg = n === 'src' && tag === 'IMG' && /^data:image\/(?:jpeg|jpg|png|gif|webp);base64,/i.test(normV);
-              const isSafeUrl = /^(?:https?:\/\/|mailto:|#|cid:)/i.test(normV);
-              const isSafeEpubLink = n === 'href' && tag === 'A' && /^chap_\d+\.xhtml(?:#[a-z0-9_-]+)?$/i.test(normV);
-              if (!isSafeUrl && !isSafeDataImg && !isSafeEpubLink) {
+              const isSafeUrl = /^(?:https?:\/\/|mailto:|#)/i.test(normV);
+              const isSafeEpubLink = /^chap_\d+\.xhtml(?:#[a-z0-9_-]+)?$/i.test(normV);
+              if (!isSafeUrl && !isSafeEpubLink) node.removeAttribute(attr.name);
+              else {
+                node.setAttribute('target', '_blank');
+                node.setAttribute('rel', 'noopener noreferrer');
+              }
+            } else if (n === 'src') {
+              if (tag !== 'IMG') { node.removeAttribute(attr.name); continue; }
+              const rawV = String(attr.value || '').trim();
+              const normV = rawV.replace(/[\x00-\x20]+/g, '').toLowerCase();
+              const isSafeDataImg = /^data:image\/(?:jpeg|jpg|png|gif|webp);base64,/i.test(normV);
+              if (!isSafeDataImg) {
                 node.removeAttribute(attr.name);
+              } else {
+                node.setAttribute('referrerpolicy', 'no-referrer');
               }
             } else if (n === 'target') {
               node.setAttribute('target', '_blank');

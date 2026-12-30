@@ -4,9 +4,9 @@ declare(strict_types=1);
 const APP_BASE = '/opt/samba-manager';
 const TMP_UPLOAD_DIR = APP_BASE . '/tmp';
 
-// Read DEFAULT_UI_LANG configured by install.sh in web/index.php
+// Read DEFAULT_UI_LANG configured by install.sh in web/index.php (head 512 bytes only)
 $default_ui_lang = 'fr';
-$rootIndex = @file_get_contents(dirname(__DIR__) . '/index.php');
+$rootIndex = @file_get_contents(dirname(__DIR__) . '/index.php', false, null, 0, 512);
 if (is_string($rootIndex) && preg_match("/const\s+DEFAULT_UI_LANG\s*=\s*'([a-z]{2})'/", $rootIndex, $lm)) {
     $default_ui_lang = $lm[1];
 }
@@ -36,17 +36,17 @@ function m_is_private_ip(string $ip): bool {
 function m_client_ip(array $policy): string {
     $remote = (string)($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0');
     if (empty($policy['trust_proxy_headers']) || !m_is_private_ip($remote)) return $remote;
-    if (!empty($_SERVER['HTTP_CF_CONNECTING_IP']) && filter_var($_SERVER['HTTP_CF_CONNECTING_IP'], FILTER_VALIDATE_IP)) {
-        return (string)$_SERVER['HTTP_CF_CONNECTING_IP'];
-    }
     if (!empty($_SERVER['HTTP_X_FORWARDED_FOR'])) {
         $parts = array_reverse(array_map('trim', explode(',', (string)$_SERVER['HTTP_X_FORWARDED_FOR'])));
         foreach ($parts as $cand) {
-            if (filter_var($cand, FILTER_VALIDATE_IP) && !m_is_private_ip($cand)) return $cand;
+            if ($cand !== '10.77.0.1' && filter_var($cand, FILTER_VALIDATE_IP) && !m_is_private_ip($cand)) return $cand;
         }
         foreach ($parts as $cand) {
-            if (filter_var($cand, FILTER_VALIDATE_IP)) return $cand;
+            if ($cand !== '10.77.0.1' && filter_var($cand, FILTER_VALIDATE_IP)) return $cand;
         }
+    }
+    if (!empty($_SERVER['HTTP_X_REAL_IP']) && $_SERVER['HTTP_X_REAL_IP'] !== '10.77.0.1' && filter_var($_SERVER['HTTP_X_REAL_IP'], FILTER_VALIDATE_IP)) {
+        return (string)$_SERVER['HTTP_X_REAL_IP'];
     }
     return $remote;
 }
@@ -77,7 +77,10 @@ if (!empty($_SESSION['smb_user']) && $session_idle_min > 0 && !empty($_SESSION['
     exit;
 }
 if (!empty($_SESSION['smb_user'])) {
-    $_SESSION['last_activity'] = time();
+    $nowAct = time();
+    if (($nowAct - (int)($_SESSION['last_activity'] ?? 0)) >= 30) {
+        $_SESSION['last_activity'] = $nowAct;
+    }
 }
 if (!empty($_SESSION['pending_2fa_user']) && (time() - (int)($_SESSION['pending_2fa_at'] ?? 0)) > 300) {
     unset($_SESSION['pending_2fa_user'], $_SESSION['pending_2fa_admin'], $_SESSION['pending_2fa_at']);
@@ -100,66 +103,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
     $pendingAdmin = !empty($_SESSION['pending_2fa_admin']);
     @session_write_close();
 
-    if (!is_dir(TMP_UPLOAD_DIR)) @mkdir(TMP_UPLOAD_DIR, 0770, true);
-    $rl_file = TMP_UPLOAD_DIR . '/rl_' . hash('sha256', $client_ip) . '.json';
     $attemptUser = strtolower(trim((string)($postAct === 'login_2fa' ? $pendingUser : ($_POST['username'] ?? ''))));
-    $rl_user_file = $attemptUser !== '' ? (TMP_UPLOAD_DIR . '/rlu_' . hash('sha256', $attemptUser) . '.json') : null;
-    $now = time();
 
-    $readRl = function(string $fp) use ($now): array {
-        $raw = @file_get_contents($fp);
-        $arr = is_string($raw) ? (json_decode($raw, true) ?: []) : [];
-        return array_values(array_filter($arr, fn($ts) => ($now - (int)$ts) < 900));
-    };
-
-    $rl = [];
-    $rl_fp = @fopen($rl_file, 'c+');
-    if ($rl_fp && @flock($rl_fp, LOCK_EX)) {
-        $raw_rl = stream_get_contents($rl_fp);
-        $rl = is_string($raw_rl) ? (json_decode($raw_rl, true) ?: []) : [];
-        $rl = array_values(array_filter($rl, fn($ts) => ($now - (int)$ts) < 900));
-    }
-    $rl_u = $rl_user_file ? $readRl($rl_user_file) : [];
-
-    $recordFail = function(string $failUser, string $reason) use (&$rl, &$rl_u, $rl_fp, $rl_file, $rl_user_file, $now, $client_ip) {
-        $rl[] = $now;
-        if ($rl_fp) {
-            ftruncate($rl_fp, 0);
-            rewind($rl_fp);
-            fwrite($rl_fp, json_encode($rl));
-            fflush($rl_fp);
-            @flock($rl_fp, LOCK_UN);
-            @fclose($rl_fp);
-        } else {
-            @file_put_contents($rl_file, json_encode($rl), LOCK_EX);
-        }
-        if ($rl_user_file) {
-            $rl_u[] = $now;
-            @file_put_contents($rl_user_file, json_encode($rl_u), LOCK_EX);
+    $recordFail = function(string $failUser, string $reason) use ($client_ip) {
+        $uKey = strtolower(trim($failUser));
+        api_rate_limit('login_ip', $client_ip, 5, 900, 'fail');
+        if ($uKey !== '') {
+            api_rate_limit('login_user', $uKey, 8, 900, 'fail');
         }
         @call_mgr(['--api-sec-log-fail', $client_ip, $failUser, $reason]);
         usleep(400000);
     };
 
-    if (count($rl) >= 5 || count($rl_u) >= 8) {
-        if ($rl_fp) { @flock($rl_fp, LOCK_UN); @fclose($rl_fp); }
+    $ipBlocked = api_rate_limit('login_ip', $client_ip, 5, 900, 'check');
+    $userBlocked = ($attemptUser !== '') && api_rate_limit('login_user', $attemptUser, 8, 900, 'check');
+
+    if ($ipBlocked || $userBlocked) {
         @call_mgr(['--api-sec-log-fail', $client_ip, $attemptUser, 'rate_limited']);
         $login_err = 'Too many failed attempts (15 min) / Trop de tentatives (15 min).';
     } elseif (!hash_equals($sessionCsrf, (string)($_POST['csrf'] ?? ''))) {
-        if ($rl_fp) { @flock($rl_fp, LOCK_UN); @fclose($rl_fp); }
         $login_err = 'Session expired / Session expirée.';
     } elseif ($postAct === 'login_2fa') {
         $code = trim((string)($_POST['totp_code'] ?? ''));
         if ($pendingUser === '') {
-            if ($rl_fp) { @flock($rl_fp, LOCK_UN); @fclose($rl_fp); }
             $login_err = '2FA session expired.';
         } else {
             [$vRc, $vOut] = call_mgr(['--api-sec-2fa-verify', $pendingUser, $code]);
             $vRes = json_decode($vOut, true);
             if ($vRc === 0 && !empty($vRes['ok'])) {
-                if ($rl_fp) { @flock($rl_fp, LOCK_UN); @fclose($rl_fp); }
-                if (is_file($rl_file)) @unlink($rl_file);
-                if ($rl_user_file && is_file($rl_user_file)) @unlink($rl_user_file);
+                api_rate_limit('login_user', strtolower($pendingUser), 8, 900, 'clear');
                 api_start_session(false);
                 unset($_SESSION['pending_2fa_user'], $_SESSION['pending_2fa_admin'], $_SESSION['pending_2fa_at']);
                 session_regenerate_id(true);
@@ -179,9 +151,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
         [$rc, $out] = call_mgr(['--api-auth', $u, $p]);
         $auth = json_decode($out, true);
         if ($rc === 0 && !empty($auth['ok'])) {
-            if ($rl_fp) { @flock($rl_fp, LOCK_UN); @fclose($rl_fp); }
-            if (is_file($rl_file)) @unlink($rl_file);
-            if ($rl_user_file && is_file($rl_user_file)) @unlink($rl_user_file);
             api_start_session(false);
             if (!empty($auth['requires_2fa'])) {
                 session_regenerate_id(true);
@@ -192,6 +161,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
                 header('Location: /m/');
                 exit;
             }
+            api_rate_limit('login_user', strtolower((string)$auth['user']), 8, 900, 'clear');
             session_regenerate_id(true);
             $_SESSION['smb_user'] = $auth['user'];
             $_SESSION['is_admin'] = !empty($auth['is_admin']);

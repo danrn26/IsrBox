@@ -9,6 +9,7 @@ if (!headers_sent()) {
     header('X-Content-Type-Options: nosniff');
     header('X-Frame-Options: SAMEORIGIN');
     header('Referrer-Policy: same-origin');
+    header('Permissions-Policy: geolocation=(), microphone=(), camera=(), payment=(), usb=()');
     header("Content-Security-Policy: object-src 'none'; base-uri 'self'; frame-ancestors 'self'");
 }
 
@@ -55,26 +56,86 @@ function api_require_post(): void {
 }
 
 function api_read_web_policy(): array {
+    static $cached = null;
+    if ($cached !== null) {
+        return $cached;
+    }
     $fp = '/var/lib/isrbox-security/web_policy.json';
     if (is_file($fp)) {
         $raw = @file_get_contents($fp);
         $j = is_string($raw) ? json_decode($raw, true) : null;
         if (is_array($j)) {
-            return $j;
+            $cached = $j;
+            return $cached;
         }
     }
-    return ['session_idle_timeout_min' => 60, 'trust_proxy_headers' => false];
+    $cached = ['session_idle_timeout_min' => 60, 'trust_proxy_headers' => false];
+    return $cached;
+}
+
+function api_is_https(?array $pol = null): bool {
+    if ((!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['SERVER_PORT'] ?? '') == 443)) {
+        return true;
+    }
+    $p = $pol ?? api_read_web_policy();
+    if (!empty($p['trust_proxy_headers'])) {
+        $remote = (string)($_SERVER['REMOTE_ADDR'] ?? '');
+        $isPriv = ($remote === '127.0.0.1' || $remote === '::1')
+            || (filter_var($remote, FILTER_VALIDATE_IP) !== false
+                && filter_var($remote, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false);
+        if ($isPriv && strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https') {
+            return true;
+        }
+    }
+    return false;
 }
 
 function api_session_cookie_opts(): array {
-    $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['SERVER_PORT'] ?? '') == 443);
     return [
         'lifetime' => 0,
         'path' => '/',
-        'secure' => $isHttps,
+        'secure' => api_is_https(),
         'httponly' => true,
         'samesite' => 'Lax',
     ];
+}
+
+function api_rate_limit(string $scope, string $key, int $maxFails = 6, int $windowSec = 900, string $op = 'check'): bool {
+    if (!is_dir(TMP_UPLOAD_DIR)) {
+        @mkdir(TMP_UPLOAD_DIR, 0770, true);
+    }
+    $path = TMP_UPLOAD_DIR . '/rl_' . preg_replace('/[^a-z0-9_]/', '', $scope) . '_' . hash('sha256', $key) . '.json';
+    if ($op === 'clear') {
+        @unlink($path);
+        return false;
+    }
+    $now = time();
+    $fh = @fopen($path, 'c+');
+    if (!$fh) {
+        return false;
+    }
+    $blocked = false;
+    if (@flock($fh, LOCK_EX)) {
+        rewind($fh);
+        $raw = stream_get_contents($fh);
+        $arr = is_string($raw) ? json_decode($raw, true) : [];
+        if (!is_array($arr)) {
+            $arr = [];
+        }
+        $arr = array_values(array_filter($arr, static fn($t) => is_int($t) && ($now - $t) < $windowSec));
+        if ($op === 'fail') {
+            $arr[] = $now;
+            rewind($fh);
+            ftruncate($fh, 0);
+            fwrite($fh, json_encode($arr));
+            fflush($fh);
+            @chmod($path, 0600);
+        }
+        $blocked = count($arr) >= $maxFails;
+        @flock($fh, LOCK_UN);
+    }
+    fclose($fh);
+    return $blocked;
 }
 
 function api_start_session(bool $readOnly = false): void {
@@ -129,14 +190,16 @@ function api_require_auth(bool $allowDuring2faSetup = false): array {
         @session_destroy();
         api_json(['ok' => false, 'code' => 'SESSION_IDLE_EXPIRED', 'error' => 'Session expired due to inactivity.'], 401);
     }
-    // Background polling requests (monitoring/firefox live) shouldn't prevent idle logout
-    $isBgPoll = isset($_GET['ajax_admin_monitoring']) || isset($_GET['ajax_admin_firefox'])
+    // Background polling and thumbnail requests shouldn't prevent idle logout or serialize session writes
+    $isBgPoll = isset($_GET['ajax_admin_monitoring']) || isset($_GET['ajax_admin_firefox']) || isset($_GET['thumb'])
         || (($_POST['action'] ?? '') === 'heartbeat' && ($_POST['active'] ?? '1') === '0');
     if (!$isBgPoll && ($now - $lastAct) >= 30) {
         if (!$alreadyActive) {
             api_start_session(false);
         }
-        $_SESSION['last_activity'] = $now;
+        if (($now - (int)($_SESSION['last_activity'] ?? 0)) >= 30) {
+            $_SESSION['last_activity'] = $now;
+        }
         if (!$alreadyActive) {
             @session_write_close();
         }

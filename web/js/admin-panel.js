@@ -2862,12 +2862,13 @@ function renderQuickConnectSubTab(d) {
   const createdBox = window._lastQcCreatedBox || null;
   const boxes = Array.isArray(hub.clients) ? hub.clients : [];
 
+  const safeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u).trim() : '#';
   const boxRows = boxes.length ? boxes.map(b => `
     <tr>
       <td>
         <strong>${escHtml(b.slug)}</strong>
         ${b.note ? `<small style="color:var(--win-muted);margin-left:6px">(${escHtml(b.note)})</small>` : ''}
-        <br><a href="${escHtml(b.public_url)}" target="_blank" rel="noopener" style="font-size:.8rem">${escHtml(b.public_url)}</a>
+        <br><a href="${escHtml(safeUrl(b.public_url))}" target="_blank" rel="noopener noreferrer" style="font-size:.8rem">${escHtml(b.public_url)}</a>
       </td>
       <td>
         ${b.has_letsencrypt
@@ -2908,7 +2909,7 @@ function renderQuickConnectSubTab(d) {
           </div>
           <div class="sec-fw-meta">
             ${cl.enabled
-              ? `<span>URL: <strong><a href="${escHtml(cl.public_url)}" target="_blank" rel="noopener">${escHtml(cl.public_url)}</a></strong></span>
+              ? `<span>URL: <strong><a href="${escHtml(safeUrl(cl.public_url))}" target="_blank" rel="noopener noreferrer">${escHtml(cl.public_url)}</a></strong></span>
                  <span>·</span>
                  <span>Hub: <code>${escHtml(cl.hub_host)}</code></span>
                  <span>·</span>
@@ -2935,7 +2936,7 @@ function renderQuickConnectSubTab(d) {
             <code style="font-size:.95rem;padding:6px 10px">${escHtml(cl.mobile_url || cl.public_url)}</code>
             <button type="button" class="btn-win sec" style="padding:5px 10px;font-size:.78rem" onclick="connectCopyText(${escHtml(JSON.stringify(cl.mobile_url || cl.public_url))})">📋 ${escHtml(fwTri('Copy Link', 'Copier le lien', 'Copiar enlace'))}</button>
           </div>
-          <small style="color:var(--win-muted)">🖥️ ${escHtml(fwTri('Desktop URL:', 'Bureau complet :', 'Escritorio:'))} <a href="${escHtml(cl.public_url)}" target="_blank" rel="noopener">${escHtml(cl.public_url)}</a></small>
+          <small style="color:var(--win-muted)">🖥️ ${escHtml(fwTri('Desktop URL:', 'Bureau complet :', 'Escritorio:'))} <a href="${escHtml(safeUrl(cl.public_url))}" target="_blank" rel="noopener noreferrer">${escHtml(cl.public_url)}</a></small>
         </div>
       </div>
     </div>` : `

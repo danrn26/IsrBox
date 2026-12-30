@@ -616,7 +616,7 @@
       galleryEl.appendChild(hdr);
 
       if (!D.groups || !D.groups.length) {
-        galleryEl.innerHTML += `<div class="ph-empty"><div style="font-size:2.4rem">✨</div><strong>${tr('No duplicate photos found!', 'Aucun doublon trouvé !')}</strong><span>${tr('Your photo library is clean.', 'Votre photothèque est parfaitement propre.')}</span></div>`;
+        galleryEl.insertAdjacentHTML('beforeend', `<div class="ph-empty"><div style="font-size:2.4rem">✨</div><strong>${tr('No duplicate photos found!', 'Aucun doublon trouvé !')}</strong><span>${tr('Your photo library is clean.', 'Votre photothèque est parfaitement propre.')}</span></div>`);
         return;
       }
 
@@ -711,13 +711,13 @@
       galleryEl.appendChild(titleBar);
 
       if (!list.length) {
-        galleryEl.innerHTML += `
+        galleryEl.insertAdjacentHTML('beforeend', `
           <div class="ph-empty">
             <div style="font-size:2.6rem">🖼️</div>
             <strong>${tr('No photos in this view', 'Aucune photo dans cette vue', 'No hay fotos aquí')}</strong>
             <span>${tr('Drop photos here or click Import above to add pictures to your IsrBox library.', 'Glissez des photos ici ou cliquez sur Importer ci-dessus pour enrichir votre galerie.')}</span>
           </div>
-        `;
+        `);
         return;
       }
 
@@ -1190,7 +1190,12 @@
       }
     };
 
-    shell.querySelector('.ph-search').oninput = (e) => { st.search = e.target.value; renderGallery(); };
+    let searchDebounce = null;
+    shell.querySelector('.ph-search').oninput = (e) => {
+      st.search = e.target.value;
+      clearTimeout(searchDebounce);
+      searchDebounce = setTimeout(renderGallery, 150);
+    };
     shell.querySelector('.act-sort').onchange = (e) => { st.sort = e.target.value; renderGallery(); };
     shell.querySelectorAll('.act-grp').forEach(btn => {
       btn.onclick = () => {
@@ -1408,6 +1413,7 @@
     window.addEventListener('isrbox:photo-saved', onPhotoSaved);
 
     meta.cleanups.push(() => {
+      clearTimeout(searchDebounce);
       stopSlideshow();
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('isrbox:photo-saved', onPhotoSaved);

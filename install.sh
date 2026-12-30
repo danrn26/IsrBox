@@ -244,9 +244,9 @@ sync_system_clock() {
   fi
   if [[ "$synced" != "yes" ]] || [[ "${1:-}" == "force" ]]; then
     local http_date=""
-    for url in "http://security.ubuntu.com" "http://archive.ubuntu.com" "http://deb.debian.org"; do
+    for url in "https://security.ubuntu.com" "https://archive.ubuntu.com" "https://deb.debian.org"; do
       if command -v curl >/dev/null 2>&1; then
-        http_date="$(curl -sI --max-time 8 "$url" 2>/dev/null | awk 'BEGIN{IGNORECASE=1} /^Date:/ {sub(/^Date:[ \t]*/,""); sub(/\r$/,""); print; exit}')"
+        http_date="$(curl -fsI --max-time 8 "$url" 2>/dev/null | awk 'BEGIN{IGNORECASE=1} /^Date:/ {sub(/^Date:[ \t]*/,""); sub(/\r$/,""); print; exit}')"
       elif command -v wget >/dev/null 2>&1; then
         http_date="$(wget -qS --spider --timeout=8 "$url" 2>&1 | awk 'BEGIN{IGNORECASE=1} /^[ \t]*Date:/ {sub(/^[ \t]*Date:[ \t]*/,""); sub(/\r$/,""); print; exit}')"
       fi
@@ -396,10 +396,15 @@ upload_max_filesize = 2G
 post_max_size = 2G
 max_execution_time = 300
 memory_limit = 512M
+pcre.jit = 0
 expose_php = Off
+display_errors = Off
+log_errors = On
 session.use_strict_mode = 1
 session.use_only_cookies = 1
 session.cookie_httponly = 1
+session.cookie_secure = 1
+session.cookie_samesite = Lax
 PHPINI
 
 if [[ "${WEB_PORT}" != "443" ]]; then
@@ -415,12 +420,13 @@ SAN_LIST="DNS:${SERVER_NAME},DNS:${SERVER_SHORT}.local,DNS:localhost,IP:127.0.0.
 [[ -n "${PUBLIC_DOMAIN}" && "${PUBLIC_DOMAIN}" != "${SERVER_NAME}" ]] && SAN_LIST="DNS:${PUBLIC_DOMAIN},${SAN_LIST}"
 
 if [[ ! -f /etc/ssl/certs/samba-manager.crt ]]; then
-  openssl req -x509 -nodes -days 3650 -newkey rsa:2048 \
+  (umask 077 && openssl req -x509 -nodes -days 3650 -newkey rsa:2048 \
     -keyout /etc/ssl/private/samba-manager.key \
     -out /etc/ssl/certs/samba-manager.crt \
     -subj "/CN=${PUBLIC_DOMAIN:-${SERVER_NAME}}" \
-    -addext "subjectAltName=${SAN_LIST}" >/dev/null 2>&1
+    -addext "subjectAltName=${SAN_LIST}" >/dev/null 2>&1)
   chmod 600 /etc/ssl/private/samba-manager.key
+  chmod 644 /etc/ssl/certs/samba-manager.crt
 fi
 
 cat <<VHOST > /etc/apache2/sites-available/samba-manager.conf
@@ -433,6 +439,7 @@ cat <<VHOST > /etc/apache2/sites-available/samba-manager.conf
     Header always set X-Content-Type-Options "nosniff"
     Header always set X-Frame-Options "SAMEORIGIN"
     Header always set Referrer-Policy "same-origin"
+    Header always set Permissions-Policy "geolocation=(), microphone=(), camera=(), payment=(), usb=()"
     Header always set Content-Security-Policy "object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
     <IfModule mod_deflate.c>
         AddOutputFilterByType DEFLATE text/html text/plain text/css text/javascript application/javascript application/json image/svg+xml
@@ -446,7 +453,7 @@ cat <<VHOST > /etc/apache2/sites-available/samba-manager.conf
     </IfModule>
     <Directory ${APP_BASE}/web>
         Options -Indexes +FollowSymLinks
-        AllowOverride All
+        AllowOverride None
         Require all granted
     </Directory>
     # IsrBox Firefox noVNC Proxy v3
@@ -609,7 +616,7 @@ fi
 
 python3 "${APP_BASE}/bin/samba-manager-db.py" --init-db >/dev/null 2>&1 || true
 python3 "${APP_BASE}/bin/samba-manager-db.py" --api-wg-settings "${WG_HOST}" "${WG_PORT}" "${WG_SUBNET}.0/24" "1.1.1.1" >/dev/null 2>&1 || true
-python3 "${APP_BASE}/bin/samba-manager-db.py" --api-add-user "${ADMIN_USER}" "${ADMIN_PASS}" "0"
+ADMIN_USER="${ADMIN_USER}" ADMIN_PASS="${ADMIN_PASS}" python3 -c 'import json,os; print(json.dumps(["--api-add-user", os.environ["ADMIN_USER"], os.environ["ADMIN_PASS"], "0"]))' | python3 "${APP_BASE}/bin/samba-manager-db.py" --stdin-json
 usermod -aG smbusers "${ADMIN_USER}" || true
 python3 "${APP_BASE}/bin/samba-manager-db.py" --api-set-admins "${ADMIN_USER}" || true
 

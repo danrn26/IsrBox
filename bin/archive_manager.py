@@ -212,14 +212,22 @@ def _sanitize_arc_path(raw_path):
     return "/".join(parts)
 
 
+def _safe_7z_entry_arg(p):
+    """Ensure a 7z entry argument cannot be interpreted as a CLI flag (-...) or listfile (@...)."""
+    s = _sanitize_arc_path(p)
+    if not s or s[0] in ("-", "@") or any(ch in s for ch in ("\r", "\n", "\x00")):
+        return None
+    return s
+
+
 def _safe_dest_path(dest_root, rel_norm):
     root_real = os.path.realpath(dest_root)
     candidate = os.path.normpath(os.path.join(root_real, rel_norm))
     if candidate != root_real and not candidate.startswith(root_real + os.sep):
         raise RuntimeError(f"Blocked unsafe archive path traversal: {rel_norm}")
-    # Also ensure no existing parent component is a symlink escaping root_real
+    # Ensure no existing parent OR final component is a symlink escaping root_real
     cur = root_real
-    for comp in rel_norm.split("/")[:-1]:
+    for comp in rel_norm.split("/"):
         cur = os.path.join(cur, comp)
         if os.path.islink(cur):
             raise RuntimeError(f"Blocked symlink traversal in destination: {rel_norm}")
@@ -340,11 +348,13 @@ def _run_7z(args, password="", timeout=300):
     bin_7z = _find_7z()
     if not bin_7z:
         raise RuntimeError("7z (p7zip-full) is not installed on this server.")
-    cmd = [bin_7z, *args]
-    if password:
-        cmd.append(f"-p{password}")
+    pwd_arg = f"-p{password}" if password else "-p"
+    args_list = list(args)
+    if "--" in args_list:
+        sep_idx = args_list.index("--")
+        cmd = [bin_7z, *args_list[:sep_idx], pwd_arg, "--", *args_list[sep_idx + 1:]]
     else:
-        cmd.append("-p")  # Never hang waiting for stdin password
+        cmd = [bin_7z, *args_list, pwd_arg]
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
 
 
@@ -374,7 +384,7 @@ def _finalize_listing(filepath, fmt, entries, filename_hint=None):
         "dir_count": dir_count,
         "encrypted": encrypted,
         "can_modify": can_modify,
-        "sha256": _file_sha256(filepath),
+        "sha256": _file_sha256(filepath) if file_size <= 20 * 1024 * 1024 else "",
         "entries": entries[:MAX_ENTRIES],
         "truncated": len(entries) > MAX_ENTRIES,
     }
@@ -524,11 +534,19 @@ def _read_entry_bytes(filepath, entry_path, password="", max_bytes=MAX_PREVIEW_I
                 raise RuntimeError(f"File exceeds preview size limit ({max_bytes // (1024 * 1024)} MB).")
             is_enc = bool(match_info.flag_bits & 0x1)
             if not is_enc:
-                return zf.read(match_info)
+                with zf.open(match_info, "r") as zstream:
+                    data = zstream.read(max_bytes + 1)
+                if len(data) > max_bytes:
+                    raise RuntimeError(f"File exceeds preview size limit ({max_bytes // (1024 * 1024)} MB).")
+                return data
             # Try Python zipfile first for ZipCrypto; fallback to 7z for AES-256
             if password:
                 try:
-                    return zf.read(match_info, pwd=password.encode("utf-8"))
+                    with zf.open(match_info, "r", pwd=password.encode("utf-8")) as zstream:
+                        data = zstream.read(max_bytes + 1)
+                    if len(data) > max_bytes:
+                        raise RuntimeError(f"File exceeds preview size limit ({max_bytes // (1024 * 1024)} MB).")
+                    return data
                 except (RuntimeError, NotImplementedError):
                     pass
             if _find_7z():
@@ -540,20 +558,25 @@ def _read_entry_bytes(filepath, entry_path, password="", max_bytes=MAX_PREVIEW_I
     if fmt in ("tar", "tar.gz", "tar.bz2", "tar.xz"):
         mode_map = {"tar": "r:", "tar.gz": "r:gz", "tar.bz2": "r:bz2", "tar.xz": "r:xz"}
         with tarfile.open(filepath, mode_map[fmt]) as tf:
-            for m in tf.getmembers():
+            for m in tf:
                 if not m.isfile():
                     continue
                 if _sanitize_arc_path(m.name) == norm_target:
                     if m.size > max_bytes:
                         raise RuntimeError(f"File exceeds preview size limit ({max_bytes // (1024 * 1024)} MB).")
                     f = tf.extractfile(m)
-                    return f.read(max_bytes + 1)[:max_bytes] if f else b""
+                    if not f:
+                        return b""
+                    data = f.read(max_bytes + 1)
+                    if len(data) > max_bytes:
+                        raise RuntimeError(f"File exceeds preview size limit ({max_bytes // (1024 * 1024)} MB).")
+                    return data
         raise RuntimeError(f"Entry not found in archive: {norm_target}")
 
     if fmt == "tar.zst":
         if not shutil.which("zstd"):
             raise RuntimeError("zstd is not installed.")
-        proc = subprocess.Popen(["zstd", "-dc", filepath], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        proc = subprocess.Popen(["zstd", "-dc", "--", filepath], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             with tarfile.open(fileobj=proc.stdout, mode="r|*") as tf:
                 for m in tf:
@@ -563,11 +586,20 @@ def _read_entry_bytes(filepath, entry_path, password="", max_bytes=MAX_PREVIEW_I
                         if m.size > max_bytes:
                             raise RuntimeError(f"File exceeds preview size limit ({max_bytes // (1024 * 1024)} MB).")
                         f = tf.extractfile(m)
-                        return f.read(max_bytes + 1)[:max_bytes] if f else b""
+                        if not f:
+                            return b""
+                        data = f.read(max_bytes + 1)
+                        if len(data) > max_bytes:
+                            raise RuntimeError(f"File exceeds preview size limit ({max_bytes // (1024 * 1024)} MB).")
+                        return data
         finally:
             if proc.stdout:
                 proc.stdout.close()
-            proc.wait(timeout=30)
+            try:
+                proc.terminate()
+                proc.wait(timeout=5)
+            except Exception:
+                proc.kill()
         raise RuntimeError(f"Entry not found in archive: {norm_target}")
 
     if fmt in ("gz", "bz2", "xz", "zst"):
@@ -583,10 +615,18 @@ def _read_entry_bytes(filepath, entry_path, password="", max_bytes=MAX_PREVIEW_I
         else:
             if not shutil.which("zstd"):
                 raise RuntimeError("zstd is not installed.")
-            r = subprocess.run(["zstd", "-dc", filepath], capture_output=True, timeout=60)
-            if r.returncode != 0:
-                raise RuntimeError("Failed to decompress zstd stream.")
-            data = r.stdout[:max_bytes + 1]
+            proc = subprocess.Popen(["zstd", "-dc", "--", filepath], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                data = proc.stdout.read(max_bytes + 1) if proc.stdout else b""
+                if len(data) > max_bytes:
+                    proc.kill()
+                    raise RuntimeError(f"File exceeds preview size limit ({max_bytes // (1024 * 1024)} MB).")
+                _, err_b = proc.communicate(timeout=30)
+                if proc.returncode != 0:
+                    raise RuntimeError("Failed to decompress zstd stream.")
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
         if len(data) > max_bytes:
             raise RuntimeError(f"File exceeds preview size limit ({max_bytes // (1024 * 1024)} MB).")
         return data
@@ -601,20 +641,32 @@ def _extract_single_7z_bytes(filepath, target_path, password="", max_bytes=MAX_P
     bin_7z = _find_7z()
     if not bin_7z:
         raise RuntimeError("7z (p7zip-full) is required for this archive.")
-    cmd = [bin_7z, "x", "-so", "-y", filepath, target_path]
-    if password:
-        cmd.append(f"-p{password}")
-    else:
-        cmd.append("-p")
-    r = subprocess.run(cmd, capture_output=True, timeout=120)
-    if r.returncode != 0:
-        err = (r.stderr or b"").decode("utf-8", errors="replace")
-        if re.search(r"Wrong password|Cannot open encrypted|Data Error in encrypted", err, re.I):
-            raise RuntimeError("PASSWORD_REQUIRED")
-        raise RuntimeError(f"Failed to read entry: {err.strip()[:300]}")
-    if len(r.stdout) > max_bytes:
-        raise RuntimeError(f"File exceeds preview size limit ({max_bytes // (1024 * 1024)} MB).")
-    return r.stdout
+    safe_target = _safe_7z_entry_arg(target_path)
+    if not safe_target:
+        raise RuntimeError("Unsafe archive entry path.")
+    pwd_arg = f"-p{password}" if password else "-p"
+    cmd = [bin_7z, "x", "-so", "-y", pwd_arg, "--", filepath, safe_target]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    buf = bytearray()
+    try:
+        while True:
+            chunk = proc.stdout.read(65536) if proc.stdout else b""
+            if not chunk:
+                break
+            buf.extend(chunk)
+            if len(buf) > max_bytes:
+                proc.kill()
+                raise RuntimeError(f"File exceeds preview size limit ({max_bytes // (1024 * 1024)} MB).")
+        _, err_b = proc.communicate(timeout=60)
+        if proc.returncode != 0:
+            err = (err_b or b"").decode("utf-8", errors="replace")
+            if re.search(r"Wrong password|Cannot open encrypted|Data Error in encrypted", err, re.I):
+                raise RuntimeError("PASSWORD_REQUIRED")
+            raise RuntimeError(f"Failed to read entry: {err.strip()[:300]}")
+        return bytes(buf)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
 
 
 def archive_preview_entry(filepath, entry_path, password="", filename_hint=None):
@@ -762,7 +814,11 @@ def archive_extract(
         parent = os.path.dirname(dst_file)
         if parent:
             os.makedirs(parent, exist_ok=True)
-        with open(dst_file, "wb") as out:
+        if os.path.islink(dst_file):
+            raise RuntimeError(f"Blocked symlink overwrite: {dst_file}")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(dst_file, flags, 0o644)
+        with os.fdopen(fd, "wb") as out:
             while True:
                 chunk = src_f.read(65536)
                 if not chunk:
@@ -931,11 +987,25 @@ def archive_extract(
 def _extract_via_7z(filepath, dest_dir, selected_set=None, password="", overwrite_policy="overwrite", flatten=False):
     """Extract via 7z into a clean staging dir first, then copy safely with Zip-Slip/symlink/collision guards."""
     t0 = time.monotonic()
+    # Pre-inspect archive listing before extracting to /tmp to defeat 7z/RAR zip bombs
+    pre = _run_7z(["l", "-slt", "-sccUTF-8", "--", filepath], password=password, timeout=60)
+    if pre.returncode == 0 and pre.stdout:
+        pre_entries = _parse_7z_slt(pre.stdout)
+        if len(pre_entries) > MAX_ENTRIES:
+            raise RuntimeError(f"Extraction aborted: archive exceeds {MAX_ENTRIES} files limit.")
+        est_bytes = sum(int(e.get("size", 0)) for e in pre_entries if not e.get("is_dir"))
+        if est_bytes > MAX_EXTRACT_BYTES:
+            raise RuntimeError("Extraction aborted: archive exceeds 4 GB safety limit.")
+
     stage_dir = tempfile.mkdtemp(prefix="isr_arc_x_")
     try:
-        args = ["x", "-y", f"-o{stage_dir}", filepath]
+        args = ["x", "-y", f"-o{stage_dir}", "--", filepath]
         if selected_set:
-            args.extend(sorted(selected_set))
+            safe_sel = [_safe_7z_entry_arg(p) for p in sorted(selected_set)]
+            safe_sel = [p for p in safe_sel if p]
+            if not safe_sel:
+                raise RuntimeError("No valid entry paths selected.")
+            args.extend(safe_sel)
         res = _run_7z(args, password=password, timeout=600)
         if res.returncode != 0:
             err = ((res.stderr or "") + "\n" + (res.stdout or "")).strip()
@@ -983,8 +1053,12 @@ def _extract_via_7z(filepath, dest_dir, selected_set=None, password="", overwrit
                 if was_skipped or not final_p:
                     skipped += 1
                     continue
+                if os.path.islink(final_p):
+                    raise RuntimeError(f"Blocked symlink overwrite: {target_rel}")
                 os.makedirs(os.path.dirname(final_p), exist_ok=True)
-                shutil.copyfile(src_f, final_p)
+                flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+                with open(src_f, "rb") as fin, os.fdopen(os.open(final_p, flags, 0o644), "wb") as fout:
+                    shutil.copyfileobj(fin, fout, length=65536)
                 extracted_files += 1
 
         return {
@@ -1296,11 +1370,15 @@ def archive_delete_entries(src_archive_path, out_archive_path, target_paths, pas
 
     if not _find_7z():
         raise RuntimeError("p7zip-full is required to modify 7Z or encrypted ZIP archives.")
+    safe_del = [_safe_7z_entry_arg(p) for p in sorted(del_set)]
+    safe_del = [p for p in safe_del if p]
+    if not safe_del:
+        raise RuntimeError("No valid archive entries to delete.")
     shutil.copyfile(src_archive_path, out_archive_path)
-    res = _run_7z(["d", "-y", out_archive_path, *sorted(del_set)], password=password, timeout=300)
+    res = _run_7z(["d", "-y", "--", out_archive_path, *safe_del], password=password, timeout=300)
     if res.returncode != 0:
         raise RuntimeError(f"Failed to delete entries: {(res.stderr or res.stdout or '')[:400]}")
-    return {"ok": True, "removed_count": len(del_set)}
+    return {"ok": True, "removed_count": len(safe_del)}
 
 
 def archive_test(filepath, password="", filename_hint=None):
@@ -1315,7 +1393,7 @@ def archive_test(filepath, password="", filename_hint=None):
             infos = zf.infolist()
             has_enc = any(bool(i.flag_bits & 0x1) for i in infos)
             if has_enc and _find_7z():
-                res = _run_7z(["t", "-y", filepath], password=password, timeout=300)
+                res = _run_7z(["t", "-y", "--", filepath], password=password, timeout=300)
                 ok = res.returncode == 0
                 if not ok:
                     errors.append(((res.stderr or "") + " " + (res.stdout or "")).strip()[:400])

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import os, sys, json, base64, shutil, tarfile, tempfile, subprocess, datetime, re, pwd, grp, ipaddress
+import os, sys, json, base64, shutil, tarfile, tempfile, subprocess, datetime, re, pwd, grp, ipaddress, stat, time
 from pathlib import Path
 import pymysql
 
@@ -237,8 +237,16 @@ def get_db():
         autocommit=True
     )
 
-def run(cmd, input_text=None, env=None):
-    return subprocess.run(cmd, input=input_text, env=env, capture_output=True, text=True)
+_VALID_USERNAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,31}\Z")
+
+def _validate_username(raw):
+    u = str(raw or "").strip()
+    if not _VALID_USERNAME_RE.match(u) or u in (".", ".."):
+        raise RuntimeError("Invalid username.")
+    return u
+
+def run(cmd, input_text=None, env=None, timeout=120):
+    return subprocess.run(cmd, input=input_text, env=env, capture_output=True, text=True, timeout=timeout)
 
 def get_settings(conn):
     with conn.cursor() as cur:
@@ -818,8 +826,10 @@ def sync_system_to_db(conn):
             if ":" in line:
                 u = line.split(":")[0]
                 sys_users.add(u)
-                uid_str = run(["id", "-u", u]).stdout.strip()
-                uid = int(uid_str) if uid_str.isdigit() else None
+                try:
+                    uid = pwd.getpwnam(u).pw_uid
+                except KeyError:
+                    uid = None
                 q_gb = u_quotas.get(u, 0)
                 cur.execute("""
                     INSERT INTO smb_users (username, linux_uid, quota_gb) VALUES (%s, %s, %s)
@@ -1357,7 +1367,10 @@ def run_as_user_task(username, group_name, action_fn):
     pw = pwd.getpwnam(username)
     uid = pw.pw_uid
     gid = grp.getgrnam(group_name).gr_gid if group_name else pw.pw_gid
-    supp_groups = [g.gr_gid for g in grp.getgrall() if username in g.gr_mem]
+    try:
+        supp_groups = list(os.getgrouplist(username, pw.pw_gid))
+    except Exception:
+        supp_groups = [g.gr_gid for g in grp.getgrall() if username in g.gr_mem]
     if pw.pw_gid not in supp_groups:
         supp_groups.append(pw.pw_gid)
     if gid not in supp_groups:
@@ -1402,51 +1415,84 @@ def get_owner_name(uid):
     except KeyError:
         return str(uid)
 
+_QUOTA_SNAP_CACHE = {"ts": 0.0, "mp": "", "u": {}, "g": {}}
+
+def _get_cached_quotas(mp, ttl=15.0):
+    now = time.monotonic()
+    if _QUOTA_SNAP_CACHE["mp"] == mp and (now - _QUOTA_SNAP_CACHE["ts"]) < ttl:
+        return _QUOTA_SNAP_CACHE["u"], _QUOTA_SNAP_CACHE["g"]
+    u_map = {}
+    try:
+        for line in run(["repquota", "-u", "-O", "csv", mp], timeout=15).stdout.splitlines()[1:]:
+            p = [x.strip('"') for x in line.split(",")]
+            if len(p) >= 6 and p[0]:
+                u_map[p[0]] = {"used_kb": int(p[3]), "soft_kb": int(p[4]), "hard_kb": int(p[5])}
+    except Exception:
+        pass
+    g_map = {}
+    try:
+        for line in run(["repquota", "-g", "-O", "csv", mp], timeout=15).stdout.splitlines()[1:]:
+            p = [x.strip('"') for x in line.split(",")]
+            if len(p) >= 6 and p[0]:
+                g_map[p[0]] = {"used_kb": int(p[3]), "hard_kb": int(p[5])}
+    except Exception:
+        pass
+    _QUOTA_SNAP_CACHE.update({"ts": now, "mp": mp, "u": u_map, "g": g_map})
+    return u_map, g_map
+
 def api_files_list(conn, username, share_key, rel_path):
     data_dir = get_data_dir(conn)
     share_key = normalize_share_key(share_key)
     roots = get_user_allowed_roots(conn, username)
     if share_key not in roots:
         share_key = "home"
-    info, base_real, target_path = resolve_safe_path(conn, username, share_key, rel_path)
+    info = roots[share_key]
+    base_real = os.path.realpath(info["path"])
+    clean_rel = (rel_path or "").strip().strip("/").replace("\\", "/")
+    if clean_rel and (".." in clean_rel.split("/") or "\x00" in clean_rel):
+        raise RuntimeError("Invalid relative path.")
+    target_path = os.path.realpath(os.path.join(base_real, clean_rel)) if clean_rel else base_real
+    if target_path != base_real and not target_path.startswith(base_real + os.sep):
+        raise RuntimeError("Path traversal blocked.")
     if not os.path.isdir(target_path):
         target_path = base_real
     norm_rel = "" if target_path == base_real else os.path.relpath(target_path, base_real).replace(os.sep, "/")
 
+    uid_cache = {}
     entries = []
-    for name in sorted(os.listdir(target_path), key=lambda x: (not os.path.isdir(os.path.join(target_path, x)), x.lower())):
-        if name in ("aquota.user", "aquota.group", "lost+found"):
-            continue
-        full = os.path.join(target_path, name)
-        try:
-            st = os.stat(full)
-            is_dir = os.path.isdir(full)
-            ext = "" if is_dir else (os.path.splitext(name)[1].lstrip(".").upper() or "FILE")
-            entries.append({
-                "name": name,
-                "owner": get_owner_name(st.st_uid),
-                "is_dir": is_dir,
-                "ext": ext,
-                "size": 0 if is_dir else st.st_size,
-                "mtime": datetime.datetime.fromtimestamp(st.st_mtime).strftime("%d/%m/%Y %H:%M"),
-                "mtime_ts": int(st.st_mtime),
-                "rel": f"{norm_rel}/{name}".lstrip("/")
-            })
-        except OSError:
-            continue
+    try:
+        with os.scandir(target_path) as it:
+            for de in it:
+                name = de.name
+                if name in ("aquota.user", "aquota.group", "lost+found"):
+                    continue
+                try:
+                    st = de.stat(follow_symlinks=True)
+                    is_dir = stat.S_ISDIR(st.st_mode)
+                    owner = uid_cache.get(st.st_uid)
+                    if owner is None:
+                        owner = get_owner_name(st.st_uid)
+                        uid_cache[st.st_uid] = owner
+                    ext = "" if is_dir else (os.path.splitext(name)[1].lstrip(".").upper() or "FILE")
+                    entries.append({
+                        "name": name,
+                        "owner": owner,
+                        "is_dir": is_dir,
+                        "ext": ext,
+                        "size": 0 if is_dir else st.st_size,
+                        "mtime": datetime.datetime.fromtimestamp(st.st_mtime).strftime("%d/%m/%Y %H:%M"),
+                        "mtime_ts": int(st.st_mtime),
+                        "rel": f"{norm_rel}/{name}".lstrip("/")
+                    })
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    entries.sort(key=lambda e: (not e["is_dir"], e["name"].lower()))
 
     mp = get_mount_pt(data_dir)
-    u_quota = {"used_kb": 0, "soft_kb": 0, "hard_kb": 0}
-    for line in run(["repquota", "-u", "-O", "csv", mp]).stdout.splitlines()[1:]:
-        p = [x.strip('"') for x in line.split(",")]
-        if len(p) >= 6 and p[0] == username:
-            u_quota = {"used_kb": int(p[3]), "soft_kb": int(p[4]), "hard_kb": int(p[5])}
-
-    g_quotas_map = {}
-    for line in run(["repquota", "-g", "-O", "csv", mp]).stdout.splitlines()[1:]:
-        p = [x.strip('"') for x in line.split(",")]
-        if len(p) >= 6 and p[0]:
-            g_quotas_map[p[0]] = {"used_kb": int(p[3]), "hard_kb": int(p[5])}
+    u_map, g_quotas_map = _get_cached_quotas(mp)
+    u_quota = u_map.get(username, {"used_kb": 0, "soft_kb": 0, "hard_kb": 0})
 
     group_quotas = []
     for k, r_info in roots.items():
@@ -3023,7 +3069,7 @@ def _sync_clock_if_needed():
     r_upd = subprocess.run(["apt-get", "update", "-qq"], env=env, capture_output=True, text=True, timeout=180)
     if r_upd.returncode != 0 and "not valid yet" in ((r_upd.stderr or "") + (r_upd.stdout or "")).lower():
         try:
-            hdr = subprocess.run(["curl", "-sI", "--max-time", "10", "http://security.ubuntu.com"], capture_output=True, text=True, timeout=15)
+            hdr = subprocess.run(["curl", "-fsI", "--max-time", "10", "https://security.ubuntu.com"], capture_output=True, text=True, timeout=15)
             m = re.search(r"^Date:\s*(.+)$", hdr.stdout or "", re.I | re.M)
             if m:
                 subprocess.run(["date", "-s", m.group(1).strip()], capture_output=True, text=True, timeout=10)
@@ -3384,7 +3430,9 @@ def dispatch_command(argv, conn):
             ok, step = sm.totp_verify(row["secret"], code, last_step=row.get("last_step", 0))
             if ok:
                 with conn.cursor() as cur:
-                    cur.execute("UPDATE user_2fa SET last_step=%s WHERE username=%s", (step, u))
+                    cur.execute("UPDATE user_2fa SET last_step=%s WHERE username=%s AND last_step < %s", (step, u, step))
+                    if cur.rowcount != 1:
+                        return json.dumps({"ok": False, "error": "2FA code already used. Wait for the next code."})
                 return json.dumps({"ok": True, "used_recovery": False})
             try:
                 hashes = json.loads(row.get("recovery_hashes") or "[]")
@@ -4350,7 +4398,8 @@ def dispatch_command(argv, conn):
                 ish = str(it.get("share") or "home")
                 irel = str(it.get("rel") or "")
                 abs_p = _resolve_arc_item(u, ish, irel)
-                arc_root = str(it.get("name") or "").strip() or os.path.basename(abs_p.rstrip(os.sep))
+                raw_root = str(it.get("name") or "").strip() or os.path.basename(abs_p.rstrip(os.sep))
+                arc_root = am._sanitize_arc_path(raw_root) or os.path.basename(abs_p.rstrip(os.sep))
                 resolved_items.append({"abs_path": abs_p, "arc_root": arc_root})
 
             tmp_dir = tempfile.mkdtemp(prefix="isr_arc_mk_")
@@ -4391,7 +4440,8 @@ def dispatch_command(argv, conn):
                 ish = str(it.get("share") or "home")
                 irel = str(it.get("rel") or "")
                 abs_p = _resolve_arc_item(u, ish, irel)
-                arc_root = str(it.get("name") or "").strip() or os.path.basename(abs_p.rstrip(os.sep))
+                raw_root = str(it.get("name") or "").strip() or os.path.basename(abs_p.rstrip(os.sep))
+                arc_root = am._sanitize_arc_path(raw_root) or os.path.basename(abs_p.rstrip(os.sep))
                 resolved_items.append({"abs_path": abs_p, "arc_root": arc_root})
 
             tmp_dir = tempfile.mkdtemp(prefix="isr_arc_add_")
@@ -4832,14 +4882,14 @@ def dispatch_command(argv, conn):
         return json.dumps(api_status(conn))
     elif cmd == "--api-add-user":
         data_dir = get_data_dir(conn)
-        u = re.sub(r"[^a-zA-Z0-9._-]", "", argv[2])
+        u = _validate_username(argv[2])
         p = argv[3]
         q = int(argv[4]) if len(argv) > 4 and argv[4].isdigit() else 0
         if not u or not p:
             raise RuntimeError("Missing parameters")
-        if run(["id", u]).returncode != 0:
-            run(["useradd", "-M", "-s", "/usr/sbin/nologin", u])
-        run(["usermod", "-aG", "smbusers", u])
+        if run(["id", "--", u]).returncode != 0:
+            run(["useradd", "-M", "-s", "/usr/sbin/nologin", "--", u])
+        run(["usermod", "-aG", "smbusers", "--", u])
         udir = f"{data_dir}/users/{u}"
         pw = pwd.getpwnam(u)
         ensure_user_home_folders(udir, pw.pw_uid, pw.pw_gid)
@@ -4853,7 +4903,7 @@ def dispatch_command(argv, conn):
         log_audit(conn, "ADD_USER", u, f"Quota={q} GB + WireGuard peer")
         return "OK"
     elif cmd == "--api-passwd":
-        u = re.sub(r"[^a-zA-Z0-9._-]", "", argv[2])
+        u = _validate_username(argv[2])
         p = argv[3]
         run(["smbpasswd", "-s", u], input_text=f"{p}\n{p}\n")
         try:
@@ -4864,7 +4914,7 @@ def dispatch_command(argv, conn):
         return "OK"
     elif cmd == "--api-user-quota":
         data_dir = get_data_dir(conn)
-        u = re.sub(r"[^a-zA-Z0-9._-]", "", argv[2])
+        u = _validate_username(argv[2])
         q = int(argv[3]) if argv[3].isdigit() else 0
         set_user_quota(u, q, data_dir)
         sync_system_to_db(conn)
@@ -4872,7 +4922,7 @@ def dispatch_command(argv, conn):
         return "OK"
     elif cmd == "--api-del-user":
         data_dir = get_data_dir(conn)
-        u = re.sub(r"[^a-zA-Z0-9._-]", "", argv[2])
+        u = _validate_username(argv[2])
         del_d = argv[3] == "1"
         run(["smbpasswd", "-x", u])
         run(["gpasswd", "-d", u, "smbusers"])
@@ -4886,8 +4936,11 @@ def dispatch_command(argv, conn):
         except OSError:
             pass
         set_user_quota(u, 0, data_dir)
-        if del_d and os.path.isdir(f"{data_dir}/users/{u}"):
-            shutil.rmtree(f"{data_dir}/users/{u}", ignore_errors=True)
+        if del_d:
+            users_root = os.path.realpath(f"{data_dir}/users")
+            u_dir = os.path.realpath(os.path.join(users_root, u))
+            if u_dir.startswith(users_root + os.sep) and os.path.isdir(u_dir):
+                shutil.rmtree(u_dir, ignore_errors=True)
         try:
             with conn.cursor() as cur:
                 cur.execute("DELETE FROM webdav_app_passwords WHERE username=%s", (u,))

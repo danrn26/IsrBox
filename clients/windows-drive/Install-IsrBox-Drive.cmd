@@ -64,13 +64,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "$ws = New-Object -ComObject WScript.Shell; " ^
     "$desk = [Environment]::GetFolderPath('Desktop'); " ^
     "$s1 = $ws.CreateShortcut((Join-Path $desk 'IsrBox Drive.lnk')); " ^
-    "$s1.TargetPath = '%EXE_PATH%'; $s1.WorkingDirectory = '%APP_DIR%'; $s1.Description = 'IsrBox Drive - Lecteur reseau HTTPS'; $s1.Save(); " ^
+    "$s1.TargetPath = $env:EXE_PATH; $s1.WorkingDirectory = $env:APP_DIR; $s1.Description = 'IsrBox Drive - Lecteur reseau HTTPS'; $s1.Save(); " ^
     "$sm = [Environment]::GetFolderPath('Programs'); " ^
     "$s2 = $ws.CreateShortcut((Join-Path $sm 'IsrBox Drive.lnk')); " ^
-    "$s2.TargetPath = '%EXE_PATH%'; $s2.WorkingDirectory = '%APP_DIR%'; $s2.Description = 'IsrBox Drive - Lecteur reseau HTTPS'; $s2.Save();"
+    "$s2.TargetPath = $env:EXE_PATH; $s2.WorkingDirectory = $env:APP_DIR; $s2.Description = 'IsrBox Drive - Lecteur reseau HTTPS'; $s2.Save();"
 
 echo.
 echo [OK] IsrBox Drive installe avec succes ! Lancement dans la session Windows...
-explorer.exe "%EXE_PATH%"
+"%SystemRoot%\explorer.exe" "%EXE_PATH%"
 timeout /t 2 >nul
 exit /b 0

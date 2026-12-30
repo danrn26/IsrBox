@@ -36,8 +36,14 @@ def _safe_zip_read(zf, member_name, budget, max_entry=_MAX_EPUB_ENTRY_BYTES):
 
 
 def _safe_xml_fromstring(raw_bytes):
-    if b"<!ENTITY" in raw_bytes or b"<!entity" in raw_bytes:
-        raise RuntimeError("XML entity declarations are forbidden in EPUB metadata.")
+    if isinstance(raw_bytes, bytes):
+        txt_chk = raw_bytes.replace(b"\x00", b"").lower()
+        if b"<!entity" in txt_chk or b"<!doctype" in txt_chk:
+            raise RuntimeError("XML entity/DOCTYPE declarations are forbidden in EPUB metadata.")
+    else:
+        low = str(raw_bytes).lower()
+        if "<!entity" in low or "<!doctype" in low:
+            raise RuntimeError("XML entity/DOCTYPE declarations are forbidden in EPUB metadata.")
     return ET.fromstring(raw_bytes)
 
 

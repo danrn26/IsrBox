@@ -1114,8 +1114,9 @@ def _expand_autoconfig_user(tpl, email_addr):
 
 def parse_autoconfig_xml(xml_bytes, email_addr):
     import xml.etree.ElementTree as ET
-    if b"<!ENTITY" in xml_bytes or b"<!entity" in xml_bytes:
-        raise RuntimeError("XML entity declarations are forbidden.")
+    txt_chk = xml_bytes.replace(b"\x00", b"").lower() if isinstance(xml_bytes, bytes) else str(xml_bytes).lower().encode("utf-8")
+    if b"<!entity" in txt_chk or b"<!doctype" in txt_chk:
+        raise RuntimeError("XML entity/DOCTYPE declarations are forbidden.")
     root = ET.fromstring(xml_bytes)
     provider = root.find(".//emailProvider")
     if provider is None:

@@ -1,5 +1,5 @@
 /* IsrBox Mobile PWA Service Worker — caches static shell only, never caches private API or file data */
-const CACHE_NAME = 'isrbox-mobile-v1';
+const CACHE_NAME = 'isrbox-mobile-v2';
 const SHELL_ASSETS = [
   '/m/manifest.json',
   '/m/icons/icon-192.png',
@@ -47,13 +47,16 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          if (res && res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put(req, copy)).catch(() => {});
+          if (res && res.ok && res.type === 'basic') {
+            const ct = (res.headers.get('content-type') || '').toLowerCase();
+            if (!ct.includes('text/html')) {
+              const copy = res.clone();
+              caches.open(CACHE_NAME).then((c) => c.put(req, copy)).catch(() => {});
+            }
           }
           return res;
         })
-        .catch(() => caches.match(req))
+        .catch(() => caches.match(req).then((hit) => hit || new Response('Offline', { status: 503, statusText: 'Offline' })))
     );
   }
 });
