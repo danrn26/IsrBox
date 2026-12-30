@@ -4134,6 +4134,360 @@ def dispatch_command(argv, conn):
             res["saved_rel"] = saved_ref["ref"]
             return json.dumps(res)
         raise RuntimeError(f"Unknown pdf command: {cmd}")
+    elif cmd.startswith("--api-archive-"):
+        if BIN_DIR not in sys.path:
+            sys.path.insert(0, BIN_DIR)
+        import archive_manager as am
+
+        def _safe_temp_arc_path(username, token, prefix="arc_work_"):
+            u_clean = re.sub(r"[^a-zA-Z0-9._-]", "_", username)
+            if not re.match(rf"^{re.escape(prefix)}{re.escape(u_clean)}_[a-f0-9]{{16}}(?:\.[a-z0-9]{{1,8}}){{1,2}}$", token or ""):
+                raise RuntimeError("Invalid temporary archive token.")
+            base_real = os.path.realpath(UPLOAD_TMP_DIR)
+            full = os.path.realpath(os.path.join(base_real, token))
+            if not full.startswith(base_real + os.sep) or not os.path.isfile(full):
+                raise RuntimeError("Temporary archive file not found.")
+            return full
+
+        def _resolve_arc_file(username, share_key, rel_path):
+            if share_key == "__temp__":
+                return _safe_temp_arc_path(username, rel_path, prefix="arc_work_")
+            info, _, target_p = resolve_safe_path(conn, username, share_key, rel_path)
+            if not os.path.isfile(target_p):
+                raise RuntimeError(f"Archive not found: {rel_path}")
+            _assert_user_can_read(username, info["group"], target_p)
+            return target_p
+
+        def _resolve_arc_item(username, share_key, rel_path):
+            if share_key == "__temp__":
+                return _safe_temp_arc_path(username, rel_path, prefix="arc_work_")
+            info, _, target_p = resolve_safe_path(conn, username, share_key, rel_path)
+            if not os.path.exists(target_p):
+                raise RuntimeError(f"Item not found: {rel_path}")
+            _assert_user_can_read(username, info["group"], target_p)
+            return target_p
+
+        def _commit_arc_to_share(username, share_key, rel_path, src_tmp_path, ext_hint="zip"):
+            if share_key == "__temp__":
+                os.makedirs(UPLOAD_TMP_DIR, exist_ok=True)
+                u_clean = re.sub(r"[^a-zA-Z0-9._-]", "_", username)
+                safe_ext = re.sub(r"[^a-z0-9.]", "", (ext_hint or "zip").lower()).lstrip(".") or "zip"
+                tok = f"arc_out_{u_clean}_{os.urandom(8).hex()}.{safe_ext}"
+                dst_p = os.path.join(UPLOAD_TMP_DIR, tok)
+                shutil.copyfile(src_tmp_path, dst_p)
+                try:
+                    os.chown(dst_p, 0, grp.getgrnam("www-data").gr_gid)
+                    os.chmod(dst_p, 0o640)
+                except Exception:
+                    os.chmod(dst_p, 0o644)
+                return tok
+
+            clean_rel = (rel_path or "").strip().lstrip("/")
+            if not clean_rel:
+                raise RuntimeError("Destination filename is required.")
+            info, _, target_p = resolve_safe_path(conn, username, share_key, clean_rel)
+            parent_dir = os.path.dirname(target_p)
+            src_fd = os.open(src_tmp_path, os.O_RDONLY)
+            try:
+                def _do_write():
+                    if parent_dir and not os.path.isdir(parent_dir):
+                        os.makedirs(parent_dir, exist_ok=True)
+                    tmp_dst = os.path.join(parent_dir, f".israrc_tmp_{os.getpid()}_{os.urandom(4).hex()}")
+                    try:
+                        os.lseek(src_fd, 0, os.SEEK_SET)
+                        with open(tmp_dst, "wb") as out_f:
+                            while True:
+                                chunk = os.read(src_fd, 65536)
+                                if not chunk:
+                                    break
+                                out_f.write(chunk)
+                        os.replace(tmp_dst, target_p)
+                    except Exception:
+                        try:
+                            if os.path.exists(tmp_dst):
+                                os.unlink(tmp_dst)
+                        except OSError:
+                            pass
+                        raise
+                run_as_user_task(username, info["group"], _do_write)
+            finally:
+                os.close(src_fd)
+            return clean_rel
+
+        if cmd == "--api-archive-status":
+            return json.dumps(am.archive_status())
+
+        elif cmd == "--api-archive-install":
+            res = am.archive_install_tools()
+            log_audit(conn, "ARCHIVE_INSTALL", "system", "Installed p7zip-full + zip + unzip + zstd codecs")
+            return json.dumps(res)
+
+        elif cmd == "--api-archive-list":
+            u, sh, rel = argv[2], argv[3], argv[4]
+            pw = argv[5] if len(argv) > 5 else ""
+            hint = argv[6] if len(argv) > 6 and argv[6] else None
+            src_p = _resolve_arc_file(u, sh, rel)
+            return json.dumps(am.archive_list(src_p, password=pw, filename_hint=hint))
+
+        elif cmd == "--api-archive-preview":
+            u, sh, rel, entry_p = argv[2], argv[3], argv[4], argv[5]
+            pw = argv[6] if len(argv) > 6 else ""
+            hint = argv[7] if len(argv) > 7 and argv[7] else None
+            src_p = _resolve_arc_file(u, sh, rel)
+            return json.dumps(am.archive_preview_entry(src_p, entry_p, password=pw, filename_hint=hint))
+
+        elif cmd == "--api-archive-extract-one":
+            u, sh, rel, entry_p = argv[2], argv[3], argv[4], argv[5]
+            pw = argv[6] if len(argv) > 6 else ""
+            hint = argv[7] if len(argv) > 7 and argv[7] else None
+            src_p = _resolve_arc_file(u, sh, rel)
+            os.makedirs(UPLOAD_TMP_DIR, exist_ok=True)
+            u_clean = re.sub(r"[^a-zA-Z0-9._-]", "_", u)
+            tok = f"arc_one_{u_clean}_{os.urandom(8).hex()}.bin"
+            dst_tmp = os.path.join(UPLOAD_TMP_DIR, tok)
+            try:
+                fname = am.archive_extract_single_to_file(src_p, entry_p, dst_tmp, password=pw, filename_hint=hint)
+                try:
+                    os.chown(dst_tmp, 0, grp.getgrnam("www-data").gr_gid)
+                    os.chmod(dst_tmp, 0o640)
+                except Exception:
+                    os.chmod(dst_tmp, 0o644)
+                return json.dumps({"ok": True, "token": tok, "name": fname})
+            except Exception:
+                try:
+                    if os.path.exists(dst_tmp):
+                        os.unlink(dst_tmp)
+                except OSError:
+                    pass
+                raise
+
+        elif cmd == "--api-archive-extract":
+            u, payload_tok = argv[2], argv[3]
+            payload_p = _safe_temp_arc_path(u, payload_tok, prefix="arc_req_")
+            try:
+                with open(payload_p, "r", encoding="utf-8") as pf:
+                    req = json.load(pf)
+            finally:
+                try:
+                    os.unlink(payload_p)
+                except OSError:
+                    pass
+
+            src_sh = str(req.get("src_share") or "")
+            src_rel = str(req.get("src_rel") or "")
+            dst_sh = str(req.get("dst_share") or "home")
+            dst_rel = str(req.get("dst_dir") or "").strip().strip("/")
+            create_sub = bool(req.get("create_subfolder", True))
+            overwrite = str(req.get("overwrite") or "overwrite")
+            flatten = bool(req.get("flatten", False))
+            pw = str(req.get("password") or "")
+            hint = str(req.get("filename_hint") or "") or None
+            selected = req.get("selected") or None
+
+            src_p = _resolve_arc_file(u, src_sh, src_rel)
+            arc_name = hint or os.path.basename(src_p)
+            sub_name = re.sub(r"\.(tar\.(gz|bz2|xz|zst)|tgz|tbz2|txz|tzst|zip|7z|rar|tar|gz|bz2|xz|zst)$", "", arc_name, flags=re.I)
+            sub_name = re.sub(r"[^a-zA-Z0-9._ -]", "_", sub_name).strip(" .") or "extracted"
+            final_rel_dir = f"{dst_rel}/{sub_name}" if (create_sub and dst_rel) else (sub_name if create_sub else dst_rel)
+
+            dst_info, _, dst_abs = resolve_safe_path(conn, u, dst_sh, final_rel_dir)
+
+            # Prepare user-accessible staging if source came from __temp__ + result IPC file
+            pw_u = pwd.getpwnam(u)
+            ipc_dir = tempfile.mkdtemp(prefix="isr_arc_ipc_")
+            os.chown(ipc_dir, pw_u.pw_uid, pw_u.pw_gid)
+            os.chmod(ipc_dir, 0o700)
+            res_json_p = os.path.join(ipc_dir, "result.json")
+            effective_src = src_p
+            try:
+                if src_sh == "__temp__":
+                    effective_src = os.path.join(ipc_dir, os.path.basename(src_p))
+                    shutil.copyfile(src_p, effective_src)
+                    os.chown(effective_src, pw_u.pw_uid, pw_u.pw_gid)
+                    os.chmod(effective_src, 0o600)
+
+                def _do_extract():
+                    r = am.archive_extract(
+                        effective_src, dst_abs, selected_paths=selected,
+                        password=pw, overwrite_policy=overwrite, flatten=flatten, filename_hint=hint
+                    )
+                    with open(res_json_p, "w", encoding="utf-8") as rf:
+                        json.dump(r, rf)
+
+                run_as_user_task(u, dst_info["group"], _do_extract)
+                with open(res_json_p, "r", encoding="utf-8") as rf:
+                    res = json.load(rf)
+                res["dst_share"] = dst_sh
+                res["dst_dir"] = final_rel_dir
+                return json.dumps(res)
+            finally:
+                shutil.rmtree(ipc_dir, ignore_errors=True)
+
+        elif cmd == "--api-archive-create":
+            u, payload_tok = argv[2], argv[3]
+            payload_p = _safe_temp_arc_path(u, payload_tok, prefix="arc_req_")
+            try:
+                with open(payload_p, "r", encoding="utf-8") as pf:
+                    req = json.load(pf)
+            finally:
+                try:
+                    os.unlink(payload_p)
+                except OSError:
+                    pass
+
+            items_req = req.get("items") or []
+            if not isinstance(items_req, list) or not items_req:
+                raise RuntimeError("Select at least one file or folder to compress.")
+            fmt = str(req.get("format") or "zip").lower().strip().lstrip(".")
+            level = str(req.get("level") or "normal").lower()
+            pw = str(req.get("password") or "")
+            excludes = req.get("exclude_patterns") or []
+            dst_sh = str(req.get("dst_share") or "home")
+            dst_rel = str(req.get("dst_rel") or "").strip().lstrip("/")
+
+            resolved_items = []
+            for it in items_req:
+                ish = str(it.get("share") or "home")
+                irel = str(it.get("rel") or "")
+                abs_p = _resolve_arc_item(u, ish, irel)
+                arc_root = str(it.get("name") or "").strip() or os.path.basename(abs_p.rstrip(os.sep))
+                resolved_items.append({"abs_path": abs_p, "arc_root": arc_root})
+
+            tmp_dir = tempfile.mkdtemp(prefix="isr_arc_mk_")
+            try:
+                tmp_out = os.path.join(tmp_dir, f"archive.{fmt}")
+                res = am.archive_create(
+                    resolved_items, tmp_out, fmt=fmt, level=level,
+                    password=pw, exclude_patterns=excludes
+                )
+                saved_ref = _commit_arc_to_share(u, dst_sh, dst_rel, tmp_out, ext_hint=fmt)
+                res["saved_share"] = dst_sh
+                res["saved_rel"] = saved_ref
+                return json.dumps(res)
+            finally:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+
+        elif cmd == "--api-archive-add":
+            u, payload_tok = argv[2], argv[3]
+            payload_p = _safe_temp_arc_path(u, payload_tok, prefix="arc_req_")
+            try:
+                with open(payload_p, "r", encoding="utf-8") as pf:
+                    req = json.load(pf)
+            finally:
+                try:
+                    os.unlink(payload_p)
+                except OSError:
+                    pass
+
+            sh = str(req.get("share") or "")
+            rel = str(req.get("rel") or "")
+            subdir = str(req.get("subdir") or "")
+            pw = str(req.get("password") or "")
+            hint = str(req.get("filename_hint") or "") or None
+            items_req = req.get("items") or []
+            src_p = _resolve_arc_file(u, sh, rel)
+            resolved_items = []
+            for it in items_req:
+                ish = str(it.get("share") or "home")
+                irel = str(it.get("rel") or "")
+                abs_p = _resolve_arc_item(u, ish, irel)
+                arc_root = str(it.get("name") or "").strip() or os.path.basename(abs_p.rstrip(os.sep))
+                resolved_items.append({"abs_path": abs_p, "arc_root": arc_root})
+
+            tmp_dir = tempfile.mkdtemp(prefix="isr_arc_add_")
+            try:
+                fmt = am.detect_format(src_p, filename_hint=hint)
+                tmp_out = os.path.join(tmp_dir, f"updated.{fmt}")
+                res = am.archive_add_items(src_p, tmp_out, resolved_items, subdir=subdir, password=pw, filename_hint=hint)
+                if sh == "__temp__":
+                    shutil.copyfile(tmp_out, src_p)
+                    res["saved_rel"] = rel
+                else:
+                    res["saved_rel"] = _commit_arc_to_share(u, sh, rel, tmp_out, ext_hint=fmt)
+                res["saved_share"] = sh
+                return json.dumps(res)
+            finally:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+
+        elif cmd == "--api-archive-delete":
+            u, payload_tok = argv[2], argv[3]
+            payload_p = _safe_temp_arc_path(u, payload_tok, prefix="arc_req_")
+            try:
+                with open(payload_p, "r", encoding="utf-8") as pf:
+                    req = json.load(pf)
+            finally:
+                try:
+                    os.unlink(payload_p)
+                except OSError:
+                    pass
+
+            sh = str(req.get("share") or "")
+            rel = str(req.get("rel") or "")
+            paths = req.get("paths") or []
+            pw = str(req.get("password") or "")
+            hint = str(req.get("filename_hint") or "") or None
+            src_p = _resolve_arc_file(u, sh, rel)
+
+            tmp_dir = tempfile.mkdtemp(prefix="isr_arc_del_")
+            try:
+                fmt = am.detect_format(src_p, filename_hint=hint)
+                tmp_out = os.path.join(tmp_dir, f"pruned.{fmt}")
+                res = am.archive_delete_entries(src_p, tmp_out, paths, password=pw, filename_hint=hint)
+                if sh == "__temp__":
+                    shutil.copyfile(tmp_out, src_p)
+                    res["saved_rel"] = rel
+                else:
+                    res["saved_rel"] = _commit_arc_to_share(u, sh, rel, tmp_out, ext_hint=fmt)
+                res["saved_share"] = sh
+                return json.dumps(res)
+            finally:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+
+        elif cmd == "--api-archive-test":
+            u, sh, rel = argv[2], argv[3], argv[4]
+            pw = argv[5] if len(argv) > 5 else ""
+            hint = argv[6] if len(argv) > 6 and argv[6] else None
+            src_p = _resolve_arc_file(u, sh, rel)
+            return json.dumps(am.archive_test(src_p, password=pw, filename_hint=hint))
+
+        elif cmd == "--api-archive-convert":
+            u, payload_tok = argv[2], argv[3]
+            payload_p = _safe_temp_arc_path(u, payload_tok, prefix="arc_req_")
+            try:
+                with open(payload_p, "r", encoding="utf-8") as pf:
+                    req = json.load(pf)
+            finally:
+                try:
+                    os.unlink(payload_p)
+                except OSError:
+                    pass
+
+            src_sh = str(req.get("src_share") or "")
+            src_rel = str(req.get("src_rel") or "")
+            dst_sh = str(req.get("dst_share") or "home")
+            dst_rel = str(req.get("dst_rel") or "").strip().lstrip("/")
+            target_fmt = str(req.get("format") or "zip").lower().strip().lstrip(".")
+            level = str(req.get("level") or "normal").lower()
+            src_pw = str(req.get("src_password") or "")
+            dst_pw = str(req.get("dst_password") or "")
+            hint = str(req.get("filename_hint") or "") or None
+            src_p = _resolve_arc_file(u, src_sh, src_rel)
+
+            tmp_dir = tempfile.mkdtemp(prefix="isr_arc_cvt_")
+            try:
+                tmp_out = os.path.join(tmp_dir, f"converted.{target_fmt}")
+                res = am.archive_convert(
+                    src_p, tmp_out, target_fmt=target_fmt, level=level,
+                    src_password=src_pw, dst_password=dst_pw, filename_hint=hint
+                )
+                saved_ref = _commit_arc_to_share(u, dst_sh, dst_rel, tmp_out, ext_hint=target_fmt)
+                res["saved_share"] = dst_sh
+                res["saved_rel"] = saved_ref
+                return json.dumps(res)
+            finally:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+
+        raise RuntimeError(f"Unknown archive command: {cmd}")
     elif cmd == "--api-wg-user-config":
         return json.dumps(api_wg_user_config(conn, argv[2]))
     elif cmd == "--api-wg-regen":

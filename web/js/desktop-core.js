@@ -47,6 +47,15 @@ function extractWindowSessionState(m) {
       name: m.viewerFile.name || ''
     };
   }
+  if (m.type === 'archive' && m.archiveState) {
+    const a = m.archiveState;
+    return {
+      mode: a.mode || 'browse',
+      share: (a.arcShare && a.arcShare !== '__temp__') ? a.arcShare : '',
+      rel: (a.arcShare && a.arcShare !== '__temp__') ? (a.arcRel || '') : '',
+      name: (a.arcShare && a.arcShare !== '__temp__') ? (a.arcName || '') : ''
+    };
+  }
   if (m.sessionFile && (m.type === 'notepad' || m.type === 'epub' || m.type === 'photo' || m.type === 'pdf' || m.type === 'office')) {
     return {
       share: m.sessionFile.share || 'home',
@@ -62,7 +71,7 @@ function saveOpenWindowsSession() {
   try {
     const persistableTypes = new Set([
       'explorer', 'admin', 'settings', 'calculator', 'mail',
-      'notepad', 'epub', 'photo', 'pdf', 'office', 'firefox', 'viewer'
+      'notepad', 'epub', 'photo', 'pdf', 'archive', 'office', 'firefox', 'viewer'
     ]);
     const list = Array.from(windowsRegistry.values())
       .filter(m => m && m.el && m.el.isConnected && persistableTypes.has(m.type))
@@ -151,6 +160,11 @@ function restoreOpenWindowsSession(initShare = 'home', initPath = '') {
           case 'pdf':
             if (typeof openPdfEditorWindow === 'function') {
               meta = openPdfEditorWindow(st.share || '', st.rel || '', st.name || '');
+            }
+            break;
+          case 'archive':
+            if (typeof openArchiveWindow === 'function') {
+              meta = openArchiveWindow(st.share || '', st.rel || '', st.name || '', { mode: st.mode || 'browse' });
             }
             break;
           case 'office':
@@ -1083,6 +1097,42 @@ const WIN_TUTORIALS = {
       tip: 'Usa Ctrl+Rueda para zoom, Ctrl+D para duplicar una anotación y 📑/🛠️ para plegar paneles.'
     }
   },
+  archive: {
+    icon: '📦',
+    fr: {
+      title: 'Archiveur IsrBox',
+      desc: 'Compressez, décompressez, explorez, chiffrez et convertissez vos archives (ZIP, 7Z, RAR, TAR, GZ, XZ, ZST).',
+      steps: [
+        'Double-cliquez sur une archive dans l’Explorateur ou déposez-la ici pour parcourir son arborescence.',
+        'Prévisualisez instantanément textes, codes et images à l’intérieur sans tout extraire.',
+        'Passez en mode Compresser pour créer une archive (.zip, .7z, .tar.gz, .tar.xz…) avec mot de passe AES-256.',
+        'Testez l’intégrité CRC32, ajoutez/supprimez des fichiers ou convertissez le format en un clic.'
+      ],
+      tip: 'Faites un clic droit sur plusieurs fichiers dans l’Explorateur → « Compresser en archive… » pour les ajouter directement.'
+    },
+    en: {
+      title: 'IsrBox Archive Studio',
+      desc: 'Compress, extract, inspect, encrypt and convert archives (ZIP, 7Z, RAR, TAR, GZ, XZ, ZST).',
+      steps: [
+        'Double-click any archive in File Explorer or drop one here to browse its folder tree.',
+        'Instantly preview text, code and images inside an archive without extracting everything.',
+        'Switch to Compress mode to build .zip, .7z, .tar.gz or .tar.xz archives with optional AES-256 encryption.',
+        'Verify integrity, add/delete entries inside ZIP/7Z archives or convert formats in one click.'
+      ],
+      tip: 'Right-click selected files in File Explorer → "Compress to Archive…" to queue them instantly.'
+    },
+    es: {
+      title: 'Archivador IsrBox',
+      desc: 'Comprime, descomprime, explora, cifra y convierte archivos (ZIP, 7Z, RAR, TAR, GZ, XZ, ZST).',
+      steps: [
+        'Haz doble clic en cualquier archivo en el Explorador o suéltalo aquí para explorar su contenido.',
+        'Previsualiza textos, código e imágenes dentro del archivo sin extraerlo todo.',
+        'Cambia al modo Comprimir para crear archivos .zip, .7z, .tar.gz o .tar.xz con cifrado AES-256.',
+        'Verifica integridad, añade/elimina entradas en ZIP/7Z o convierte formatos con un clic.'
+      ],
+      tip: 'Haz clic derecho sobre archivos en el Explorador → "Comprimir en archivo…" para añadirlos al instante.'
+    }
+  },
   notepad: {
     icon: '🗒️',
     fr: {
@@ -1733,6 +1783,8 @@ function renderDesktopShortcuts() {
     el.onclick = () => {
       if (sc.is_dir) {
         openExplorerWindow(sc.share, sc.rel, sc.name);
+      } else if (window.isArchiveFile && window.isArchiveFile(sc.name) && typeof openArchiveWindow === 'function') {
+        openArchiveWindow(sc.share, sc.rel, sc.name);
       } else if (window.isOfficeFile && window.isOfficeFile(sc.name) && typeof openOfficeWindow === 'function') {
         openOfficeWindow(sc.share, sc.rel, sc.name);
       } else if (window.isEpubFile && window.isEpubFile(sc.name)) {
@@ -3728,6 +3780,7 @@ function bindItemRowEvents(meta, el, ent, idx) {
 
   const openAction = () => {
     if (ent.is_dir) navigateExplorerWindowTab(meta, st.activeTabId, curShare, ent.rel);
+    else if (window.isArchiveFile && window.isArchiveFile(ent.name) && typeof openArchiveWindow === 'function') openArchiveWindow(curShare, ent.rel, ent.name);
     else if (window.isOfficeFile && window.isOfficeFile(ent.name) && typeof openOfficeWindow === 'function') openOfficeWindow(curShare, ent.rel, ent.name);
     else if (window.isEpubFile && window.isEpubFile(ent.name)) openEpubEditor(curShare, ent.rel, ent.name);
     else if (isTxtFile(ent.name)) openNotepadWithFile(curShare, ent.rel, ent.name);
@@ -4061,6 +4114,13 @@ function showItemContextMenu(x, y, meta) {
   if (ctxPhoto) ctxPhoto.style.display = (selList.length === 1 && !selList[0].is_dir && isImageFile(selList[0].name)) ? 'flex' : 'none';
   const ctxPdf = document.getElementById('ctx-pdf');
   if (ctxPdf) ctxPdf.style.display = (selList.length === 1 && !selList[0].is_dir && /\.pdf$/i.test(selList[0].name)) ? 'flex' : 'none';
+  const isSingleArc = selList.length === 1 && !selList[0].is_dir && window.isArchiveFile && window.isArchiveFile(selList[0].name);
+  const ctxArcOpen = document.getElementById('ctx-archive-open');
+  if (ctxArcOpen) ctxArcOpen.style.display = isSingleArc ? 'flex' : 'none';
+  const ctxArcExt = document.getElementById('ctx-archive-extract');
+  if (ctxArcExt) ctxArcExt.style.display = isSingleArc ? 'flex' : 'none';
+  const ctxArcCmp = document.getElementById('ctx-archive-compress');
+  if (ctxArcCmp) ctxArcCmp.style.display = (selList.length >= 1) ? 'flex' : 'none';
   const ctxWp = document.getElementById('ctx-set-wp');
   if (ctxWp) ctxWp.style.display = (selList.length === 1 && !selList[0].is_dir && isImageFile(selList[0].name)) ? 'flex' : 'none';
   document.getElementById('ctx-newtab').style.display = singleDir ? 'flex' : 'none';
@@ -4073,7 +4133,7 @@ function showItemContextMenu(x, y, meta) {
   const menu = document.getElementById('win-ctx-menu');
   menu.style.display = 'block';
   menu.style.left = Math.min(x, window.innerWidth - 260) + 'px';
-  menu.style.top = Math.min(y, window.innerHeight - 360) + 'px';
+  menu.style.top = Math.min(y, window.innerHeight - 380) + 'px';
 }
 
 function showDesktopContextMenu(x, y) {
@@ -4119,6 +4179,49 @@ function triggerEditPdfSelected() {
   }
 }
 
+function triggerOpenArchiveSelected() {
+  const meta = getActiveExplorerMeta();
+  if (!meta) return;
+  const selList = getWindowSelectedList(meta);
+  if (selList.length !== 1 || selList[0].is_dir) return;
+  const curShare = meta.explorerState.data.current_share || 'home';
+  hideContextMenus();
+  if (typeof openArchiveWindow === 'function') {
+    openArchiveWindow(curShare, selList[0].rel, selList[0].name, { mode: 'browse' });
+  }
+}
+window.triggerOpenArchiveSelected = triggerOpenArchiveSelected;
+
+function triggerExtractArchiveSelected() {
+  const meta = getActiveExplorerMeta();
+  if (!meta) return;
+  const selList = getWindowSelectedList(meta);
+  if (selList.length !== 1 || selList[0].is_dir) return;
+  const curShare = meta.explorerState.data.current_share || 'home';
+  hideContextMenus();
+  if (typeof openArchiveWindow === 'function') {
+    openArchiveWindow(curShare, selList[0].rel, selList[0].name, { mode: 'browse', autoExtract: true });
+  }
+}
+window.triggerExtractArchiveSelected = triggerExtractArchiveSelected;
+
+function triggerCompressSelected() {
+  const meta = getActiveExplorerMeta();
+  if (!meta) return;
+  const selList = getWindowSelectedList(meta);
+  if (!selList.length) return;
+  const curShare = meta.explorerState.data.current_share || 'home';
+  const curDir = meta.explorerState.data.rel_path || '';
+  const items = selList.map(it => ({
+    share: curShare, rel: it.rel, name: it.name, is_dir: !!it.is_dir, size: it.size || 0
+  }));
+  hideContextMenus();
+  if (typeof openArchiveWindow === 'function') {
+    openArchiveWindow('', '', '', { mode: 'create', items, dstShare: curShare, dstDir: curDir });
+  }
+}
+window.triggerCompressSelected = triggerCompressSelected;
+
 function triggerSetWallpaperSelected() {
   const meta = getActiveExplorerMeta();
   if (!meta) return;
@@ -4152,6 +4255,7 @@ function triggerOpenSelected() {
   const curShare = meta.explorerState.data.current_share || 'home';
   hideContextMenus();
   if (item.is_dir) navigateExplorerWindowTab(meta, meta.explorerState.activeTabId, curShare, item.rel);
+  else if (window.isArchiveFile && window.isArchiveFile(item.name) && typeof openArchiveWindow === 'function') openArchiveWindow(curShare, item.rel, item.name);
   else if (window.isOfficeFile && window.isOfficeFile(item.name) && typeof openOfficeWindow === 'function') openOfficeWindow(curShare, item.rel, item.name);
   else if (window.isEpubFile && window.isEpubFile(item.name)) openEpubEditor(curShare, item.rel, item.name);
   else if (isTxtFile(item.name)) openNotepadWithFile(curShare, item.rel, item.name);

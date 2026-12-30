@@ -129,7 +129,15 @@
       <rect x="14" y="21.5" width="20" height="15" rx="4" fill="#ffffff" fill-opacity="0.96"/>
       <circle cx="24" cy="28" r="2.2" fill="#b45309"/>
       <path d="M24 29.5V32.5" stroke="#b45309" stroke-width="2" stroke-linecap="round"/>
-    `, '#fde68a')
+    `, '#fde68a'),
+
+    archive: () => squircle('#fbbf24', '#b45309', `
+      <rect x="11.5" y="11" width="25" height="26" rx="4.5" fill="#ffffff" fill-opacity="0.95"/>
+      <rect x="21.2" y="11" width="5.6" height="26" fill="#fef3c7"/>
+      <path d="M21.8 13.5H24.2V15.5H21.8ZM23.8 16.5H26.2V18.5H23.8ZM21.8 19.5H24.2V21.5H21.8ZM23.8 22.5H26.2V24.5H23.8Z" fill="#b45309"/>
+      <rect x="20.6" y="25.8" width="6.8" height="7.4" rx="2.2" fill="#d97706"/>
+      <circle cx="24" cy="30.6" r="1.4" fill="#ffffff"/>
+    `, '#fef08a')
   };
 
   function renderAppIcon(key, size = 'md') {
@@ -172,8 +180,8 @@
     if (['mp3', 'wav', 'flac', 'ogg', 'm4a', 'aac'].includes(ext)) {
       return fileSvg('#2dd4bf', '#0f766e', 'MP3', '<path d="M15 16.5V10.5L20.5 9.5V15.5" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round"/><circle cx="13.5" cy="16.5" r="1.8" fill="#ffffff"/><circle cx="19" cy="15.5" r="1.8" fill="#ffffff"/>');
     }
-    if (['zip', 'tar', 'gz', '7z', 'rar', 'xz'].includes(ext)) {
-      return fileSvg('#fbbf24', '#b45309', 'ZIP', '<path d="M15 6H17V9H15ZM15 11H17V14H15ZM14 15H18V17H14Z" fill="#ffffff" fill-opacity="0.9"/>');
+    if (['zip', 'tar', 'gz', 'tgz', 'bz2', 'tbz2', '7z', 'rar', 'xz', 'txz', 'zst', 'tzst', 'cbz', 'cbr', 'jar'].includes(ext)) {
+      return fileSvg('#fbbf24', '#b45309', ext.toUpperCase().slice(0, 4), '<path d="M15 6H17V9H15ZM15 11H17V14H15ZM14 15H18V17H14Z" fill="#ffffff" fill-opacity="0.9"/>');
     }
     if (['doc', 'docx', 'odt', 'rtf'].includes(ext)) return fileSvg('#60a5fa', '#1d4ed8', 'DOC');
     if (['xls', 'xlsx', 'ods', 'csv'].includes(ext)) return fileSvg('#34d399', '#047857', 'XLS');

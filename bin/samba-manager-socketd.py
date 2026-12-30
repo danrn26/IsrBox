@@ -22,7 +22,7 @@ MUTATING_CMDS = {
     "--api-firefox-install", "--api-firefox-start", "--api-firefox-stop",
     "--api-firefox-set-limits", "--api-firefox-kill", "--api-firefox-kill-all",
     "--api-firefox-toggle-user", "--api-firefox-user-quota", "--api-firefox-reset-usage",
-    "--api-pdf-install",
+    "--api-pdf-install", "--api-archive-install",
     "--api-sec-set-settings", "--api-sec-apply-hardening", "--api-sec-letsencrypt",
     "--api-sec-f2b-unban", "--api-sec-2fa-admin-reset",
     "--api-sec-switch-mode", "--api-sec-set-mode-meta", "--api-module-install",

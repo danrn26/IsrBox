@@ -301,6 +301,7 @@ PKGS=(
   mariadb-server
   apache2 php libapache2-mod-php php-mysql php-mbstring php-xml php-zip
   python3 python3-pymysql python3-fitz python3-pil ghostscript unattended-upgrades fail2ban
+  p7zip-full zip unzip zstd
   wireguard wireguard-tools qrencode
 )
 if is_yes "$INSTALL_CALIBRE"; then

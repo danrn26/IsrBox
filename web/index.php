@@ -600,6 +600,7 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
 <link rel="stylesheet" href="/css/desktop.css?v=<?= htmlspecialchars($app_version) ?>">
 <link rel="stylesheet" href="/css/photo-studio.css?v=<?= htmlspecialchars($app_version) ?>">
 <link rel="stylesheet" href="/css/pdf-studio.css?v=<?= htmlspecialchars($app_version) ?>">
+<link rel="stylesheet" href="/css/archive-app.css?v=<?= htmlspecialchars($app_version) ?>">
 </head>
 <body>
 
@@ -634,6 +635,11 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
   <div class="desktop-icon" onclick="openPdfEditorWindow()">
     <span class="d-ico" data-app-icon="pdf" data-icon-size="lg">📕</span>
     <span class="d-lbl" data-i18n="desk_pdf">Éditeur PDF</span>
+  </div>
+
+  <div class="desktop-icon" onclick="openArchiveWindow()">
+    <span class="d-ico" data-app-icon="archive" data-icon-size="lg">📦</span>
+    <span class="d-lbl" data-i18n="desk_archive">Archiveur</span>
   </div>
 
   <div class="desktop-icon" onclick="openOfficeWindow()">
@@ -720,6 +726,10 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
     <button type="button" class="start-app-tile" data-kw="pdf document signer fusionner" onclick="toggleStartMenu(false); openPdfEditorWindow()">
       <span class="st-ico" data-app-icon="pdf" data-icon-size="md">📕</span>
       <span class="st-lbl" data-i18n="desk_pdf">Éditeur PDF</span>
+    </button>
+    <button type="button" class="start-app-tile" data-kw="archive zip 7z rar tar gz xz zst compresser decompresser extraire" onclick="toggleStartMenu(false); openArchiveWindow()">
+      <span class="st-ico" data-app-icon="archive" data-icon-size="md">📦</span>
+      <span class="st-lbl" data-i18n="desk_archive">Archiveur</span>
     </button>
     <button type="button" class="start-app-tile" data-kw="office word excel powerpoint collabora suite" onclick="toggleStartMenu(false); openOfficeWindow()">
       <span class="st-ico" data-app-icon="office" data-icon-size="md">📊</span>
@@ -1353,6 +1363,9 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
   <button type="button" id="ctx-epub" class="ctx-item" onclick="triggerOpenEpubSelected()" style="display:none">📖 <span data-i18n="ctx_epub">Ouvrir dans l'Éditeur EPUB</span></button>
   <button type="button" id="ctx-photo" class="ctx-item" onclick="triggerEditPhotoSelected()" style="display:none">🎨 <span data-i18n="ctx_photo">Modifier dans l'Éditeur Photo</span></button>
   <button type="button" id="ctx-pdf" class="ctx-item" onclick="triggerEditPdfSelected()" style="display:none">📕 <span data-i18n="ctx_pdf">Modifier dans l'Éditeur PDF</span></button>
+  <button type="button" id="ctx-archive-open" class="ctx-item" onclick="triggerOpenArchiveSelected()" style="display:none">📦 <span data-i18n="ctx_archive_open">Ouvrir dans l'Archiveur</span></button>
+  <button type="button" id="ctx-archive-extract" class="ctx-item" onclick="triggerExtractArchiveSelected()" style="display:none">📂 <span data-i18n="ctx_archive_extract">Extraire l'archive…</span></button>
+  <button type="button" id="ctx-archive-compress" class="ctx-item" onclick="triggerCompressSelected()" style="display:none">🗜️ <span data-i18n="ctx_archive_compress">Compresser en archive…</span></button>
   <button type="button" id="ctx-set-wp" class="ctx-item" onclick="triggerSetWallpaperSelected()" style="display:none">🖼️ <span data-i18n="ctx_set_wp">Définir comme fond d'écran</span></button>
   <button type="button" id="ctx-newtab" class="ctx-item" onclick="triggerOpenNewTabSelected()">🗂️ <span data-i18n="ctx_newtab">Ouvrir dans un nouvel onglet</span></button>
   <button type="button" id="ctx-newwin" class="ctx-item" onclick="triggerOpenNewWindowSelected()">🪟 <span data-i18n="ctx_newwin">Ouvrir dans une nouvelle fenêtre</span></button>
@@ -1467,6 +1480,7 @@ function updateClock() {
 <script src="/js/epub-studio.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/photo-studio.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/pdf-studio.js?v=<?= htmlspecialchars($app_version) ?>"></script>
+<script src="/js/archive-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/office-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/mail-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/firefox-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
