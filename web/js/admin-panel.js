@@ -228,7 +228,7 @@ function renderOverviewAdminTab(d) {
             const net = d.network || {};
             const isWan = (net.mode === 'internet');
             const wp = net.web_port || (d.firewall && d.firewall.detected_ports ? d.firewall.detected_ports.web : 8088);
-            return `<button type="button" class="sec-pill ${isWan ? 'ok' : ''}" style="cursor:pointer;border:1px solid var(--win-border)" onclick="admNavTo('security','policy')" title="${escHtml(fwTri('Switch LAN / Internet mode', 'Basculer le mode LAN / Internet', 'Cambiar modo LAN / Internet'))}">${isWan ? '🌍 INTERNET' : '🏠 LAN'} · :${escHtml(String(wp))}</button>`;
+            return `<button type="button" class="sec-pill ${isWan ? 'ok' : ''}" style="cursor:pointer;border:1px solid var(--win-border)" onclick="admNavTo('security','network')" title="${escHtml(fwTri('Switch LAN / Internet mode', 'Basculer le mode LAN / Internet', 'Cambiar modo LAN / Internet'))}">${isWan ? '🌍 INTERNET' : '🏠 LAN'} · :${escHtml(String(wp))}</button>`;
           })()}
           <span class="sec-pill ${smbOn ? 'ok' : 'err'}">SMB: ${smbOn ? 'OK' : 'OFF'}</span>
         </div>
@@ -313,7 +313,7 @@ function renderOverviewAdminTab(d) {
           </form>
           <button type="button" class="adm-quick-btn" onclick="admNavTo('disk')">💿 ${escHtml(t('tab_disk'))}</button>
           <button type="button" class="adm-quick-btn" onclick="admNavTo('security','firewall')">🔥 ${escHtml(t('tab_firewall'))}</button>
-          <button type="button" class="adm-quick-btn" onclick="admNavTo('security','policy')">🌍 ${escHtml(fwTri('LAN / Internet', 'Mode LAN / Internet', 'Modo LAN / Internet'))}</button>
+          <button type="button" class="adm-quick-btn" onclick="admNavTo('security','network')">🌍 ${escHtml(fwTri('LAN / Internet', 'Mode LAN / Internet', 'Modo LAN / Internet'))}</button>
         </div>
       </div>
 
@@ -344,6 +344,7 @@ function openAdminWindow(initialTab = 'overview', subTab = null) {
     const tpl = document.getElementById('tpl-admin-hub');
     if (tpl) meta.bodyEl.appendChild(tpl.content.cloneNode(true));
     meta.adminActiveTab = norm.tab;
+    meta._openTrees = new Set(['security', 'vpn']);
     if (norm.tab === 'security' && norm.subTab) meta.secSubTab = norm.subTab;
     if (norm.tab === 'vpn' && norm.subTab) meta.vpnSubTab = norm.subTab;
     if (norm.tab === 'monitoring' && norm.subTab) meta.monSubTab = norm.subTab;
@@ -356,7 +357,29 @@ function openAdminWindow(initialTab = 'overview', subTab = null) {
     if (Array.isArray(meta.cleanups)) meta.cleanups.push(meta._stopMonPoll);
     meta.bodyEl.querySelectorAll('.admin-tab-btn').forEach(btn => {
       btn.onclick = () => {
-        meta.adminActiveTab = btn.dataset.atab;
+        const targetTab = btn.dataset.atab;
+        const tree = btn.closest('.adm-nav-tree');
+        if (tree && meta._openTrees) {
+          const tKey = tree.dataset.tree;
+          if (meta.adminActiveTab === targetTab && meta._openTrees.has(tKey)) {
+            meta._openTrees.delete(tKey);
+            tree.classList.remove('open');
+            return;
+          }
+          meta._openTrees.add(tKey);
+        }
+        meta.adminActiveTab = targetTab;
+        renderAdminHub(meta);
+      };
+    });
+    meta.bodyEl.querySelectorAll('.adm-subnav-btn').forEach(btn => {
+      btn.onclick = () => {
+        const targetTab = btn.dataset.atab;
+        const sub = btn.dataset.asub;
+        meta.adminActiveTab = targetTab;
+        if (targetTab === 'security') meta.secSubTab = sub;
+        else if (targetTab === 'vpn') meta.vpnSubTab = sub;
+        if (meta._openTrees) meta._openTrees.add(targetTab);
         renderAdminHub(meta);
       };
     });
@@ -366,7 +389,24 @@ function openAdminWindow(initialTab = 'overview', subTab = null) {
         const q = navSearch.value.trim().toLowerCase();
         meta.bodyEl.querySelectorAll('.adm-nav-group').forEach(grp => {
           let visCount = 0;
-          grp.querySelectorAll('.admin-tab-btn').forEach(btn => {
+          grp.querySelectorAll('.adm-nav-tree').forEach(tree => {
+            const parentBtn = tree.querySelector('.adm-nav-parent');
+            const pHay = ((parentBtn?.textContent || '') + ' ' + (parentBtn?.dataset.kw || '')).toLowerCase();
+            let subVis = 0;
+            tree.querySelectorAll('.adm-subnav-btn').forEach(sb => {
+              const sHay = ((sb.textContent || '') + ' ' + (sb.dataset.kw || '')).toLowerCase();
+              const sShow = !q || sHay.includes(q) || pHay.includes(q);
+              sb.style.display = sShow ? '' : 'none';
+              if (sShow) subVis++;
+            });
+            const showTree = !q || pHay.includes(q) || subVis > 0;
+            tree.style.display = showTree ? '' : 'none';
+            if (parentBtn) parentBtn.style.display = showTree ? '' : 'none';
+            if (q && subVis > 0) tree.classList.add('open');
+            else if (!q && meta._openTrees) tree.classList.toggle('open', meta._openTrees.has(tree.dataset.tree));
+            if (showTree) visCount++;
+          });
+          grp.querySelectorAll(':scope > .admin-tab-btn').forEach(btn => {
             const hay = ((btn.textContent || '') + ' ' + (btn.dataset.kw || '')).toLowerCase();
             const show = !q || hay.includes(q);
             btn.style.display = show ? '' : 'none';
@@ -377,7 +417,8 @@ function openAdminWindow(initialTab = 'overview', subTab = null) {
       });
       navSearch.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
-          const firstVis = Array.from(meta.bodyEl.querySelectorAll('.adm-nav-list .admin-tab-btn')).find(b => b.style.display !== 'none');
+          const firstVis = Array.from(meta.bodyEl.querySelectorAll('.adm-nav-list .adm-subnav-btn, .adm-nav-list .admin-tab-btn'))
+            .find(b => b.style.display !== 'none' && b.offsetParent !== null);
           if (firstVis) firstVis.click();
         } else if (e.key === 'Escape') {
           navSearch.value = '';
@@ -394,6 +435,7 @@ function openAdminWindow(initialTab = 'overview', subTab = null) {
     if (norm.tab === 'security' && norm.subTab) meta.secSubTab = norm.subTab;
     if (norm.tab === 'vpn' && norm.subTab) meta.vpnSubTab = norm.subTab;
     if (norm.tab === 'monitoring' && norm.subTab) meta.monSubTab = norm.subTab;
+    if (meta._openTrees && (norm.tab === 'security' || norm.tab === 'vpn')) meta._openTrees.add(norm.tab);
   }
   applyTranslations(meta.el);
   renderAdminHub(meta);
@@ -403,6 +445,23 @@ function openAdminWindow(initialTab = 'overview', subTab = null) {
   return meta;
 }
 
+function admGetSubMeta(tab, sub) {
+  const secMap = {
+    network: { ico: '🌍', key: 'sub_sec_network', sub: fwTri('Switch between private LAN and public Internet exposure, HTTPS port and public domain.', 'Basculez entre Réseau Local (LAN) et exposition Internet, port HTTPS et domaine public.', 'Cambia entre red local (LAN) e Internet, puerto HTTPS y dominio público.') },
+    policy: { ico: '🔐', key: 'sub_sec_policy', sub: fwTri('Two-factor authentication (2FA), HSTS, idle session timeout, Apache hardening and Fail2ban rules.', 'Double authentification (2FA), HSTS, expiration de session, durcissement Apache et réglages Fail2ban.', 'Autenticación 2FA, HSTS, tiempo de sesión, endurecimiento Apache y reglas Fail2ban.') },
+    ssl: { ico: '🔒', key: 'sub_sec_ssl', sub: fwTri('Inspect current TLS certificate and issue or renew free Let\'s Encrypt SSL certificates.', 'Consultez le certificat TLS actif et générez ou renouvelez gratuitement un certificat Let\'s Encrypt.', 'Consulta el certificado TLS activo y emite o renueva certificados Let\'s Encrypt gratis.') },
+    firewall: { ico: '🔥', key: 'sub_sec_firewall', sub: fwTri('Manage iptables profiles, inbound/outbound/forward rules and server network interfaces.', 'Gérez les profils pare-feu, règles entrantes/sortantes/routage et cartes réseau du serveur.', 'Gestiona perfiles de cortafuegos, reglas iptables y tarjetas de red del servidor.') },
+  };
+  const vpnMap = {
+    quickconnect: { ico: '⚡', key: 'sub_vpn_qc', sub: fwTri('Zero-config HTTPS remote access and mobile QR code for LAN boxes via a QuickConnect Hub.', 'Accès distant HTTPS et QR mobile sans ouvrir de ports pour vos box LAN via QuickConnect.', 'Acceso remoto HTTPS y QR móvil sin abrir puertos para cajas LAN con QuickConnect.') },
+    wg: { ico: '🔒', key: 'sub_vpn_wg', sub: fwTri('Private WireGuard VPN server, client QR codes, split/full tunnel and live peer traffic.', 'Serveur VPN WireGuard privé, QR codes clients, tunnel partagé/complet et trafic en direct.', 'Servidor VPN WireGuard privado, códigos QR, túnel dividido/completo y tráfico en vivo.') },
+    webdav: { ico: '🌐', key: 'sub_vpn_webdav', sub: fwTri('Native HTTPS network drive (/webdav/) for Windows, macOS, Linux and IsrBox Drive.', 'Lecteur réseau HTTPS natif (/webdav/) pour Windows, macOS, Linux et IsrBox Drive.', 'Unidad de red HTTPS nativa (/webdav/) para Windows, macOS, Linux e IsrBox Drive.') },
+  };
+  if (tab === 'security') return secMap[sub] || secMap.network;
+  if (tab === 'vpn') return vpnMap[sub] || vpnMap.quickconnect;
+  return null;
+}
+
 function renderAdminHub(meta, opts = {}) {
   const b = meta.bodyEl;
   if (meta.adminActiveTab === 'firewall') {
@@ -410,6 +469,12 @@ function renderAdminHub(meta, opts = {}) {
     if (!meta.secSubTab) meta.secSubTab = 'firewall';
   }
   const tab = meta.adminActiveTab || 'overview';
+  if (!meta._openTrees) meta._openTrees = new Set(['security', 'vpn']);
+  if (tab === 'security' || tab === 'vpn') meta._openTrees.add(tab);
+  const activeSecSub = ['network', 'policy', 'ssl', 'firewall'].includes(meta.secSubTab) ? meta.secSubTab : 'network';
+  const activeVpnSub = ['quickconnect', 'wg', 'webdav'].includes(meta.vpnSubTab) ? meta.vpnSubTab : 'quickconnect';
+  const activeSub = tab === 'security' ? activeSecSub : (tab === 'vpn' ? activeVpnSub : null);
+
   const preservePoll = !!(opts && opts.preservePoll);
   if (!preservePoll) {
     if (typeof saveOpenWindowsSession === 'function') saveOpenWindowsSession();
@@ -442,8 +507,10 @@ function renderAdminHub(meta, opts = {}) {
   }
 
   const tabMeta = admGetTabMeta(tab);
+  const subMeta = activeSub ? admGetSubMeta(tab, activeSub) : null;
   const tabTitle = t('tab_' + tab);
-  meta.titleEl.textContent = `${t('desk_admin')} — ${tabTitle}`;
+  const subTitle = subMeta ? t(subMeta.key) : '';
+  meta.titleEl.textContent = subTitle ? `${t('desk_admin')} — ${tabTitle} · ${subTitle}` : `${t('desk_admin')} — ${tabTitle}`;
   meta.taskLabelEl.textContent = t('desk_admin');
 
   const bcCat = b.querySelector('.adm-bc-cat');
@@ -456,18 +523,28 @@ function renderAdminHub(meta, opts = {}) {
       bcCat.style.display = '';
       bcSep2.style.display = '';
       bcCat.textContent = t(tabMeta.catKey);
-      bcTab.textContent = tabTitle;
+      bcTab.textContent = subTitle ? `${tabTitle} › ${subTitle}` : tabTitle;
     } else {
       bcCat.style.display = 'none';
       bcSep2.style.display = 'none';
       bcTab.textContent = tabTitle;
     }
   }
-  if (pgTitle) pgTitle.innerHTML = `<span>${tabMeta.ico}</span><span>${escHtml(tabTitle)}</span>`;
-  if (pgSub) pgSub.textContent = tabMeta.sub || '';
+  if (pgTitle) {
+    pgTitle.innerHTML = subMeta
+      ? `<span>${subMeta.ico}</span><span>${escHtml(subTitle)}</span>`
+      : `<span>${tabMeta.ico}</span><span>${escHtml(tabTitle)}</span>`;
+  }
+  if (pgSub) pgSub.textContent = (subMeta && subMeta.sub) ? subMeta.sub : (tabMeta.sub || '');
 
+  b.querySelectorAll('.adm-nav-tree').forEach(tree => {
+    tree.classList.toggle('open', meta._openTrees.has(tree.dataset.tree));
+  });
   b.querySelectorAll('.admin-tab-btn').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.atab === tab);
+  });
+  b.querySelectorAll('.adm-subnav-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.atab === tab && btn.dataset.asub === activeSub);
   });
 
   const d = adminStatusData || {};
@@ -852,31 +929,14 @@ function renderAdminHub(meta, opts = {}) {
     }).join('');
 
     const wgOnlineCount = peers.filter(p => p.handshake && (Math.floor(Date.now() / 1000) - p.handshake) < 180).length;
-    const qc = d.quickconnect || { hub: {}, client: {} };
-    const qcHub = qc.hub || {};
-    const qcCl = qc.client || {};
-    const wd = d.webdav || {};
-    const wdRunning = !!(wd.enabled && wd.active);
-    const vpnSub = ['quickconnect', 'wg', 'webdav'].includes(meta.vpnSubTab) ? meta.vpnSubTab : 'quickconnect';
-    const subTabsHtml = `
-      <div class="adm-subtabs">
-        <button type="button" class="adm-subtab-btn ${vpnSub === 'quickconnect' ? 'active' : ''}" onclick="admSwitchVpnSubTab('quickconnect')">
-          ⚡ QuickConnect ${(qcHub.active || qcCl.online) ? '<span class="sec-pill ok">ON</span>' : ''}
-        </button>
-        <button type="button" class="adm-subtab-btn ${vpnSub === 'wg' ? 'active' : ''}" onclick="admSwitchVpnSubTab('wg')">
-          🔒 WireGuard VPN ${wg.active ? '<span class="sec-pill ok">ON</span>' : ''}
-        </button>
-        <button type="button" class="adm-subtab-btn ${vpnSub === 'webdav' ? 'active' : ''}" onclick="admSwitchVpnSubTab('webdav')">
-          🌐 WebDAV HTTPS ${wdRunning ? '<span class="sec-pill ok">ON</span>' : (wd.enabled ? '<span class="sec-pill warn">!</span>' : '')}
-        </button>
-      </div>`;
+    const vpnSub = activeVpnSub;
 
     if (vpnSub === 'quickconnect') {
-      box.innerHTML = subTabsHtml + renderQuickConnectSubTab(d);
+      box.innerHTML = renderQuickConnectSubTab(d);
     } else if (vpnSub === 'webdav') {
-      box.innerHTML = subTabsHtml + renderWebdavSubTab(d);
+      box.innerHTML = renderWebdavSubTab(d);
     } else {
-      box.innerHTML = subTabsHtml + `
+      box.innerHTML = `
       <div class="sec-fw-banner ${wg.active ? 'is-on' : 'is-off'}">
         <div class="sec-fw-left">
           <div class="sec-fw-icon">🔒</div>
@@ -2137,7 +2197,9 @@ function secAdmOpenFirewallTab() {
 function admSwitchSecSubTab(subTab) {
   const meta = Array.from(windowsRegistry.values()).find(m => m.type === 'admin');
   if (!meta) return;
-  meta.secSubTab = (subTab === 'firewall') ? 'firewall' : 'policy';
+  meta.tab = 'security';
+  meta.secSubTab = ['network', 'policy', 'ssl', 'firewall'].includes(subTab) ? subTab : 'network';
+  if (meta._openTrees) meta._openTrees.add('security');
   renderAdminHub(meta);
 }
 window.admSwitchSecSubTab = admSwitchSecSubTab;
@@ -2379,7 +2441,10 @@ function renderSecurityAdminTab(d, meta = null) {
   const net = d.network || { mode: (Number(det.web) === 443 ? 'internet' : 'lan'), web_port: det.web || 8088, lan_ip: '', public_domain: cfg.le_domain || '' };
   const isInternetMode = (net.mode === 'internet');
   const curWebPort = Number(net.web_port || det.web || 8088);
-  const secSub = (meta && meta.secSubTab === 'firewall') ? 'firewall' : 'policy';
+  const secSub = (meta && ['network', 'policy', 'ssl', 'firewall'].includes(meta.secSubTab)) ? meta.secSubTab : 'network';
+  const kpiActiveStyle = (key) => (secSub === key
+    ? 'border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 22%,transparent)'
+    : '');
 
   const user2faRows = u2fa.map(u => `<tr>
     <td><strong>👤 ${escHtml(u.username)}</strong></td>
@@ -2393,39 +2458,27 @@ function renderSecurityAdminTab(d, meta = null) {
   </tr>`).join('') || `<tr><td colspan="4" style="text-align:center;color:var(--win-muted)">—</td></tr>`;
 
   const headerHtml = `
-    <!-- Unified KPI Summary Strip -->
+    <!-- Unified KPI Summary Strip (1-to-1 with left sub-menus) -->
     <div class="kpi-grid" style="margin-bottom:14px">
-      <button type="button" class="kpi sec-kpi-btn" onclick="admSwitchSecSubTab('firewall')">
-        <span>🔥 ${escHtml(fwTri('Firewall (iptables)', 'Pare-feu (Firewall)', 'Cortafuegos'))}</span>
-        <strong>${fwActive ? '✅ ' + escHtml(fwTri('Protected', 'Protégé', 'Protegido')) : '🔓 ' + escHtml(fwTri('Open', 'Ouvert', 'Abierto'))}</strong>
-        <small style="color:var(--win-muted)">INPUT: ${escHtml(fwPolicy)} · ${fwRuleCount} ${escHtml(fwTri('rule(s)', 'règle(s)', 'regla(s)'))}</small>
-      </button>
-      <button type="button" class="kpi sec-kpi-btn" onclick="admSwitchSecSubTab('policy')">
+      <button type="button" class="kpi sec-kpi-btn" style="${kpiActiveStyle('network')}" onclick="admSwitchSecSubTab('network')">
         <span>🌍 ${escHtml(fwTri('Network Mode', 'Mode réseau', 'Modo de red'))}</span>
         <strong>${isInternetMode ? '🌍 INTERNET' : '🏠 LAN'}</strong>
         <small style="color:var(--win-muted)">HTTPS :${escHtml(String(curWebPort))} · ${tls.hardened ? (tls.hsts_enabled ? 'TLS 1.2+ & HSTS' : 'TLS 1.2+') : 'Standard'}</small>
       </button>
-      <button type="button" class="kpi sec-kpi-btn" onclick="admSwitchSecSubTab('policy')">
+      <button type="button" class="kpi sec-kpi-btn" style="${kpiActiveStyle('policy')}" onclick="admSwitchSecSubTab('policy')">
+        <span>🔐 ${escHtml(fwTri('Policy, 2FA & Fail2ban', 'Politique, 2FA & Fail2ban', 'Política, 2FA y Fail2ban'))}</span>
+        <strong>${f2b.active ? `✅ ${totalBanned} ${escHtml(fwTri('banned', 'bannie(s)', 'baneadas'))}` : '⏸️ ' + escHtml(fwTri('Inactive', 'Inactif', 'Inactivo'))}</strong>
+        <small style="color:var(--win-muted)">🔐 2FA: ${tfaCount}/${u2fa.length} · ${cfg.require_2fa_admins ? 'Admin 2FA ON' : 'Admin 2FA OFF'}</small>
+      </button>
+      <button type="button" class="kpi sec-kpi-btn" style="${kpiActiveStyle('ssl')}" onclick="admSwitchSecSubTab('ssl')">
         <span>🔒 ${escHtml(fwTri('SSL Certificate', 'Certificat SSL', 'Certificado SSL'))}</span>
         <strong>${tls.is_letsencrypt ? '✅ Let\'s Encrypt' : '⚠️ Self-Signed'}</strong>
         <small style="color:var(--win-muted)">${tls.days_left !== null && tls.days_left !== undefined ? `${tls.days_left} ${escHtml(fwTri('days left', 'jours restants', 'días restantes'))}` : escHtml(tls.server_name || 'Local')}</small>
       </button>
-      <button type="button" class="kpi sec-kpi-btn" onclick="admNavTo('monitoring','fail2ban')">
-        <span>🛡️ ${escHtml(fwTri('Fail2ban & 2FA', 'Fail2ban & 2FA', 'Fail2ban y 2FA'))}</span>
-        <strong>${f2b.active ? `✅ ${totalBanned} ${escHtml(fwTri('banned', 'bannie(s)', 'baneadas'))}` : '⏸️ ' + escHtml(fwTri('Inactive', 'Inactif', 'Inactivo'))}</strong>
-        <small style="color:var(--win-muted)">🔐 2FA: ${tfaCount}/${u2fa.length} · ${escHtml(fwTri('Jails in Monitoring →', 'Jails dans Monitoring →', 'Jails en Monitor →'))}</small>
-      </button>
-    </div>
-
-    <!-- Ergonomic Segmented Sub-Tabs -->
-    <div class="adm-subtabs">
-      <button type="button" class="adm-subtab-btn ${secSub === 'policy' ? 'active' : ''}" onclick="admSwitchSecSubTab('policy')">
-        🔐 ${escHtml(fwTri('Security, 2FA & SSL', 'Sécurité, 2FA & SSL', 'Seguridad, 2FA y SSL'))}
-        <span class="sec-pill ${f2b.active ? 'ok' : ''}">${tfaCount}/${u2fa.length} 2FA</span>
-      </button>
-      <button type="button" class="adm-subtab-btn ${secSub === 'firewall' ? 'active' : ''}" onclick="admSwitchSecSubTab('firewall')">
-        🔥 ${escHtml(fwTri('Firewall Rules & NICs', 'Pare-feu & Cartes réseau', 'Cortafuegos y Red'))}
-        <span class="sec-pill ${fwActive ? 'ok' : 'err'}">${fwActive ? 'DROP' : 'OPEN'} · ${fwRuleCount}</span>
+      <button type="button" class="kpi sec-kpi-btn" style="${kpiActiveStyle('firewall')}" onclick="admSwitchSecSubTab('firewall')">
+        <span>🔥 ${escHtml(fwTri('Firewall (iptables)', 'Pare-feu (Firewall)', 'Cortafuegos'))}</span>
+        <strong>${fwActive ? '✅ ' + escHtml(fwTri('Protected', 'Protégé', 'Protegido')) : '🔓 ' + escHtml(fwTri('Open', 'Ouvert', 'Abierto'))}</strong>
+        <small style="color:var(--win-muted)">INPUT: ${escHtml(fwPolicy)} · ${fwRuleCount} ${escHtml(fwTri('rule(s)', 'règle(s)', 'regla(s)'))}</small>
       </button>
     </div>`;
 
@@ -2433,57 +2486,125 @@ function renderSecurityAdminTab(d, meta = null) {
     return headerHtml + renderFirewallTab(d);
   }
 
-  return headerHtml + `
-    <!-- 1. Network Exposure Switcher (LAN <-> Internet) -->
-    <div class="sec-card" style="margin-bottom:14px">
-      <div class="sec-card-head">
-        <h3>🌍 ${escHtml(fwTri('Network Mode: LAN ↔ Internet', 'Mode d\'exposition réseau : LAN ↔ Internet', 'Modo de red: LAN ↔ Internet'))}</h3>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-          <span class="sec-pill ${isInternetMode ? 'ok' : ''}">${isInternetMode ? '🌍 INTERNET' : '🏠 LAN'}</span>
-          <span class="sec-pill">HTTPS :${escHtml(String(curWebPort))}</span>
-          ${net.wg_endpoint ? `<span class="sec-pill">VPN: ${escHtml(net.wg_endpoint)}</span>` : ''}
+  if (secSub === 'network') {
+    return headerHtml + `
+      <div class="sec-card" style="margin-bottom:14px">
+        <div class="sec-card-head">
+          <h3>🌍 ${escHtml(fwTri('Network Mode: LAN ↔ Internet', 'Mode d\'exposition réseau : LAN ↔ Internet', 'Modo de red: LAN ↔ Internet'))}</h3>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+            <span class="sec-pill ${isInternetMode ? 'ok' : ''}">${isInternetMode ? '🌍 INTERNET' : '🏠 LAN'}</span>
+            <span class="sec-pill">HTTPS :${escHtml(String(curWebPort))}</span>
+            ${net.wg_endpoint ? `<span class="sec-pill">VPN: ${escHtml(net.wg_endpoint)}</span>` : ''}
+          </div>
         </div>
-      </div>
-      <p style="margin:0 0 10px;font-size:.82rem;color:var(--win-muted)">
-        ${escHtml(fwTri(
-          'Switch your server between Local Network (LAN) and Public Internet exposure anytime. Automatically adjusts Apache HTTPS port, iptables firewall profile, WebDAV HTTPS, Fail2ban and WireGuard endpoint.',
-          'Basculez votre serveur entre Réseau Local (LAN) et exposition Internet à tout moment. Ajuste automatiquement le port HTTPS Apache, le profil pare-feu (standard/strict), WebDAV HTTPS, Fail2ban et l\'endpoint WireGuard.',
-          'Cambia tu servidor entre Red Local (LAN) e Internet en cualquier momento. Ajusta automáticamente el puerto HTTPS Apache, cortafuegos (estándar/estricto), WebDAV HTTPS, Fail2ban y el endpoint WireGuard.'
-        ))}
-      </p>
-      <form onsubmit="secAdmSwitchNetworkMode(event, this)" data-cur-port="${escHtml(String(curWebPort))}" class="act-stack" style="gap:10px">
-        <input type="hidden" name="sub_action" value="sec_switch_mode">
-        <div class="sec-num-grid" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr))">
-          <label class="sec-field">
-            <span>${escHtml(fwTri('Deployment Mode', 'Mode de déploiement', 'Modo de despliegue'))}</span>
-            <select name="net_mode" onchange="secAdmOnNetModeChange(this)">
-              <option value="lan" ${!isInternetMode ? 'selected' : ''}>🏠 ${escHtml(fwTri('LAN — Local network (SMB open)', 'LAN — Réseau local (SMB ouvert)', 'LAN — Red local (SMB abierto)'))}</option>
-              <option value="internet" ${isInternetMode ? 'selected' : ''}>🌍 ${escHtml(fwTri('Internet — Public (Strict FW + WebDAV)', 'Internet — Public (FW strict + WebDAV)', 'Internet — Público (FW estricto + WebDAV)'))}</option>
-            </select>
-          </label>
-          <label class="sec-field">
-            <span>${escHtml(fwTri('Web HTTPS Port', 'Port HTTPS Web', 'Puerto HTTPS Web'))}</span>
-            <input type="number" name="net_port" min="1" max="65535" value="${escHtml(String(curWebPort))}" required>
-          </label>
-          <label class="sec-field">
-            <span>${escHtml(fwTri('Public Domain (optional)', 'Domaine public (optionnel)', 'Dominio público (opcional)'))}</span>
-            <input type="text" name="net_domain" value="${escHtml(net.public_domain || cfg.le_domain || '')}" placeholder="box.mondomaine.com">
-          </label>
-        </div>
-        <div class="sec-net-wan-opts" style="${isInternetMode ? '' : 'display:none'}">
-          ${secBuildToggleRow('net_require_2fa_admins', cfg.require_2fa_admins,
-            fwTri('Require 2FA for administrators (recommended for Internet)', 'Exiger la 2FA pour les administrateurs (recommandé sur Internet)', 'Exigir 2FA para administradores (recomendado en Internet)'),
-            fwTri('After switching to Internet, you can issue a free Let\'s Encrypt SSL cert below.', 'Une fois en mode Internet, vous pouvez activer Let\'s Encrypt juste en dessous.', 'Tras cambiar a Internet, puedes emitir un certificado Let\'s Encrypt abajo.'))}
-        </div>
-        <div class="act-row" style="justify-content:flex-end">
-          <button type="submit" class="btn-win">
-            🔄 ${escHtml(fwTri('Apply Network Mode', 'Appliquer le mode réseau', 'Aplicar modo de red'))}
-          </button>
-        </div>
-      </form>
-    </div>
+        <p style="margin:0 0 10px;font-size:.82rem;color:var(--win-muted)">
+          ${escHtml(fwTri(
+            'Switch your server between Local Network (LAN) and Public Internet exposure anytime. Automatically adjusts Apache HTTPS port, iptables firewall profile, WebDAV HTTPS, Fail2ban and WireGuard endpoint.',
+            'Basculez votre serveur entre Réseau Local (LAN) et exposition Internet à tout moment. Ajuste automatiquement le port HTTPS Apache, le profil pare-feu (standard/strict), WebDAV HTTPS, Fail2ban et l\'endpoint WireGuard.',
+            'Cambia tu servidor entre Red Local (LAN) e Internet en cualquier momento. Ajusta automáticamente el puerto HTTPS Apache, cortafuegos (estándar/estricto), WebDAV HTTPS, Fail2ban y el endpoint WireGuard.'
+          ))}
+        </p>
+        <form onsubmit="secAdmSwitchNetworkMode(event, this)" data-cur-port="${escHtml(String(curWebPort))}" class="act-stack" style="gap:10px">
+          <input type="hidden" name="sub_action" value="sec_switch_mode">
+          <div class="sec-num-grid" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr))">
+            <label class="sec-field">
+              <span>${escHtml(fwTri('Deployment Mode', 'Mode de déploiement', 'Modo de despliegue'))}</span>
+              <select name="net_mode" onchange="secAdmOnNetModeChange(this)">
+                <option value="lan" ${!isInternetMode ? 'selected' : ''}>🏠 ${escHtml(fwTri('LAN — Local network (SMB open)', 'LAN — Réseau local (SMB ouvert)', 'LAN — Red local (SMB abierto)'))}</option>
+                <option value="internet" ${isInternetMode ? 'selected' : ''}>🌍 ${escHtml(fwTri('Internet — Public (Strict FW + WebDAV)', 'Internet — Public (FW strict + WebDAV)', 'Internet — Público (FW estricto + WebDAV)'))}</option>
+              </select>
+            </label>
+            <label class="sec-field">
+              <span>${escHtml(fwTri('Web HTTPS Port', 'Port HTTPS Web', 'Puerto HTTPS Web'))}</span>
+              <input type="number" name="net_port" min="1" max="65535" value="${escHtml(String(curWebPort))}" required>
+            </label>
+            <label class="sec-field">
+              <span>${escHtml(fwTri('Public Domain (optional)', 'Domaine public (optionnel)', 'Dominio público (opcional)'))}</span>
+              <input type="text" name="net_domain" value="${escHtml(net.public_domain || cfg.le_domain || '')}" placeholder="box.mondomaine.com">
+            </label>
+          </div>
+          <div class="sec-net-wan-opts" style="${isInternetMode ? '' : 'display:none'}">
+            ${secBuildToggleRow('net_require_2fa_admins', cfg.require_2fa_admins,
+              fwTri('Require 2FA for administrators (recommended for Internet)', 'Exiger la 2FA pour les administrateurs (recommandé sur Internet)', 'Exigir 2FA para administradores (recomendado en Internet)'),
+              fwTri('After switching to Internet, open SSL Certificates on the left to issue a free Let\'s Encrypt certificate.', 'Une fois en mode Internet, ouvrez « Certificats SSL » dans le menu de gauche pour activer Let\'s Encrypt.', 'Tras cambiar a Internet, abre «Certificados SSL» a la izquierda para emitir Let\'s Encrypt.'))}
+          </div>
+          <div class="act-row" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button type="button" class="btn-win sec" onclick="admSwitchSecSubTab('ssl')">🔒 ${escHtml(fwTri('SSL Certificates', 'Certificats SSL', 'Certificados SSL'))}</button>
+              <button type="button" class="btn-win sec" onclick="admSwitchSecSubTab('firewall')">🔥 ${escHtml(fwTri('Firewall Rules', 'Règles Pare-feu', 'Reglas Cortafuegos'))}</button>
+            </div>
+            <button type="submit" class="btn-win">
+              🔄 ${escHtml(fwTri('Apply Network Mode', 'Appliquer le mode réseau', 'Aplicar modo de red'))}
+            </button>
+          </div>
+        </form>
+      </div>`;
+  }
 
-    <!-- 2. Clean 2-Column Security Policy Form -->
+  if (secSub === 'ssl') {
+    return headerHtml + `
+      <div class="sec-grid-2">
+        <div class="sec-card">
+          <div class="sec-card-head">
+            <h3>🔒 ${escHtml(fwTri('SSL Certificate (Let\'s Encrypt)', 'Certificat SSL (Let\'s Encrypt)', 'Certificado SSL (Let\'s Encrypt)'))}</h3>
+            <span class="sec-pill ${tls.is_letsencrypt ? 'ok' : 'warn'}">${tls.is_letsencrypt ? 'Let\'s Encrypt' : escHtml(fwTri('Self-Signed', 'Auto-signé', 'Autofirmado'))}</span>
+          </div>
+          <div class="sec-cert-box">
+            <div><strong>${escHtml(fwTri('Domain:', 'Domaine :', 'Dominio:'))}</strong> <code>${escHtml(tls.server_name || cfg.le_domain || '—')}</code></div>
+            <div><strong>${escHtml(fwTri('Issuer:', 'Émetteur :', 'Emisor:'))}</strong> ${escHtml(tls.issuer || '—')}</div>
+            <div><strong>${escHtml(fwTri('Expires:', 'Expiration :', 'Expira:'))}</strong> ${escHtml(tls.not_after || '—')}${tls.days_left !== null && tls.days_left !== undefined ? ` <strong>(${tls.days_left}j)</strong>` : ''}</div>
+          </div>
+          <form onsubmit="handleAdminForm(event, this)" class="act-stack" style="gap:9px">
+            <input type="hidden" name="sub_action" value="sec_letsencrypt">
+            <div class="sec-num-grid">
+              <label class="sec-field">
+                <span>${escHtml(fwTri('Domain (DNS A record)', 'Nom de domaine (DNS A)', 'Dominio (DNS A)'))}</span>
+                <input type="text" name="le_domain" value="${escHtml(cfg.le_domain || tls.server_name || '')}" placeholder="box.mondomaine.com" required>
+              </label>
+              <label class="sec-field">
+                <span>${escHtml(fwTri('Admin Email', 'Email de contact', 'Correo admin'))}</span>
+                <input type="email" name="le_email" value="${escHtml(cfg.le_email || '')}" placeholder="admin@mondomaine.com" required>
+              </label>
+            </div>
+            <div class="act-row" style="gap:8px;justify-content:space-between;flex-wrap:wrap">
+              <select name="le_mode" style="min-width:175px">
+                <option value="standalone">Standalone (Port 80)</option>
+                <option value="webroot">Webroot (Apache 80)</option>
+              </select>
+              <button type="submit" class="btn-win">🔒 ${escHtml(fwTri('Issue / Renew SSL', 'Générer / Renouveler SSL', 'Emitir / Renovar SSL'))}</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="sec-card">
+          <div class="sec-card-head">
+            <h3>🛡️ ${escHtml(fwTri('Apache TLS & Security Headers', 'Durcissement TLS & En-têtes Apache', 'Endurecimiento TLS y Cabeceras Apache'))}</h3>
+            <span class="sec-pill ${tls.hardened ? 'ok' : 'warn'}">${tls.hardened ? 'TLS 1.2+' : 'Standard'}</span>
+          </div>
+          <p style="margin:0 0 12px;font-size:.82rem;color:var(--win-muted)">
+            ${escHtml(fwTri(
+              'Applies modern TLS 1.2/1.3 cipher suites, disables legacy SSL/TLS protocols, and configures security headers (X-Frame-Options, X-Content-Type-Options, Referrer-Policy, optional HSTS).',
+              'Applique les suites cryptographiques TLS 1.2/1.3 modernes, désactive les anciens protocoles SSL/TLS et configure les en-têtes de sécurité (X-Frame-Options, X-Content-Type-Options, Referrer-Policy, HSTS optionnel).',
+              'Aplica cifrados TLS 1.2/1.3 modernos, desactiva protocolos SSL/TLS antiguos y configura cabeceras de seguridad (X-Frame-Options, X-Content-Type-Options, Referrer-Policy, HSTS opcional).'
+            ))}
+          </p>
+          <div class="sec-cert-box" style="margin-bottom:12px">
+            <div><strong>HTTPS Port :</strong> <code>${escHtml(String(curWebPort))}</code></div>
+            <div><strong>TLS Hardened :</strong> ${tls.hardened ? '✅ ' + escHtml(fwTri('Active', 'Actif', 'Activo')) : '⚠️ ' + escHtml(fwTri('Not applied', 'Non appliqué', 'No aplicado'))}</div>
+            <div><strong>HSTS :</strong> ${tls.hsts_enabled || cfg.hsts_enabled ? '✅ ' + escHtml(fwTri('Enabled', 'Activé', 'Activado')) : '⏸️ ' + escHtml(fwTri('Disabled', 'Désactivé', 'Desactivado'))}</div>
+          </div>
+          <div class="act-row" style="justify-content:flex-end;gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn-win sec" onclick="admSwitchSecSubTab('policy')">⚙️ ${escHtml(fwTri('HSTS & Policy', 'HSTS & Politique', 'HSTS y Política'))}</button>
+            <button type="button" class="btn-win" onclick="secAdmHardenNow(${cfg.hsts_enabled ? 'true' : 'false'})">
+              🛡️ ${escHtml(fwTri('Harden Apache Now', 'Durcir Apache maintenant', 'Endurecer Apache ahora'))}
+            </button>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  // Default / 'policy': Authentication, 2FA, Fail2ban Settings & Users 2FA Status
+  return headerHtml + `
     <form onsubmit="handleAdminForm(event, this)">
       <input type="hidden" name="sub_action" value="sec_set_settings">
       <div class="sec-grid-2">
@@ -2554,57 +2675,22 @@ function renderSecurityAdminTab(d, meta = null) {
       </div>
     </form>
 
-    <!-- 3. SSL Let's Encrypt & Users 2FA Side by Side -->
-    <div class="sec-grid-2">
-      <div class="sec-card">
-        <div class="sec-card-head">
-          <h3>🔒 ${escHtml(fwTri('SSL Certificate (Let\'s Encrypt)', 'Certificat SSL (Let\'s Encrypt)', 'Certificado SSL (Let\'s Encrypt)'))}</h3>
-          <span class="sec-pill ${tls.is_letsencrypt ? 'ok' : 'warn'}">${tls.is_letsencrypt ? 'Let\'s Encrypt' : escHtml(fwTri('Self-Signed', 'Auto-signé', 'Autofirmado'))}</span>
-        </div>
-        <div class="sec-cert-box">
-          <div><strong>${escHtml(fwTri('Domain:', 'Domaine :', 'Dominio:'))}</strong> <code>${escHtml(tls.server_name || cfg.le_domain || '—')}</code></div>
-          <div><strong>${escHtml(fwTri('Issuer:', 'Émetteur :', 'Emisor:'))}</strong> ${escHtml(tls.issuer || '—')}</div>
-          <div><strong>${escHtml(fwTri('Expires:', 'Expiration :', 'Expira:'))}</strong> ${escHtml(tls.not_after || '—')}${tls.days_left !== null && tls.days_left !== undefined ? ` <strong>(${tls.days_left}j)</strong>` : ''}</div>
-        </div>
-        <form onsubmit="handleAdminForm(event, this)" class="act-stack" style="gap:9px">
-          <input type="hidden" name="sub_action" value="sec_letsencrypt">
-          <div class="sec-num-grid">
-            <label class="sec-field">
-              <span>${escHtml(fwTri('Domain (DNS A record)', 'Nom de domaine (DNS A)', 'Dominio (DNS A)'))}</span>
-              <input type="text" name="le_domain" value="${escHtml(cfg.le_domain || tls.server_name || '')}" placeholder="box.mondomaine.com" required>
-            </label>
-            <label class="sec-field">
-              <span>${escHtml(fwTri('Admin Email', 'Email de contact', 'Correo admin'))}</span>
-              <input type="email" name="le_email" value="${escHtml(cfg.le_email || '')}" placeholder="admin@mondomaine.com" required>
-            </label>
-          </div>
-          <div class="act-row" style="gap:8px;justify-content:space-between;flex-wrap:wrap">
-            <select name="le_mode" style="min-width:175px">
-              <option value="standalone">Standalone (Port 80)</option>
-              <option value="webroot">Webroot (Apache 80)</option>
-            </select>
-            <button type="submit" class="btn-win">🔒 ${escHtml(fwTri('Issue / Renew SSL', 'Générer / Renouveler SSL', 'Emitir / Renovar SSL'))}</button>
-          </div>
-        </form>
+    <div class="sec-card">
+      <div class="sec-card-head">
+        <h3>👤 ${escHtml(fwTri('Users 2FA Status', 'État 2FA des utilisateurs', 'Estado 2FA de usuarios'))}</h3>
+        <span class="sec-pill">${tfaCount} / ${u2fa.length}</span>
       </div>
-
-      <div class="sec-card">
-        <div class="sec-card-head">
-          <h3>👤 ${escHtml(fwTri('Users 2FA Status', 'État 2FA des utilisateurs', 'Estado 2FA de usuarios'))}</h3>
-          <span class="sec-pill">${tfaCount} / ${u2fa.length}</span>
-        </div>
-        <table class="win-table">
-          <thead>
-            <tr>
-              <th>${escHtml(fwTri('User', 'Utilisateur', 'Usuario'))}</th>
-              <th>2FA</th>
-              <th>${escHtml(fwTri('Backup', 'Secours', 'Respaldo'))}</th>
-              <th style="text-align:right">Action</th>
-            </tr>
-          </thead>
-          <tbody>${user2faRows}</tbody>
-        </table>
-      </div>
+      <table class="win-table">
+        <thead>
+          <tr>
+            <th>${escHtml(fwTri('User', 'Utilisateur', 'Usuario'))}</th>
+            <th>2FA</th>
+            <th>${escHtml(fwTri('Backup', 'Secours', 'Respaldo'))}</th>
+            <th style="text-align:right">Action</th>
+          </tr>
+        </thead>
+        <tbody>${user2faRows}</tbody>
+      </table>
     </div>`;
 }
 
@@ -2844,7 +2930,9 @@ window.offAdmDiagnose = offAdmDiagnose;
 function admSwitchVpnSubTab(subTab) {
   const meta = Array.from(windowsRegistry.values()).find(m => m.type === 'admin');
   if (!meta) return;
-  meta.vpnSubTab = subTab || 'quickconnect';
+  meta.tab = 'vpn';
+  meta.vpnSubTab = ['quickconnect', 'wg', 'webdav'].includes(subTab) ? subTab : 'quickconnect';
+  if (meta._openTrees) meta._openTrees.add('vpn');
   renderAdminHub(meta);
 }
 

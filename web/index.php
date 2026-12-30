@@ -1298,16 +1298,56 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
 
         <div class="adm-nav-group">
           <div class="adm-nav-cat" data-i18n="adm_cat_network">Réseau &amp; Sécurité</div>
-          <button type="button" class="admin-tab-btn" data-atab="security" data-kw="security securite firewall pare-feu iptables ports regles rules reseau interfaces 2fa totp fail2ban tls https hsts ssl letsencrypt">
-            <span class="adm-nav-ico">🛡️</span>
-            <span class="adm-nav-lbl" data-i18n="tab_security">Sécurité &amp; Firewall</span>
-            <span class="adm-nav-dot adm-dot-security"></span>
-          </button>
-          <button type="button" class="admin-tab-btn" data-atab="vpn" data-kw="vpn wireguard wg0 quickconnect webdav lecteur drive https tunnel peers qr distant remote">
-            <span class="adm-nav-ico">🔒</span>
-            <span class="adm-nav-lbl" data-i18n="tab_vpn">VPN &amp; WebDAV</span>
-            <span class="adm-nav-dot adm-dot-vpn"></span>
-          </button>
+
+          <div class="adm-nav-tree" data-tree="security">
+            <button type="button" class="admin-tab-btn adm-nav-parent" data-atab="security" data-kw="security securite firewall pare-feu iptables ports regles rules reseau interfaces 2fa totp fail2ban tls https hsts ssl letsencrypt">
+              <span class="adm-nav-ico">🛡️</span>
+              <span class="adm-nav-lbl" data-i18n="tab_security">Sécurité &amp; Firewall</span>
+              <span class="adm-nav-dot adm-dot-security"></span>
+              <span class="adm-nav-chev">▸</span>
+            </button>
+            <div class="adm-nav-sublist">
+              <button type="button" class="adm-subnav-btn" data-atab="security" data-asub="network" data-kw="mode reseau lan internet wan port https domaine exposition">
+                <span class="adm-subnav-ico">🌍</span>
+                <span class="adm-nav-lbl" data-i18n="sub_sec_network">Mode réseau</span>
+              </button>
+              <button type="button" class="adm-subnav-btn" data-atab="security" data-asub="policy" data-kw="politique 2fa totp auth fail2ban brute force hsts apache durcir">
+                <span class="adm-subnav-ico">🔐</span>
+                <span class="adm-nav-lbl" data-i18n="sub_sec_policy">Politique &amp; 2FA</span>
+              </button>
+              <button type="button" class="adm-subnav-btn" data-atab="security" data-asub="ssl" data-kw="ssl tls certificat letsencrypt https domaine renouveler">
+                <span class="adm-subnav-ico">🔒</span>
+                <span class="adm-nav-lbl" data-i18n="sub_sec_ssl">Certificats SSL</span>
+              </button>
+              <button type="button" class="adm-subnav-btn" data-atab="security" data-asub="firewall" data-kw="firewall pare-feu iptables ports regles rules strict standard cartes reseau nic">
+                <span class="adm-subnav-ico">🔥</span>
+                <span class="adm-nav-lbl" data-i18n="sub_sec_firewall">Pare-feu (Firewall)</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="adm-nav-tree" data-tree="vpn">
+            <button type="button" class="admin-tab-btn adm-nav-parent" data-atab="vpn" data-kw="vpn wireguard wg0 quickconnect webdav lecteur drive https tunnel peers qr distant remote">
+              <span class="adm-nav-ico">🔒</span>
+              <span class="adm-nav-lbl" data-i18n="tab_vpn">VPN &amp; WebDAV</span>
+              <span class="adm-nav-dot adm-dot-vpn"></span>
+              <span class="adm-nav-chev">▸</span>
+            </button>
+            <div class="adm-nav-sublist">
+              <button type="button" class="adm-subnav-btn" data-atab="vpn" data-asub="quickconnect" data-kw="quickconnect hub tunnel distant mobile qr code">
+                <span class="adm-subnav-ico">⚡</span>
+                <span class="adm-nav-lbl" data-i18n="sub_vpn_qc">QuickConnect</span>
+              </button>
+              <button type="button" class="adm-subnav-btn" data-atab="vpn" data-asub="wg" data-kw="wireguard wg0 vpn peers clients qr conf">
+                <span class="adm-subnav-ico">🔒</span>
+                <span class="adm-nav-lbl" data-i18n="sub_vpn_wg">WireGuard VPN</span>
+              </button>
+              <button type="button" class="adm-subnav-btn" data-atab="vpn" data-asub="webdav" data-kw="webdav lecteur reseau https windows drive macos linux">
+                <span class="adm-subnav-ico">🌐</span>
+                <span class="adm-nav-lbl" data-i18n="sub_vpn_webdav">Serveur WebDAV</span>
+              </button>
+            </div>
+          </div>
         </div>
 
         <div class="adm-nav-group">
