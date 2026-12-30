@@ -70,7 +70,7 @@ function saveOpenWindowsSession() {
   if (__restoringWinSession) return;
   try {
     const persistableTypes = new Set([
-      'explorer', 'admin', 'settings', 'calculator', 'mail',
+      'explorer', 'admin', 'settings', 'calculator', 'solitaire', 'mail',
       'notepad', 'epub', 'photo', 'pdf', 'archive', 'office', 'firefox', 'viewer'
     ]);
     const list = Array.from(windowsRegistry.values())
@@ -136,6 +136,9 @@ function restoreOpenWindowsSession(initShare = 'home', initPath = '') {
             break;
           case 'calculator':
             if (typeof openCalculatorWindow === 'function') meta = openCalculatorWindow();
+            break;
+          case 'solitaire':
+            if (typeof openSolitaireWindow === 'function') meta = openSolitaireWindow();
             break;
           case 'mail':
             if (typeof openMailWindow === 'function') meta = openMailWindow();
@@ -1131,6 +1134,39 @@ const WIN_TUTORIALS = {
         'Verifica integridad, añade/elimina entradas en ZIP/7Z o convierte formatos con un clic.'
       ],
       tip: 'Haz clic derecho sobre archivos en el Explorador → "Comprimir en archivo…" para añadirlos al instante.'
+    }
+  },
+  solitaire: {
+    icon: '🃏',
+    fr: {
+      title: 'Solitaire (Klondike)',
+      desc: 'Empilez les 4 familles de l’As au Roi en haut à droite en alternant rouge et noir sur le tableau.',
+      steps: [
+        'Glissez-déposez une carte (ou toute une suite visible) sur une colonne compatible.',
+        'Double-cliquez sur une carte pour l’envoyer automatiquement au meilleur emplacement (ou clic droit vers les fondations).',
+        'Choisissez Pioche 1 ou 3 cartes, 4 thèmes de tapis, Annuler (Ctrl+Z), Indice (H) et Finition auto.'
+      ],
+      tip: 'Votre partie en cours et vos records (score, temps, séries) sont sauvegardés automatiquement.'
+    },
+    en: {
+      title: 'Solitaire (Klondike)',
+      desc: 'Build all four suits from Ace to King in the top-right foundations using alternating colors on the tableau.',
+      steps: [
+        'Drag and drop any face-up card (or valid stack) onto a compatible column or foundation.',
+        'Double-click a card to auto-move it to the best spot (or right-click to send directly to foundation).',
+        'Switch Draw 1/3 mode, pick from 4 table themes, use Undo (Ctrl+Z), Hint (H) and Auto-Finish.'
+      ],
+      tip: 'Your current game and personal bests (score, time, streaks) are saved automatically.'
+    },
+    es: {
+      title: 'Solitario (Klondike)',
+      desc: 'Ordena los 4 palos del As al Rey arriba a la derecha alternando rojo y negro en el tablero.',
+      steps: [
+        'Arrastra y suelta cualquier carta (o escalera visible) sobre una columna compatible.',
+        'Haz doble clic en una carta para moverla automáticamente (o clic derecho hacia las fundaciones).',
+        'Elige 1 o 3 cartas, 4 temas de tapete, Deshacer (Ctrl+Z), Pista (H) y Autocompletar.'
+      ],
+      tip: 'Tu partida actual y tus récords se guardan automáticamente.'
     }
   },
   notepad: {

@@ -137,7 +137,19 @@
       <path d="M21.8 13.5H24.2V15.5H21.8ZM23.8 16.5H26.2V18.5H23.8ZM21.8 19.5H24.2V21.5H21.8ZM23.8 22.5H26.2V24.5H23.8Z" fill="#b45309"/>
       <rect x="20.6" y="25.8" width="6.8" height="7.4" rx="2.2" fill="#d97706"/>
       <circle cx="24" cy="30.6" r="1.4" fill="#ffffff"/>
-    `, '#fef08a')
+    `, '#fef08a'),
+
+    solitaire: () => squircle('#10b981', '#065f46', `
+      <g transform="rotate(-10 21 25)">
+        <rect x="10.5" y="12" width="16.5" height="23" rx="3" fill="#e2e8f0" stroke="#ffffff" stroke-width="0.9"/>
+        <text x="18.7" y="27" text-anchor="middle" fill="#dc2626" font-size="11.5" font-weight="800" font-family="system-ui,sans-serif">♥</text>
+      </g>
+      <g transform="rotate(8 28 24)">
+        <rect x="19.5" y="11.5" width="17" height="24" rx="3.2" fill="#ffffff" stroke="#e2e8f0" stroke-width="0.8"/>
+        <text x="23" y="18.5" fill="#0f172a" font-size="6.2" font-weight="800" font-family="system-ui,sans-serif">A</text>
+        <text x="28" y="27.5" text-anchor="middle" fill="#0f172a" font-size="11.5" font-weight="800" font-family="system-ui,sans-serif">♠</text>
+      </g>
+    `, '#6ee7b7')
   };
 
   function renderAppIcon(key, size = 'md') {
