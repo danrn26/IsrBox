@@ -1362,10 +1362,35 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
             <span class="adm-nav-lbl" data-i18n="tab_firefox">Firefox</span>
             <span class="adm-nav-dot adm-dot-firefox"></span>
           </button>
-          <button type="button" class="admin-tab-btn" data-atab="monitoring" data-kw="monitoring cpu ram swap uptime smb sessions reseau logs journaux audit fail2ban jails ban ip auth">
-            <span class="adm-nav-ico">📈</span>
-            <span class="adm-nav-lbl" data-i18n="tab_monitoring">Monitoring</span>
-          </button>
+          <div class="adm-nav-tree" data-tree="monitoring">
+            <button type="button" class="admin-tab-btn adm-nav-parent" data-atab="monitoring" data-kw="monitoring cpu ram swap disque temperature charge load services led uptime smb sessions reseau logs journaux audit fail2ban jails ban ip auth">
+              <span class="adm-nav-ico">📈</span>
+              <span class="adm-nav-lbl" data-i18n="tab_monitoring">Monitoring</span>
+              <span class="adm-nav-chev">▸</span>
+            </button>
+            <div class="adm-nav-sublist">
+              <button type="button" class="adm-subnav-btn" data-atab="monitoring" data-asub="dashboard" data-kw="tableau bord compteurs jauges cpu ram disque swap charge temperature sante uptime">
+                <span class="adm-subnav-ico">🎛️</span>
+                <span class="adm-nav-lbl" data-i18n="sub_mon_dashboard">Compteurs &amp; Santé</span>
+              </button>
+              <button type="button" class="adm-subnav-btn" data-atab="monitoring" data-asub="services" data-kw="services led smbd apache mariadb api ssh fail2ban wireguard collabora wopi etat">
+                <span class="adm-subnav-ico">🔌</span>
+                <span class="adm-nav-lbl" data-i18n="sub_mon_services">Services</span>
+              </button>
+              <button type="button" class="adm-subnav-btn" data-atab="monitoring" data-asub="network" data-kw="smb sessions partages reseau interfaces rx tx wireguard peers trafic">
+                <span class="adm-subnav-ico">📡</span>
+                <span class="adm-nav-lbl" data-i18n="sub_mon_network">SMB &amp; Réseau</span>
+              </button>
+              <button type="button" class="adm-subnav-btn" data-atab="monitoring" data-asub="fail2ban" data-kw="fail2ban jails ip bannies ban unban brute force tentatives">
+                <span class="adm-subnav-ico">🛡️</span>
+                <span class="adm-nav-lbl" data-i18n="sub_mon_fail2ban">Fail2ban</span>
+              </button>
+              <button type="button" class="adm-subnav-btn" data-atab="monitoring" data-asub="audit" data-kw="audit logs journaux historique actions admin">
+                <span class="adm-subnav-ico">📜</span>
+                <span class="adm-nav-lbl" data-i18n="sub_mon_audit">Journal d'audit</span>
+              </button>
+            </div>
+          </div>
         </div>
       </nav>
 

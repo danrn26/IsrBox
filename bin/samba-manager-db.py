@@ -2618,6 +2618,86 @@ def _fw_move_rule(chain, rule_num, direction):
     _fw_save()
 
 
+def _read_cpu_temp_c():
+    cands = []
+    try:
+        for p in sorted(Path("/sys/class/thermal").glob("thermal_zone*/temp")):
+            cands.append(p)
+    except Exception:
+        pass
+    try:
+        for p in sorted(Path("/sys/class/hwmon").glob("hwmon*/temp*_input")):
+            cands.append(p)
+    except Exception:
+        pass
+    for p in cands:
+        try:
+            raw = float(p.read_text(encoding="utf-8").strip())
+            val = raw / 1000.0 if raw > 200 else raw
+            if 1.0 <= val <= 125.0:
+                return round(val, 1)
+        except Exception:
+            continue
+    return None
+
+
+def _collect_services_detail():
+    specs = [
+        ("smbd", "Samba (SMB)", "core", "📁"),
+        ("nmbd", "Samba NetBIOS", "core", "📡"),
+        ("apache2", "Apache HTTPS / WebDAV", "core", "🌐"),
+        ("mariadb", "MariaDB (Database)", "core", "🗄️"),
+        ("samba-manager-api.service", "IsrBox API", "core", "⚙️"),
+        ("ssh", "SSH Server", "network", "🔑"),
+        ("fail2ban", "Fail2ban", "network", "🛡️"),
+        ("wg-quick@wg0", "WireGuard VPN", "network", "🔒"),
+        ("wg-quick@wg-qc", "QuickConnect Tunnel", "network", "⚡"),
+        ("wsdd-server", "Windows Discovery (WSDD)", "network", "🪟"),
+        ("avahi-daemon", "mDNS Discovery (Avahi)", "network", "🍏"),
+        ("coolwsd", "Collabora Office", "apps", "📊"),
+        ("isrbox-wopi", "IsrBox WOPI", "apps", "📝"),
+        ("samba-auto-backup.timer", "Auto Backup (Timer)", "apps", "💾"),
+    ]
+    units = [s[0] for s in specs]
+    info_map = {}
+    if shutil.which("systemctl") and os.path.isdir("/run/systemd/system"):
+        res = run(["systemctl", "show", "--property=Id,LoadState,ActiveState,SubState", *units])
+        if res.returncode == 0 and res.stdout:
+            blocks = [b.strip() for b in res.stdout.strip().split("\n\n") if b.strip()]
+            for idx, blk in enumerate(blocks):
+                kv = {}
+                for line in blk.splitlines():
+                    if "=" in line:
+                        k, v = line.split("=", 1)
+                        kv[k.strip()] = v.strip()
+                if idx < len(units):
+                    info_map[units[idx]] = kv
+
+    out = []
+    for unit, label, grp_name, ico in specs:
+        kv = info_map.get(unit, {})
+        load_st = kv.get("LoadState", "unknown")
+        act_st = kv.get("ActiveState", "unknown")
+        sub_st = kv.get("SubState", "")
+        if act_st == "active":
+            led = "ok"
+        elif load_st == "loaded" and act_st in ("inactive", "failed"):
+            led = "err"
+        else:
+            led = "warn"
+        out.append({
+            "unit": unit,
+            "label": label,
+            "group": grp_name,
+            "icon": ico,
+            "load_state": load_st,
+            "active_state": act_st,
+            "sub_state": sub_st,
+            "led": led,
+        })
+    return out
+
+
 def get_system_monitoring(conn=None):
     import time
     def read_cpu():
@@ -2637,11 +2717,13 @@ def get_system_monitoring(conn=None):
         pass
 
     cores = os.cpu_count() or 1
+    l1 = 0.0
     try:
         l1, l5, l15 = os.getloadavg()
         load_str = f"{l1:.2f} / {l5:.2f} / {l15:.2f}"
     except Exception:
         load_str = "0.00 / 0.00 / 0.00"
+    load_pct = min(100.0, round((l1 / max(1, cores)) * 100.0, 1))
 
     mem = {}
     try:
@@ -2660,6 +2742,43 @@ def get_system_monitoring(conn=None):
     swap_free = mem.get("SwapFree", 0)
     swap_used = max(0, swap_tot - swap_free)
     swap_pct = round((swap_used / swap_tot) * 100, 1) if swap_tot > 0 else 0.0
+
+    data_path = "/"
+    try:
+        if conn is not None:
+            st = get_settings(conn)
+            cand = st.get("data_dir") or ""
+            if cand and os.path.exists(cand):
+                data_path = cand
+    except Exception:
+        pass
+    disk_used_gb = disk_total_gb = disk_pct = 0.0
+    disk_mount = "/"
+    try:
+        du = shutil.disk_usage(data_path)
+        disk_total_gb = round(du.total / (1024 ** 3), 1)
+        disk_used_gb = round(du.used / (1024 ** 3), 1)
+        disk_pct = round((du.used / du.total) * 100.0, 1) if du.total > 0 else 0.0
+        disk_mount = get_mount_pt(data_path) if "get_mount_pt" in globals() else data_path
+    except Exception:
+        pass
+
+    root_used_gb = root_total_gb = root_pct = 0.0
+    try:
+        ru = shutil.disk_usage("/")
+        root_total_gb = round(ru.total / (1024 ** 3), 1)
+        root_used_gb = round(ru.used / (1024 ** 3), 1)
+        root_pct = round((ru.used / ru.total) * 100.0, 1) if ru.total > 0 else 0.0
+    except Exception:
+        pass
+
+    cpu_temp_c = _read_cpu_temp_c()
+
+    proc_count = 0
+    try:
+        proc_count = sum(1 for name in os.listdir("/proc") if name.isdigit())
+    except Exception:
+        pass
 
     uptime_str = "—"
     try:
@@ -2717,12 +2836,24 @@ def get_system_monitoring(conn=None):
         "cpu_pct": cpu_pct,
         "cores": cores,
         "load": load_str,
+        "load1": round(l1, 2),
+        "load_pct": load_pct,
+        "cpu_temp_c": cpu_temp_c,
+        "proc_count": proc_count,
         "ram_used_gb": round(mem_used / 1048576, 2),
         "ram_total_gb": round(mem_tot / 1048576, 2),
         "ram_pct": mem_pct,
         "swap_used_gb": round(swap_used / 1048576, 2),
         "swap_total_gb": round(swap_tot / 1048576, 2),
         "swap_pct": swap_pct,
+        "disk_used_gb": disk_used_gb,
+        "disk_total_gb": disk_total_gb,
+        "disk_pct": disk_pct,
+        "disk_mount": disk_mount,
+        "root_disk_used_gb": root_used_gb,
+        "root_disk_total_gb": root_total_gb,
+        "root_disk_pct": root_pct,
+        "services_detail": _collect_services_detail(),
         "network": get_network_stats(conn=conn),
         "uptime": uptime_str,
         "sessions": sessions,

@@ -344,10 +344,10 @@ function openAdminWindow(initialTab = 'overview', subTab = null) {
     const tpl = document.getElementById('tpl-admin-hub');
     if (tpl) meta.bodyEl.appendChild(tpl.content.cloneNode(true));
     meta.adminActiveTab = norm.tab;
-    meta._openTrees = new Set(['security', 'vpn']);
+    meta._openTrees = new Set(['security', 'vpn', 'monitoring']);
     if (norm.tab === 'security' && norm.subTab) meta.secSubTab = norm.subTab;
     if (norm.tab === 'vpn' && norm.subTab) meta.vpnSubTab = norm.subTab;
-    if (norm.tab === 'monitoring' && norm.subTab) meta.monSubTab = norm.subTab;
+    if (norm.tab === 'monitoring' && norm.subTab) meta.monSubTab = (norm.subTab === 'all' ? 'dashboard' : norm.subTab);
     meta._stopMonPoll = () => {
       if (meta._monPollTimer) {
         clearInterval(meta._monPollTimer);
@@ -379,6 +379,7 @@ function openAdminWindow(initialTab = 'overview', subTab = null) {
         meta.adminActiveTab = targetTab;
         if (targetTab === 'security') meta.secSubTab = sub;
         else if (targetTab === 'vpn') meta.vpnSubTab = sub;
+        else if (targetTab === 'monitoring') meta.monSubTab = sub;
         if (meta._openTrees) meta._openTrees.add(targetTab);
         renderAdminHub(meta);
       };
@@ -434,8 +435,8 @@ function openAdminWindow(initialTab = 'overview', subTab = null) {
     meta.adminActiveTab = norm.tab;
     if (norm.tab === 'security' && norm.subTab) meta.secSubTab = norm.subTab;
     if (norm.tab === 'vpn' && norm.subTab) meta.vpnSubTab = norm.subTab;
-    if (norm.tab === 'monitoring' && norm.subTab) meta.monSubTab = norm.subTab;
-    if (meta._openTrees && (norm.tab === 'security' || norm.tab === 'vpn')) meta._openTrees.add(norm.tab);
+    if (norm.tab === 'monitoring' && norm.subTab) meta.monSubTab = (norm.subTab === 'all' ? 'dashboard' : norm.subTab);
+    if (meta._openTrees && (norm.tab === 'security' || norm.tab === 'vpn' || norm.tab === 'monitoring')) meta._openTrees.add(norm.tab);
   }
   applyTranslations(meta.el);
   renderAdminHub(meta);
@@ -457,8 +458,16 @@ function admGetSubMeta(tab, sub) {
     wg: { ico: '🔒', key: 'sub_vpn_wg', sub: fwTri('Private WireGuard VPN server, client QR codes, split/full tunnel and live peer traffic.', 'Serveur VPN WireGuard privé, QR codes clients, tunnel partagé/complet et trafic en direct.', 'Servidor VPN WireGuard privado, códigos QR, túnel dividido/completo y tráfico en vivo.') },
     webdav: { ico: '🌐', key: 'sub_vpn_webdav', sub: fwTri('Native HTTPS network drive (/webdav/) for Windows, macOS, Linux and IsrBox Drive.', 'Lecteur réseau HTTPS natif (/webdav/) pour Windows, macOS, Linux et IsrBox Drive.', 'Unidad de red HTTPS nativa (/webdav/) para Windows, macOS, Linux e IsrBox Drive.') },
   };
+  const monMap = {
+    dashboard: { ico: '🎛️', key: 'sub_mon_dashboard', sub: fwTri('Real-time CPU, RAM, disk, load, swap gauges and live service status LEDs.', 'Compteurs temps réel CPU, RAM, disque, charge, swap et voyants LED des services.', 'Indicadores en tiempo real de CPU, RAM, disco, carga, swap y LEDs de servicios.') },
+    services: { ico: '🔌', key: 'sub_mon_services', sub: fwTri('Live LED health rack for every system, network and application service (green = OK, red = down, orange = other).', 'Tableau complet des voyants LED de tous les services système, réseau et applicatifs (vert = OK, rouge = arrêté, orange = autre).', 'Panel LED en vivo de todos los servicios del sistema, red y aplicaciones (verde = OK, rojo = detenido, naranja = otro).') },
+    network: { ico: '📡', key: 'sub_mon_network', sub: fwTri('Active SMB sessions, open shared folders, network interface counters and WireGuard peers.', 'Sessions SMB actives, partages ouverts, trafic des interfaces réseau et pairs WireGuard.', 'Sesiones SMB activas, carpetas compartidas abiertas, tráfico de red y pares WireGuard.') },
+    fail2ban: { ico: '🛡️', key: 'sub_mon_fail2ban', sub: fwTri('Active Fail2ban jails, currently banned IP addresses and recent authentication failures.', 'Jails Fail2ban actives, adresses IP bannies et échecs d\'authentification récents.', 'Jails Fail2ban activas, IPs bloqueadas e intentos de acceso fallidos recientes.') },
+    audit: { ico: '📜', key: 'sub_mon_audit', sub: fwTri('Chronological audit trail of administrative actions performed on IsrBox.', 'Historique chronologique des actions d\'administration effectuées sur IsrBox.', 'Registro cronológico de acciones administrativas realizadas en IsrBox.') },
+  };
   if (tab === 'security') return secMap[sub] || secMap.network;
   if (tab === 'vpn') return vpnMap[sub] || vpnMap.quickconnect;
+  if (tab === 'monitoring') return monMap[sub] || monMap.dashboard;
   return null;
 }
 
@@ -469,11 +478,13 @@ function renderAdminHub(meta, opts = {}) {
     if (!meta.secSubTab) meta.secSubTab = 'firewall';
   }
   const tab = meta.adminActiveTab || 'overview';
-  if (!meta._openTrees) meta._openTrees = new Set(['security', 'vpn']);
-  if (tab === 'security' || tab === 'vpn') meta._openTrees.add(tab);
+  if (!meta._openTrees) meta._openTrees = new Set(['security', 'vpn', 'monitoring']);
+  if (tab === 'security' || tab === 'vpn' || tab === 'monitoring') meta._openTrees.add(tab);
   const activeSecSub = ['network', 'policy', 'ssl', 'firewall'].includes(meta.secSubTab) ? meta.secSubTab : 'network';
   const activeVpnSub = ['quickconnect', 'wg', 'webdav'].includes(meta.vpnSubTab) ? meta.vpnSubTab : 'quickconnect';
-  const activeSub = tab === 'security' ? activeSecSub : (tab === 'vpn' ? activeVpnSub : null);
+  const normMon = (meta.monSubTab === 'all') ? 'dashboard' : meta.monSubTab;
+  const activeMonSub = ['dashboard', 'services', 'network', 'fail2ban', 'audit'].includes(normMon) ? normMon : 'dashboard';
+  const activeSub = tab === 'security' ? activeSecSub : (tab === 'vpn' ? activeVpnSub : (tab === 'monitoring' ? activeMonSub : null));
 
   const preservePoll = !!(opts && opts.preservePoll);
   if (!preservePoll) {
@@ -1026,21 +1037,345 @@ function renderAdminHub(meta, opts = {}) {
     }
     const prevFailsDet = box ? box.querySelector('#mon-f2b-fails-det') : null;
     const keepFailsOpen = preservePoll && prevFailsDet ? prevFailsDet.open : null;
-    const monSub = ['all', 'network', 'fail2ban', 'audit'].includes(meta.monSubTab) ? meta.monSubTab : 'all';
+    const monSub = activeMonSub;
 
-    const logRows = logs.map(l => `<tr>
+    if (preservePoll && monSub === 'dashboard' && box && box.querySelector('[data-mon-view="dashboard"]')) {
+      monPatchDashboardLive(box, d);
+    } else if (box) {
+      box.innerHTML = renderMonitoringView(d, logs, monSub, keepFailsOpen);
+    }
+  }
+}
+
+function monGaugeColor(pct, warnAt = 65, critAt = 85) {
+  if (pct >= critAt) return { color: '#ef4444', led: 'err' };
+  if (pct >= warnAt) return { color: '#f59e0b', led: 'warn' };
+  return { color: '#22c55e', led: 'ok' };
+}
+
+function monBuildGaugeSpecs(d) {
+  const mon = d.monitoring || {};
+  const cpuPct = Math.max(0, Math.min(100, parseFloat(mon.cpu_pct || 0)));
+  const ramPct = Math.max(0, Math.min(100, parseFloat(mon.ram_pct || 0)));
+  const swapPct = Math.max(0, Math.min(100, parseFloat(mon.swap_pct || 0)));
+  const cores = Number(mon.cores || 1);
+  const load1 = (mon.load1 !== undefined && mon.load1 !== null)
+    ? Number(mon.load1)
+    : parseFloat(String(mon.load || '0').split('/')[0] || '0') || 0;
+  const loadPct = (mon.load_pct !== undefined && mon.load_pct !== null)
+    ? Math.max(0, Math.min(100, parseFloat(mon.load_pct)))
+    : Math.max(0, Math.min(100, Math.round((load1 / Math.max(1, cores)) * 1000) / 10));
+
+  const diskPct = (mon.disk_pct !== undefined && mon.disk_pct !== null)
+    ? Math.max(0, Math.min(100, parseFloat(mon.disk_pct)))
+    : Math.max(0, Math.min(100, parseFloat(d.disk?.used_pct || 0)));
+  const diskUsed = mon.disk_used_gb ?? d.disk?.used_gb ?? 0;
+  const diskTotal = mon.disk_total_gb ?? d.disk?.total_gb ?? 0;
+  const diskMount = mon.disk_mount || d.disk?.mount || '/';
+
+  const gauges = [
+    {
+      id: 'cpu',
+      icon: '🧠',
+      title: `CPU (${cores} vCPU)`,
+      pct: cpuPct,
+      display: `${cpuPct.toFixed(1)}%`,
+      sub: `Load: ${mon.load || '—'}`,
+      unitSuffix: '%',
+      warnAt: 70,
+      critAt: 88,
+    },
+    {
+      id: 'ram',
+      icon: '⚡',
+      title: 'RAM',
+      pct: ramPct,
+      display: `${ramPct.toFixed(1)}%`,
+      sub: `${mon.ram_used_gb ?? 0} / ${mon.ram_total_gb ?? 0} GB`,
+      unitSuffix: '%',
+      warnAt: 75,
+      critAt: 90,
+    },
+    {
+      id: 'disk',
+      icon: '💾',
+      title: fwTri('Data Disk', 'Disque Données', 'Disco Datos'),
+      pct: diskPct,
+      display: `${Math.round(diskPct)}%`,
+      sub: `${diskUsed} / ${diskTotal} GB (${diskMount})`,
+      unitSuffix: '%',
+      warnAt: 75,
+      critAt: 90,
+    },
+    {
+      id: 'load',
+      icon: '🏎️',
+      title: fwTri('System Load', 'Charge CPU', 'Carga CPU'),
+      pct: loadPct,
+      display: load1.toFixed(2),
+      sub: `${Math.round(loadPct)}% · ${cores} ${fwTri('cores', 'cœurs', 'núcleos')}`,
+      unitSuffix: '%',
+      warnAt: 70,
+      critAt: 90,
+    },
+    {
+      id: 'swap',
+      icon: '🔄',
+      title: 'Swap',
+      pct: swapPct,
+      display: `${swapPct.toFixed(1)}%`,
+      sub: Number(mon.swap_total_gb || 0) > 0
+        ? `${mon.swap_used_gb ?? 0} / ${mon.swap_total_gb ?? 0} GB`
+        : fwTri('No swap', 'Aucun swap', 'Sin swap'),
+      unitSuffix: '%',
+      warnAt: 60,
+      critAt: 85,
+    },
+  ];
+
+  if (mon.cpu_temp_c !== null && mon.cpu_temp_c !== undefined && !isNaN(Number(mon.cpu_temp_c))) {
+    const tempC = Number(mon.cpu_temp_c);
+    gauges.push({
+      id: 'temp',
+      icon: '🌡️',
+      title: fwTri('CPU Temp', 'Température CPU', 'Temp. CPU'),
+      pct: Math.max(0, Math.min(100, tempC)),
+      display: `${tempC.toFixed(1)}°C`,
+      sub: tempC >= 80 ? fwTri('Hot!', 'Chaud !', '¡Caliente!') : (tempC >= 65 ? fwTri('Warm', 'Tiède', 'Templado') : fwTri('Normal', 'Normal', 'Normal')),
+      unitSuffix: '°',
+      warnAt: 65,
+      critAt: 80,
+    });
+  } else if (d.backup_disk && Number(d.backup_disk.total_gb || 0) > 0) {
+    const bp = Math.max(0, Math.min(100, parseFloat(d.backup_disk.used_pct || 0)));
+    gauges.push({
+      id: 'bdisk',
+      icon: '🗄️',
+      title: fwTri('Backup Disk', 'Disque Sauvegarde', 'Disco Copias'),
+      pct: bp,
+      display: `${Math.round(bp)}%`,
+      sub: `${d.backup_disk.used_gb ?? 0} / ${d.backup_disk.total_gb ?? 0} GB`,
+      unitSuffix: '%',
+      warnAt: 75,
+      critAt: 90,
+    });
+  } else {
+    const rp = Math.max(0, Math.min(100, parseFloat(mon.root_disk_pct || 0)));
+    gauges.push({
+      id: 'rdisk',
+      icon: '🖥️',
+      title: fwTri('Root Disk (/)', 'Disque Système (/)', 'Disco Sistema (/)'),
+      pct: rp,
+      display: `${Math.round(rp)}%`,
+      sub: `${mon.root_disk_used_gb ?? 0} / ${mon.root_disk_total_gb ?? 0} GB`,
+      unitSuffix: '%',
+      warnAt: 75,
+      critAt: 90,
+    });
+  }
+  return gauges;
+}
+
+const MON_GAUGE_ARC_LEN = 301.59; // 240 deg arc at r=72
+
+function monBuildCarGaugeCard(g) {
+  const pct = Math.max(0, Math.min(100, Number(g.pct || 0)));
+  const { color, led } = monGaugeColor(pct, g.warnAt, g.critAt);
+  const dashOffset = (MON_GAUGE_ARC_LEN * (1 - pct / 100)).toFixed(2);
+  const needleDeg = (-120 + (pct / 100) * 240).toFixed(1);
+  const suf = g.unitSuffix || '%';
+
+  // Generate graduated automotive dial ticks along 150deg..390deg
+  const cx = 100, cy = 104;
+  let ticksSvg = '';
+  for (let i = 0; i <= 20; i++) {
+    const isMajor = (i % 2 === 0);
+    const deg = 150 + (i / 20) * 240;
+    const rad = (deg * Math.PI) / 180;
+    const rOut = 61;
+    const rIn = isMajor ? 53 : 56.5;
+    const x1 = (cx + Math.cos(rad) * rIn).toFixed(1);
+    const y1 = (cy + Math.sin(rad) * rIn).toFixed(1);
+    const x2 = (cx + Math.cos(rad) * rOut).toFixed(1);
+    const y2 = (cy + Math.sin(rad) * rOut).toFixed(1);
+    const isRedZone = (i / 20) * 100 >= (g.critAt || 85);
+    ticksSvg += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="mon-gauge-tick ${isMajor ? 'major' : ''}" stroke-width="${isMajor ? 1.8 : 1.1}"${isRedZone ? ' style="stroke:#ef4444;opacity:.9"' : ''}/>`;
+    if (i === 0 || i === 5 || i === 10 || i === 15 || i === 20) {
+      const rLbl = 43.5;
+      const lx = (cx + Math.cos(rad) * rLbl).toFixed(1);
+      const ly = (cy + Math.sin(rad) * rLbl + 3).toFixed(1);
+      const lblVal = Math.round((i / 20) * 100);
+      ticksSvg += `<text x="${lx}" y="${ly}" class="mon-gauge-tick-lbl">${lblVal}${suf === '°' ? '°' : ''}</text>`;
+    }
+  }
+
+  return `
+    <div class="mon-gauge-card" data-gauge-id="${escHtml(g.id)}">
+      <div class="mon-gauge-head">
+        <span class="mon-gauge-title"><span>${g.icon}</span><span>${escHtml(g.title)}</span></span>
+        <span class="mon-led sm ${led}" data-gauge-led></span>
+      </div>
+      <svg class="mon-gauge-svg" viewBox="0 0 200 150" role="img" aria-label="${escHtml(g.title)}: ${escHtml(g.display)}">
+        <!-- Outer subtle bezel arc -->
+        <path class="mon-gauge-bezel" d="M 29.0 145.0 A 82 82 0 1 1 171.0 145.0"/>
+        <!-- Outer redline zone indicator (85%..100%) -->
+        <path fill="none" stroke="#ef4444" stroke-width="2.6" stroke-linecap="round" opacity=".75" d="M 177.5 77.6 A 82 82 0 0 1 171.0 145.0"/>
+        <!-- Main recessed track -->
+        <path class="mon-gauge-track" d="M 37.65 140.0 A 72 72 0 1 1 162.35 140.0"/>
+        <!-- Active colored value arc -->
+        <path class="mon-gauge-arc-val" data-gauge-arc d="M 37.65 140.0 A 72 72 0 1 1 162.35 140.0"
+          stroke="${color}" stroke-dasharray="${MON_GAUGE_ARC_LEN}" stroke-dashoffset="${dashOffset}"/>
+        <!-- Graduations -->
+        ${ticksSvg}
+        <!-- Car Speedometer Needle -->
+        <g class="mon-gauge-needle-g" data-gauge-needle style="transform:rotate(${needleDeg}deg)">
+          <polygon points="100,40 103.6,104 100,114 96.4,104" fill="${color}" stroke="rgba(0,0,0,0.35)" stroke-width="0.8"/>
+        </g>
+        <!-- Metallic center hub -->
+        <circle cx="100" cy="104" r="8.5" fill="var(--win-layer)" stroke="var(--win-border-strong)" stroke-width="2"/>
+        <circle cx="100" cy="104" r="3.8" fill="${color}" data-gauge-hub/>
+      </svg>
+      <div class="mon-gauge-val-box">
+        <div class="mon-gauge-val" data-gauge-val>${escHtml(g.display)}</div>
+        <div class="mon-gauge-sub" data-gauge-sub title="${escHtml(g.sub)}">${escHtml(g.sub)}</div>
+      </div>
+    </div>`;
+}
+
+function monResolveServicesList(d) {
+  const mon = d.monitoring || {};
+  if (Array.isArray(mon.services_detail) && mon.services_detail.length) {
+    return mon.services_detail;
+  }
+  // Graceful fallback if backend hasn't been restarted yet
+  const svcs = d.services || {};
+  const f2b = (d.security && d.security.fail2ban) || {};
+  const off = d.office || {};
+  const mk = (unit, label, group, icon, isOk, isInstalled = true) => ({
+    unit, label, group, icon,
+    load_state: isInstalled ? 'loaded' : 'not-found',
+    active_state: isOk ? 'active' : (isInstalled ? 'inactive' : 'unknown'),
+    sub_state: isOk ? 'running' : 'dead',
+    led: isOk ? 'ok' : (isInstalled ? 'err' : 'warn'),
+  });
+  return [
+    mk('smbd', 'Samba (SMB)', 'core', '📁', !!svcs.smbd),
+    mk('apache2', 'Apache HTTPS / WebDAV', 'core', '🌐', true),
+    mk('wsdd-server', 'Windows Discovery (WSDD)', 'network', '🪟', !!svcs.wsdd),
+    mk('avahi-daemon', 'mDNS Discovery (Avahi)', 'network', '🍏', !!svcs.avahi),
+    mk('wg-quick@wg0', 'WireGuard VPN', 'network', '🔒', !!(svcs.wg || d.wireguard?.active)),
+    mk('fail2ban', 'Fail2ban', 'network', '🛡️', !!f2b.active, f2b.installed !== false),
+    mk('coolwsd', 'Collabora Office', 'apps', '📊', !!off.cool_active, !!off.installed),
+    mk('isrbox-wopi', 'IsrBox WOPI', 'apps', '📝', !!off.wopi_active, !!off.installed),
+  ];
+}
+
+function monServiceStateLabel(svc) {
+  const act = String(svc.active_state || '').toLowerCase();
+  const load = String(svc.load_state || '').toLowerCase();
+  if (act === 'active') return fwTri('OK', 'OK', 'OK');
+  if (act === 'failed') return fwTri('Failed', 'Échec', 'Fallo');
+  if (load === 'loaded' && act === 'inactive') return fwTri('Stopped', 'Arrêté', 'Detenido');
+  if (load === 'not-found') return fwTri('Not installed', 'Non installé', 'No instalado');
+  if (act === 'activating' || act === 'reloading' || act === 'deactivating') return fwTri('Busy…', 'En cours…', 'En curso…');
+  if (load === 'masked') return fwTri('Masked', 'Masqué', 'Enmascarado');
+  return fwTri('Other', 'Autre', 'Otro');
+}
+
+function monBuildServicesInnerHtml(d, grouped = false) {
+  const list = monResolveServicesList(d);
+  const okCount = list.filter(s => s.led === 'ok').length;
+  const errCount = list.filter(s => s.led === 'err').length;
+  const warnCount = list.filter(s => s.led !== 'ok' && s.led !== 'err').length;
+
+  const renderItem = (s) => {
+    const led = s.led === 'ok' ? 'ok' : (s.led === 'err' ? 'err' : 'warn');
+    const stLbl = monServiceStateLabel(s);
+    const tip = `${s.unit} — load=${s.load_state || '?'}, active=${s.active_state || '?'} (${s.sub_state || '-'})`;
+    return `
+      <div class="mon-svc-item st-${led}" title="${escHtml(tip)}">
+        <div class="mon-svc-left">
+          <span class="mon-led ${led}" aria-label="${escHtml(stLbl)}"></span>
+          <div class="mon-svc-info">
+            <span class="mon-svc-name">${s.icon || '⚙️'} ${escHtml(s.label || s.unit)}</span>
+            <span class="mon-svc-unit">${escHtml(s.unit)}</span>
+          </div>
+        </div>
+        <span class="mon-svc-state ${led}">${escHtml(stLbl)}</span>
+      </div>`;
+  };
+
+  let bodyHtml = '';
+  if (grouped) {
+    const groups = [
+      { key: 'core', title: fwTri('Core System Services', 'Services Système & Cœur', 'Servicios del Sistema') },
+      { key: 'network', title: fwTri('Network, VPN & Security', 'Réseau, VPN & Sécurité', 'Red, VPN y Seguridad') },
+      { key: 'apps', title: fwTri('Applications & Scheduled Tasks', 'Applications & Tâches', 'Aplicaciones y Tareas') },
+    ];
+    groups.forEach(g => {
+      const items = list.filter(s => s.group === g.key);
+      if (items.length) {
+        bodyHtml += `<div class="mon-svc-group-title">${escHtml(g.title)}</div><div class="mon-svc-grid">${items.map(renderItem).join('')}</div>`;
+      }
+    });
+  } else {
+    bodyHtml = `<div class="mon-svc-grid">${list.map(renderItem).join('')}</div>`;
+  }
+
+  return { okCount, errCount, warnCount, bodyHtml };
+}
+
+function renderMonitoringServicesCard(d, grouped = false) {
+  const { okCount, errCount, warnCount, bodyHtml } = monBuildServicesInnerHtml(d, grouped);
+  return `
+    <div class="card" id="mon-svc-card">
+      <div class="card-header" style="flex-wrap:wrap;gap:8px">
+        <h2>🔌 ${escHtml(fwTri('Services Status (LEDs)', 'État des Services (LEDs)', 'Estado de Servicios (LEDs)'))}</h2>
+        <div class="mon-svc-summary" id="mon-svc-summary">
+          <span class="mon-led-badge"><span class="mon-led sm ok"></span> ${okCount} OK</span>
+          <span class="mon-led-badge"><span class="mon-led sm err"></span> ${errCount} ${escHtml(fwTri('Down', 'Arrêtés', 'Detenidos'))}</span>
+          <span class="mon-led-badge"><span class="mon-led sm warn"></span> ${warnCount} ${escHtml(fwTri('Other', 'Autre', 'Otro'))}</span>
+          ${!grouped ? `<button type="button" class="btn-win sec" style="padding:4px 9px;font-size:.74rem" onclick="admSwitchMonSubTab('services')">${escHtml(fwTri('Grouped view →', 'Vue détaillée →', 'Vista detallada →'))}</button>` : ''}
+        </div>
+      </div>
+      <div id="mon-svc-rack-inner" data-grouped="${grouped ? '1' : '0'}">${bodyHtml}</div>
+    </div>`;
+}
+
+function renderMonitoringView(d, logs, monSub, keepFailsOpen) {
+  const mon = d.monitoring || {};
+  const f2b = (d.security && d.security.fail2ban) || {};
+  const totalBanned = (f2b.jails || []).reduce((acc, j) => acc + Number(j.currently_banned || 0), 0);
+
+  if (monSub === 'services') {
+    return `<div data-mon-view="services">${renderMonitoringServicesCard(d, true)}</div>`;
+  }
+
+  if (monSub === 'fail2ban') {
+    return `<div data-mon-view="fail2ban">${renderFail2banMonitorCard(d, keepFailsOpen)}</div>`;
+  }
+
+  if (monSub === 'audit') {
+    const logRows = (logs || []).map(l => `<tr>
       <td><small style="color:var(--win-muted)">${escHtml(l.dt)}</small></td>
       <td><span class="tag">${escHtml(l.action)}</span></td>
       <td><strong>${escHtml(l.target)}</strong></td>
       <td>${escHtml(l.details)}</td>
     </tr>`).join('');
-    const mon = d.monitoring || {};
-    const cpuPct = parseFloat(mon.cpu_pct || 0);
-    const ramPct = parseFloat(mon.ram_pct || 0);
-    const swapPct = parseFloat(mon.swap_pct || 0);
-    const f2b = (d.security && d.security.fail2ban) || {};
-    const totalBanned = (f2b.jails || []).reduce((acc, j) => acc + Number(j.currently_banned || 0), 0);
+    return `
+      <div data-mon-view="audit">
+        <div class="card">
+          <div class="card-header"><h2>📜 ${escHtml(t('adm_log_h'))}</h2></div>
+          <table class="win-table">
+            <colgroup><col style="width:18%"><col style="width:18%"><col style="width:22%"><col style="width:42%"></colgroup>
+            <thead><tr><th>Date</th><th>Action</th><th>${escHtml(t('th_target'))}</th><th>${escHtml(t('th_details'))}</th></tr></thead>
+            <tbody>${logRows}</tbody>
+          </table>
+        </div>
+      </div>`;
+  }
 
+  if (monSub === 'network') {
     const sessRows = (mon.sessions || []).map(s => `<tr>
       <td><code>${escHtml(s.pid)}</code></td>
       <td><strong>${escHtml(s.user)}</strong> <small style="color:var(--win-muted)">(${escHtml(s.group)})</small></td>
@@ -1055,104 +1390,146 @@ function renderAdminHub(meta, opts = {}) {
       <td><small style="color:var(--win-muted)">${escHtml(sh.connected)}</small></td>
     </tr>`).join('') || `<tr><td colspan="4" style="text-align:center;color:var(--win-muted)">${escHtml(t('mon_no_sess'))}</td></tr>`;
 
-    const monSubBar = `
-      <div class="adm-subtabs">
-        <button type="button" class="adm-subtab-btn ${monSub === 'all' ? 'active' : ''}" onclick="admSwitchMonSubTab('all')">
-          📋 ${escHtml(fwTri('All', 'Vue complète', 'Vista completa'))}
-        </button>
-        <button type="button" class="adm-subtab-btn ${monSub === 'network' ? 'active' : ''}" onclick="admSwitchMonSubTab('network')">
-          📡 ${escHtml(fwTri('SMB & Network', 'SMB & Réseau', 'SMB y Red'))}
-          <span class="sec-pill">${(mon.sessions || []).length}</span>
-        </button>
-        <button type="button" class="adm-subtab-btn ${monSub === 'fail2ban' ? 'active' : ''}" onclick="admSwitchMonSubTab('fail2ban')">
-          🛡️ Fail2ban
-          <span class="sec-pill ${totalBanned > 0 ? 'err' : (f2b.active ? 'ok' : '')}">${totalBanned}</span>
-        </button>
-        <button type="button" class="adm-subtab-btn ${monSub === 'audit' ? 'active' : ''}" onclick="admSwitchMonSubTab('audit')">
-          📜 ${escHtml(fwTri('Audit Log', 'Journal d\'audit', 'Auditoría'))}
-        </button>
+    return `
+      <div data-mon-view="network">
+        <div class="card">
+          <div class="card-header"><h2>📡 ${escHtml(t('mon_smb_h'))}</h2></div>
+          <table class="win-table">
+            <colgroup><col style="width:14%"><col style="width:28%"><col style="width:36%"><col style="width:22%"></colgroup>
+            <thead><tr><th>PID</th><th>${escHtml(t('th_account'))}</th><th>Machine / IP</th><th>Protocole</th></tr></thead>
+            <tbody>${sessRows}</tbody>
+          </table>
+        </div>
+        <div class="card">
+          <div class="card-header"><h2>📂 ${escHtml(t('mon_shares_h'))}</h2></div>
+          <table class="win-table">
+            <colgroup><col style="width:24%"><col style="width:14%"><col style="width:30%"><col style="width:32%"></colgroup>
+            <thead><tr><th>${escHtml(t('btn_share'))}</th><th>PID</th><th>Machine / IP</th><th>Date</th></tr></thead>
+            <tbody>${shareRows}</tbody>
+          </table>
+        </div>
+        <div class="card">
+          <div class="card-header"><h2>🌐 ${escHtml(t('mon_net_h'))}</h2></div>
+          <table class="win-table" style="table-layout:fixed;width:100%;margin-bottom:14px">
+            <colgroup><col style="width:40%"><col style="width:30%"><col style="width:30%"></colgroup>
+            <thead><tr><th>Interface</th><th>RX</th><th>TX</th></tr></thead>
+            <tbody>${(((mon && mon.network && mon.network.interfaces) || []).length
+              ? (mon.network.interfaces).map(it => `<tr><td><strong>${escHtml(it.iface || '')}</strong></td><td style="white-space:nowrap">${escHtml(smFmtNetBytes(it.rx_bytes))}</td><td style="white-space:nowrap">${escHtml(smFmtNetBytes(it.tx_bytes))}</td></tr>`).join('')
+              : `<tr><td colspan="3" class="muted">${escHtml(t('mon_no_iface'))}</td></tr>`)}</tbody>
+          </table>
+          <table class="win-table" style="table-layout:fixed;width:100%">
+            <colgroup><col style="width:14%"><col style="width:20%"><col style="width:15%"><col style="width:16%"><col style="width:17%"><col style="width:9%"><col style="width:9%"></colgroup>
+            <thead><tr><th>${escHtml(t('mon_user'))}</th><th>Peer</th><th>AllowedIPs</th><th>Endpoint</th><th>Handshake</th><th>RX</th><th>TX</th></tr></thead>
+            <tbody>${(((mon && mon.network && mon.network.peers) || []).length
+              ? (mon.network.peers).map(pr => {
+                  const hs = pr.latest_handshake ? escHtml(new Date(Number(pr.latest_handshake) * 1000).toLocaleString()) : '—';
+                  const pk = escHtml(((pr.public_key || '').slice(0, 12)) + ((pr.public_key || '').length > 12 ? '…' : ''));
+                  return `<tr><td><strong>${escHtml(pr.username || '—')}</strong></td><td><code>${pk}</code></td><td>${escHtml(pr.allowed_ips || '')}</td><td>${escHtml(pr.endpoint || '')}</td><td>${hs}</td><td style="white-space:nowrap">${escHtml(smFmtNetBytes(pr.rx_bytes))}</td><td style="white-space:nowrap">${escHtml(smFmtNetBytes(pr.tx_bytes))}</td></tr>`;
+                }).join('')
+              : `<tr><td colspan="7" class="muted">${escHtml(t('mon_no_wg'))}</td></tr>`)}</tbody>
+          </table>
+        </div>
       </div>`;
+  }
 
-    const netSectionsHtml = `
-      <div class="card">
-        <div class="card-header"><h2>📡 ${escHtml(t('mon_smb_h'))}</h2></div>
-        <table class="win-table">
-          <colgroup><col style="width:14%"><col style="width:28%"><col style="width:36%"><col style="width:22%"></colgroup>
-          <thead><tr><th>PID</th><th>${escHtml(t('th_account'))}</th><th>Machine / IP</th><th>Protocole</th></tr></thead>
-          <tbody>${sessRows}</tbody>
-        </table>
+  // Default: 'dashboard' — Automotive Gauge Cluster + Telemetry Strip + Services LED Rack
+  const gaugesHtml = monBuildGaugeSpecs(d).map(monBuildCarGaugeCard).join('');
+  return `
+    <div data-mon-view="dashboard">
+      <div class="mon-gauge-grid">${gaugesHtml}</div>
+      <div class="mon-meta-strip">
+        <div class="mon-meta-pill">
+          <span class="mon-meta-ico">⏱️</span>
+          <div class="mon-meta-txt">
+            <span class="mon-meta-lbl">Uptime</span>
+            <span class="mon-meta-val" data-mon-meta="uptime">${escHtml(mon.uptime || '—')}</span>
+          </div>
+        </div>
+        <div class="mon-meta-pill">
+          <span class="mon-meta-ico">⚙️</span>
+          <div class="mon-meta-txt">
+            <span class="mon-meta-lbl">${escHtml(fwTri('Processes', 'Processus', 'Procesos'))}</span>
+            <span class="mon-meta-val" data-mon-meta="procs">${escHtml(String(mon.proc_count ?? '—'))}</span>
+          </div>
+        </div>
+        <button type="button" class="mon-meta-pill" onclick="admSwitchMonSubTab('network')">
+          <span class="mon-meta-ico">📡</span>
+          <div class="mon-meta-txt">
+            <span class="mon-meta-lbl">${escHtml(fwTri('SMB Sessions', 'Sessions SMB', 'Sesiones SMB'))}</span>
+            <span class="mon-meta-val" data-mon-meta="smb">${(mon.sessions || []).length}</span>
+          </div>
+        </button>
+        <button type="button" class="mon-meta-pill" onclick="admSwitchMonSubTab('fail2ban')">
+          <span class="mon-meta-ico">🛡️</span>
+          <div class="mon-meta-txt">
+            <span class="mon-meta-lbl">Fail2ban</span>
+            <span class="mon-meta-val" data-mon-meta="f2b">${totalBanned} ${escHtml(fwTri('banned', 'bannie(s)', 'baneadas'))}</span>
+          </div>
+        </button>
       </div>
-      <div class="card">
-        <div class="card-header"><h2>📂 ${escHtml(t('mon_shares_h'))}</h2></div>
-        <table class="win-table">
-          <colgroup><col style="width:24%"><col style="width:14%"><col style="width:30%"><col style="width:32%"></colgroup>
-          <thead><tr><th>${escHtml(t('btn_share'))}</th><th>PID</th><th>Machine / IP</th><th>Date</th></tr></thead>
-          <tbody>${shareRows}</tbody>
-        </table>
-      </div>
-      <div class="card">
-        <div class="card-header"><h2>🌐 ${escHtml(t('mon_net_h'))}</h2></div>
-        <table class="win-table" style="table-layout:fixed;width:100%;margin-bottom:14px">
-          <colgroup><col style="width:40%"><col style="width:30%"><col style="width:30%"></colgroup>
-          <thead><tr><th>Interface</th><th>RX</th><th>TX</th></tr></thead>
-          <tbody>${(((mon && mon.network && mon.network.interfaces) || []).length
-            ? (mon.network.interfaces).map(it => `<tr><td><strong>${escHtml(it.iface || '')}</strong></td><td style="white-space:nowrap">${escHtml(smFmtNetBytes(it.rx_bytes))}</td><td style="white-space:nowrap">${escHtml(smFmtNetBytes(it.tx_bytes))}</td></tr>`).join('')
-            : `<tr><td colspan="3" class="muted">${escHtml(t('mon_no_iface'))}</td></tr>`)}</tbody>
-        </table>
-        <table class="win-table" style="table-layout:fixed;width:100%">
-          <colgroup><col style="width:14%"><col style="width:20%"><col style="width:15%"><col style="width:16%"><col style="width:17%"><col style="width:9%"><col style="width:9%"></colgroup>
-          <thead><tr><th>${escHtml(t('mon_user'))}</th><th>Peer</th><th>AllowedIPs</th><th>Endpoint</th><th>Handshake</th><th>RX</th><th>TX</th></tr></thead>
-          <tbody>${(((mon && mon.network && mon.network.peers) || []).length
-            ? (mon.network.peers).map(pr => {
-                const hs = pr.latest_handshake ? escHtml(new Date(Number(pr.latest_handshake) * 1000).toLocaleString()) : '—';
-                const pk = escHtml(((pr.public_key || '').slice(0, 12)) + ((pr.public_key || '').length > 12 ? '…' : ''));
-                return `<tr><td><strong>${escHtml(pr.username || '—')}</strong></td><td><code>${pk}</code></td><td>${escHtml(pr.allowed_ips || '')}</td><td>${escHtml(pr.endpoint || '')}</td><td>${hs}</td><td style="white-space:nowrap">${escHtml(smFmtNetBytes(pr.rx_bytes))}</td><td style="white-space:nowrap">${escHtml(smFmtNetBytes(pr.tx_bytes))}</td></tr>`;
-              }).join('')
-            : `<tr><td colspan="7" class="muted">${escHtml(t('mon_no_wg'))}</td></tr>`)}</tbody>
-        </table>
-      </div>`;
+      ${renderMonitoringServicesCard(d, false)}
+    </div>`;
+}
 
-    const fail2banSectionHtml = renderFail2banMonitorCard(d, keepFailsOpen);
+function monPatchDashboardLive(box, d) {
+  const mon = d.monitoring || {};
+  const f2b = (d.security && d.security.fail2ban) || {};
+  const totalBanned = (f2b.jails || []).reduce((acc, j) => acc + Number(j.currently_banned || 0), 0);
 
-    const auditSectionHtml = `
-      <div class="card">
-        <div class="card-header"><h2>📜 ${escHtml(t('adm_log_h'))}</h2></div>
-        <table class="win-table">
-          <colgroup><col style="width:18%"><col style="width:18%"><col style="width:22%"><col style="width:42%"></colgroup>
-          <thead><tr><th>Date</th><th>Action</th><th>${escHtml(t('th_target'))}</th><th>${escHtml(t('th_details'))}</th></tr></thead>
-          <tbody>${logRows}</tbody>
-        </table>
-      </div>`;
+  monBuildGaugeSpecs(d).forEach(g => {
+    const card = box.querySelector(`.mon-gauge-card[data-gauge-id="${g.id}"]`);
+    if (!card) return;
+    const pct = Math.max(0, Math.min(100, Number(g.pct || 0)));
+    const { color, led } = monGaugeColor(pct, g.warnAt, g.critAt);
+    const dashOffset = (MON_GAUGE_ARC_LEN * (1 - pct / 100)).toFixed(2);
+    const needleDeg = (-120 + (pct / 100) * 240).toFixed(1);
 
-    box.innerHTML = `
-      <div class="kpi-grid">
-        <div class="kpi">
-          <span>CPU (${escHtml(mon.cores || 1)} vCPU)</span>
-          <strong>${cpuPct}%</strong>
-          <small style="color:var(--win-muted)">Load: ${escHtml(mon.load || '—')}</small>
-          <div class="bar ${cpuPct>=90?'crit':(cpuPct>=75?'warn':'')}"><div style="width:${Math.min(100, cpuPct)}%"></div></div>
-        </div>
-        <div class="kpi">
-          <span>RAM</span>
-          <strong>${escHtml(mon.ram_used_gb ?? 0)} / ${escHtml(mon.ram_total_gb ?? 0)} GB (${ramPct}%)</strong>
-          <div class="bar ${ramPct>=90?'crit':(ramPct>=80?'warn':'')}"><div style="width:${Math.min(100, ramPct)}%"></div></div>
-        </div>
-        <div class="kpi">
-          <span>Swap</span>
-          <strong>${escHtml(mon.swap_used_gb ?? 0)} / ${escHtml(mon.swap_total_gb ?? 0)} GB (${swapPct}%)</strong>
-          <div class="bar ${swapPct>=80?'warn':''}"><div style="width:${Math.min(100, swapPct)}%"></div></div>
-        </div>
-        <div class="kpi">
-          <span>Uptime</span>
-          <strong>${escHtml(mon.uptime || '—')}</strong>
-          <small style="color:var(--win-muted)">SMB: ${(mon.sessions || []).length} · Fail2ban: ${totalBanned} ban</small>
-        </div>
-      </div>
-      ${monSubBar}
-      ${monSub === 'all' ? (fail2banSectionHtml + netSectionsHtml + auditSectionHtml) : ''}
-      ${monSub === 'fail2ban' ? fail2banSectionHtml : ''}
-      ${monSub === 'network' ? netSectionsHtml : ''}
-      ${monSub === 'audit' ? auditSectionHtml : ''}`;
+    const arc = card.querySelector('[data-gauge-arc]');
+    if (arc) {
+      arc.setAttribute('stroke', color);
+      arc.setAttribute('stroke-dashoffset', dashOffset);
+    }
+    const needle = card.querySelector('[data-gauge-needle]');
+    if (needle) {
+      needle.style.transform = `rotate(${needleDeg}deg)`;
+      const poly = needle.querySelector('polygon');
+      if (poly) poly.setAttribute('fill', color);
+    }
+    const hub = card.querySelector('[data-gauge-hub]');
+    if (hub) hub.setAttribute('fill', color);
+    const ledEl = card.querySelector('[data-gauge-led]');
+    if (ledEl) ledEl.className = `mon-led sm ${led}`;
+    const valEl = card.querySelector('[data-gauge-val]');
+    if (valEl) valEl.textContent = g.display;
+    const subEl = card.querySelector('[data-gauge-sub]');
+    if (subEl) {
+      subEl.textContent = g.sub;
+      subEl.title = g.sub;
+    }
+  });
+
+  const upEl = box.querySelector('[data-mon-meta="uptime"]');
+  if (upEl) upEl.textContent = mon.uptime || '—';
+  const prEl = box.querySelector('[data-mon-meta="procs"]');
+  if (prEl) prEl.textContent = String(mon.proc_count ?? '—');
+  const smbEl = box.querySelector('[data-mon-meta="smb"]');
+  if (smbEl) smbEl.textContent = String((mon.sessions || []).length);
+  const f2bEl = box.querySelector('[data-mon-meta="f2b"]');
+  if (f2bEl) f2bEl.textContent = `${totalBanned} ${fwTri('banned', 'bannie(s)', 'baneadas')}`;
+
+  const svcInner = box.querySelector('#mon-svc-rack-inner');
+  const svcSum = box.querySelector('#mon-svc-summary');
+  if (svcInner) {
+    const grouped = svcInner.dataset.grouped === '1';
+    const { okCount, errCount, warnCount, bodyHtml } = monBuildServicesInnerHtml(d, grouped);
+    svcInner.innerHTML = bodyHtml;
+    if (svcSum) {
+      svcSum.innerHTML = `
+        <span class="mon-led-badge"><span class="mon-led sm ok"></span> ${okCount} OK</span>
+        <span class="mon-led-badge"><span class="mon-led sm err"></span> ${errCount} ${escHtml(fwTri('Down', 'Arrêtés', 'Detenidos'))}</span>
+        <span class="mon-led-badge"><span class="mon-led sm warn"></span> ${warnCount} ${escHtml(fwTri('Other', 'Autre', 'Otro'))}</span>
+        ${!grouped ? `<button type="button" class="btn-win sec" style="padding:4px 9px;font-size:.74rem" onclick="admSwitchMonSubTab('services')">${escHtml(fwTri('Grouped view →', 'Vue détaillée →', 'Vista detallada →'))}</button>` : ''}`;
+    }
   }
 }
 
@@ -2197,7 +2574,7 @@ function secAdmOpenFirewallTab() {
 function admSwitchSecSubTab(subTab) {
   const meta = Array.from(windowsRegistry.values()).find(m => m.type === 'admin');
   if (!meta) return;
-  meta.tab = 'security';
+  meta.adminActiveTab = 'security';
   meta.secSubTab = ['network', 'policy', 'ssl', 'firewall'].includes(subTab) ? subTab : 'network';
   if (meta._openTrees) meta._openTrees.add('security');
   renderAdminHub(meta);
@@ -2207,7 +2584,10 @@ window.admSwitchSecSubTab = admSwitchSecSubTab;
 function admSwitchMonSubTab(subTab) {
   const meta = Array.from(windowsRegistry.values()).find(m => m.type === 'admin');
   if (!meta) return;
-  meta.monSubTab = ['all', 'network', 'fail2ban', 'audit'].includes(subTab) ? subTab : 'all';
+  const norm = (subTab === 'all') ? 'dashboard' : subTab;
+  meta.adminActiveTab = 'monitoring';
+  meta.monSubTab = ['dashboard', 'services', 'network', 'fail2ban', 'audit'].includes(norm) ? norm : 'dashboard';
+  if (meta._openTrees) meta._openTrees.add('monitoring');
   renderAdminHub(meta);
 }
 window.admSwitchMonSubTab = admSwitchMonSubTab;
@@ -2930,7 +3310,7 @@ window.offAdmDiagnose = offAdmDiagnose;
 function admSwitchVpnSubTab(subTab) {
   const meta = Array.from(windowsRegistry.values()).find(m => m.type === 'admin');
   if (!meta) return;
-  meta.tab = 'vpn';
+  meta.adminActiveTab = 'vpn';
   meta.vpnSubTab = ['quickconnect', 'wg', 'webdav'].includes(subTab) ? subTab : 'quickconnect';
   if (meta._openTrees) meta._openTrees.add('vpn');
   renderAdminHub(meta);

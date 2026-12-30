@@ -2374,5 +2374,277 @@ button.submit-btn:active { transform:translateY(0); }
 }
 .tuto-tip strong { color:var(--win-accent); font-weight:600; }
 
+/* ============================================================================
+ * Monitoring — Automotive Speedometer Gauges & Glowing LED Service Indicators
+ * ========================================================================== */
+.mon-gauge-grid {
+  display:grid;
+  grid-template-columns:repeat(auto-fit, minmax(185px, 1fr));
+  gap:12px;
+  margin-bottom:14px;
+}
+.mon-gauge-card {
+  position:relative;
+  background:var(--win-card);
+  border:1px solid var(--win-border-strong);
+  border-radius:14px;
+  padding:12px 10px 10px;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  box-shadow:0 3px 10px rgba(0, 0, 0, 0.14);
+  transition:border-color .16s ease, transform .14s ease, box-shadow .16s ease;
+}
+.mon-gauge-card:hover {
+  border-color:var(--win-accent);
+  transform:translateY(-1px);
+  box-shadow:0 6px 16px rgba(0, 0, 0, 0.20);
+}
+.mon-gauge-head {
+  width:100%;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:6px;
+  margin-bottom:2px;
+  padding:0 4px;
+}
+.mon-gauge-title {
+  font-size:.78rem;
+  font-weight:700;
+  color:var(--win-text);
+  display:flex;
+  align-items:center;
+  gap:5px;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.mon-gauge-svg {
+  width:100%;
+  max-width:190px;
+  height:auto;
+  display:block;
+  overflow:visible;
+}
+.mon-gauge-track {
+  fill:none;
+  stroke:var(--win-border-strong);
+  stroke-width:13;
+  stroke-linecap:round;
+  opacity:.55;
+}
+.mon-gauge-arc-val {
+  fill:none;
+  stroke-width:13;
+  stroke-linecap:round;
+  transition:stroke-dashoffset .55s cubic-bezier(.22, 1, .36, 1), stroke .3s ease;
+}
+.mon-gauge-bezel {
+  fill:none;
+  stroke:var(--win-border-strong);
+  stroke-width:1.4;
+  opacity:.75;
+}
+.mon-gauge-tick { stroke:var(--win-muted); opacity:.65; }
+.mon-gauge-tick.major { stroke:var(--win-text); opacity:.82; }
+.mon-gauge-tick-lbl {
+  font-size:8.5px;
+  font-weight:700;
+  fill:var(--win-muted);
+  text-anchor:middle;
+  user-select:none;
+}
+.mon-gauge-needle-g {
+  transform-origin:100px 104px;
+  transition:transform .55s cubic-bezier(.22, 1, .36, 1);
+}
+.mon-gauge-val-box {
+  margin-top:-12px;
+  text-align:center;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:2px;
+}
+.mon-gauge-val {
+  font-size:1.18rem;
+  font-weight:800;
+  letter-spacing:-0.02em;
+  color:var(--win-text);
+  font-variant-numeric:tabular-nums;
+  line-height:1.1;
+}
+.mon-gauge-sub {
+  font-size:.71rem;
+  color:var(--win-muted);
+  font-weight:600;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  max-width:175px;
+}
+
+.mon-meta-strip {
+  display:grid;
+  grid-template-columns:repeat(auto-fit, minmax(150px, 1fr));
+  gap:10px;
+  margin-bottom:14px;
+}
+.mon-meta-pill {
+  background:var(--win-card);
+  border:1px solid var(--win-border-strong);
+  border-radius:10px;
+  padding:9px 12px;
+  display:flex;
+  align-items:center;
+  gap:10px;
+  text-align:left;
+  color:var(--win-text);
+}
+button.mon-meta-pill {
+  cursor:pointer;
+  transition:border-color .14s, background .14s, box-shadow .14s;
+}
+button.mon-meta-pill:hover {
+  border-color:var(--win-accent);
+  background:var(--btn-sec-bg);
+  box-shadow:var(--btn-shadow);
+}
+.mon-meta-ico { font-size:1.15rem; flex:0 0 auto; }
+.mon-meta-txt { display:flex; flex-direction:column; min-width:0; }
+.mon-meta-lbl { font-size:.69rem; font-weight:700; text-transform:uppercase; letter-spacing:.03em; color:var(--win-muted); }
+.mon-meta-val { font-size:.9rem; font-weight:800; color:var(--win-text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+
+/* Hardware LED Status Panel for Services */
+.mon-svc-summary {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  flex-wrap:wrap;
+}
+.mon-led-badge {
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  padding:3px 9px;
+  border-radius:999px;
+  font-size:.73rem;
+  font-weight:700;
+  background:var(--win-layer);
+  border:1px solid var(--win-border-strong);
+  color:var(--win-text);
+}
+.mon-svc-group-title {
+  font-size:.72rem;
+  font-weight:800;
+  text-transform:uppercase;
+  letter-spacing:.05em;
+  color:var(--win-muted);
+  margin:12px 0 7px;
+}
+.mon-svc-group-title:first-child { margin-top:2px; }
+.mon-svc-grid {
+  display:grid;
+  grid-template-columns:repeat(auto-fill, minmax(225px, 1fr));
+  gap:9px;
+}
+.mon-svc-item {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  padding:9px 12px;
+  border-radius:10px;
+  background:var(--win-layer);
+  border:1px solid var(--win-border-strong);
+  transition:border-color .14s, background .14s;
+}
+.mon-svc-item.st-ok { border-left:3px solid #22c55e; }
+.mon-svc-item.st-err { border-left:3px solid #ef4444; }
+.mon-svc-item.st-warn { border-left:3px solid #f59e0b; }
+.mon-svc-left {
+  display:flex;
+  align-items:center;
+  gap:9px;
+  min-width:0;
+}
+.mon-svc-info {
+  display:flex;
+  flex-direction:column;
+  min-width:0;
+}
+.mon-svc-name {
+  font-size:.82rem;
+  font-weight:700;
+  color:var(--win-text);
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.mon-svc-unit {
+  font-size:.69rem;
+  color:var(--win-muted);
+  font-family:ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.mon-svc-state {
+  font-size:.7rem;
+  font-weight:700;
+  padding:2px 7px;
+  border-radius:999px;
+  white-space:nowrap;
+  flex:0 0 auto;
+  border:1px solid transparent;
+}
+.mon-svc-state.ok { background:rgba(34, 197, 94, .16); color:#16a34a; border-color:rgba(34, 197, 94, .42); }
+.mon-svc-state.err { background:rgba(239, 68, 68, .16); color:#dc2626; border-color:rgba(239, 68, 68, .42); }
+.mon-svc-state.warn { background:rgba(245, 158, 11, .18); color:#d97706; border-color:rgba(245, 158, 11, .45); }
+body:not(.theme-light) .mon-svc-state.ok { color:#4ade80; }
+body:not(.theme-light) .mon-svc-state.err { color:#f87171; }
+body:not(.theme-light) .mon-svc-state.warn { color:#fbbf24; }
+
+/* 3D Glowing Hardware LED */
+.mon-led {
+  width:13px;
+  height:13px;
+  border-radius:50%;
+  flex:0 0 auto;
+  position:relative;
+  display:inline-block;
+  border:1px solid rgba(0, 0, 0, .35);
+}
+.mon-led::after {
+  content:'';
+  position:absolute;
+  top:2px;
+  left:3px;
+  width:4px;
+  height:3px;
+  border-radius:50%;
+  background:rgba(255, 255, 255, .78);
+}
+.mon-led.sm { width:10px; height:10px; }
+.mon-led.sm::after { top:1.5px; left:2px; width:3px; height:2px; }
+.mon-led.ok {
+  background:radial-gradient(circle at 35% 35%, #86efac 0%, #22c55e 52%, #15803d 100%);
+  box-shadow:0 0 8px rgba(34, 197, 94, .82), 0 0 15px rgba(34, 197, 94, .35);
+  animation:monLedPulseOk 2.8s ease-in-out infinite;
+}
+.mon-led.err {
+  background:radial-gradient(circle at 35% 35%, #fca5a5 0%, #ef4444 52%, #b91c1c 100%);
+  box-shadow:0 0 9px rgba(239, 68, 68, .88), 0 0 16px rgba(239, 68, 68, .40);
+}
+.mon-led.warn {
+  background:radial-gradient(circle at 35% 35%, #fde68a 0%, #f59e0b 52%, #b45309 100%);
+  box-shadow:0 0 8px rgba(245, 158, 11, .84), 0 0 15px rgba(245, 158, 11, .35);
+}
+@keyframes monLedPulseOk {
+  0%, 100% { box-shadow:0 0 7px rgba(34, 197, 94, .75), 0 0 13px rgba(34, 197, 94, .30); }
+  50% { box-shadow:0 0 11px rgba(34, 197, 94, .95), 0 0 19px rgba(34, 197, 94, .48); }
+}
+
 
 
