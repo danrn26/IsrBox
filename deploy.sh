@@ -11,6 +11,7 @@ sudo cp -r web/* /opt/samba-manager/web/
 [[ -d clients ]] && sudo mkdir -p /opt/samba-manager/clients && sudo cp -r clients/* /opt/samba-manager/clients/ && sudo chown -R root:www-data /opt/samba-manager/clients
 sudo chown -R www-data:www-data /opt/samba-manager/web
 sudo chmod 750 /opt/samba-manager/bin/*.py
+[[ -f /opt/samba-manager/bin/firefox_portal.py ]] && sudo chmod 755 /opt/samba-manager/bin/firefox_portal.py
 sudo chmod 755 /opt/samba-manager/bin/smb-dfree.sh /opt/samba-manager/bin/samba-manager
 sudo systemctl restart samba-manager-api.service
 

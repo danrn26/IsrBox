@@ -342,6 +342,7 @@ chown -R www-data:www-data "${APP_BASE}/web"
 [[ -d "${APP_BASE}/clients" ]] && chown -R root:www-data "${APP_BASE}/clients" && chmod -R u=rwX,go=rX "${APP_BASE}/clients"
 chown root:www-data "${APP_BASE}/tmp"
 chmod 750 "${APP_BASE}/bin/"*.py
+[[ -f "${APP_BASE}/bin/firefox_portal.py" ]] && chmod 755 "${APP_BASE}/bin/firefox_portal.py"
 for shf in smb-dfree.sh samba-manager publish-release.sh; do
   [[ -f "${APP_BASE}/bin/${shf}" ]] && chmod 755 "${APP_BASE}/bin/${shf}"
 done

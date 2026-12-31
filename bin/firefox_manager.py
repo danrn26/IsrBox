@@ -940,11 +940,17 @@ def _cleanup_user_session_unlocked(username):
             except Exception:
                 pass
         seen_pids = set()
-        for key in ("wm_pid", "vnc_pid", "xvfb_pid"):
+        for key in ("portal_pid", "dbus_pid", "wm_pid", "vnc_pid", "xvfb_pid"):
             p = sess.get(key)
             if p and p not in seen_pids:
                 seen_pids.add(p)
                 _kill_pid(p, wait_sec=1.0)
+        dbus_sock = os.path.join(PROFILE_BASE_DIR, username, "dbus.sock")
+        try:
+            if os.path.lexists(dbus_sock):
+                os.unlink(dbus_sock)
+        except OSError:
+            pass
         prof_dir = os.path.join(PROFILE_BASE_DIR, username, "profile")
         if shutil.which("pkill"):
             try:
@@ -994,12 +1000,15 @@ def _prepare_user_env(username, lang, data_dir):
 
     user_root = os.path.join(PROFILE_BASE_DIR, username)
     prof_dir = os.path.join(user_root, "profile")
-    cfg_dir = os.path.join(user_root, ".config", "openbox")
+    cfg_root = os.path.join(user_root, ".config")
+    cfg_dir = os.path.join(cfg_root, "openbox")
+    gtk3_dir = os.path.join(cfg_root, "gtk-3.0")
     cache_dir = os.path.join(user_root, ".cache")
-    downloads_dir = os.path.join(data_dir, "users", username, "Downloads")
+    user_home = os.path.join(data_dir, "users", username)
+    downloads_dir = os.path.join(user_home, "Downloads")
 
     os.makedirs(PROFILE_BASE_DIR, mode=0o755, exist_ok=True)
-    for d in (user_root, prof_dir, os.path.join(user_root, ".config"), cfg_dir, cache_dir):
+    for d in (user_root, prof_dir, cfg_root, cfg_dir, gtk3_dir, cache_dir):
         os.makedirs(d, exist_ok=True)
         os.chown(d, uid, smb_gid)
         os.chmod(d, 0o700)
@@ -1023,14 +1032,52 @@ def _prepare_user_env(username, lang, data_dir):
         except OSError:
             pass
 
-    if not os.path.islink(downloads_dir):
-        os.makedirs(downloads_dir, exist_ok=True)
-        try:
-            if not os.path.islink(downloads_dir):
-                os.chown(downloads_dir, uid, smb_gid)
-                os.chmod(downloads_dir, 0o770)
-        except OSError:
-            pass
+    for target_d in (user_home, downloads_dir):
+        if not os.path.islink(target_d):
+            os.makedirs(target_d, exist_ok=True)
+            try:
+                if not os.path.islink(target_d):
+                    os.chown(target_d, uid, smb_gid)
+                    os.chmod(target_d, 0o770)
+            except OSError:
+                pass
+
+    # Link <user_root>/Downloads -> /data/users/<username>/Downloads so policies.json "${home}/Downloads"
+    # always lands directly in the user's Samba Downloads folder without polluting Home with .mozilla
+    dl_link = os.path.join(user_root, "Downloads")
+    try:
+        if os.path.islink(dl_link):
+            if os.readlink(dl_link) != downloads_dir:
+                os.unlink(dl_link)
+                os.symlink(downloads_dir, dl_link)
+        elif not os.path.exists(dl_link):
+            os.symlink(downloads_dir, dl_link)
+    except OSError:
+        pass
+
+    # XDG & GTK3 fallback configuration (used if jailed portal cannot start)
+    from urllib.parse import quote as _url_quote
+    _safe_write_owned(
+        os.path.join(cfg_root, "user-dirs.dirs"),
+        f'XDG_DESKTOP_DIR="{user_home}"\n'
+        f'XDG_DOWNLOAD_DIR="{downloads_dir}"\n'
+        f'XDG_DOCUMENTS_DIR="{user_home}"\n'
+        f'XDG_PICTURES_DIR="{user_home}"\n'
+        f'XDG_MUSIC_DIR="{user_home}"\n'
+        f'XDG_VIDEOS_DIR="{user_home}"\n',
+        uid, smb_gid, 0o600,
+    )
+    _safe_write_owned(
+        os.path.join(gtk3_dir, "settings.ini"),
+        "[Settings]\ngtk-recent-files-enabled=0\ngtk-recent-files-max-age=0\n",
+        uid, smb_gid, 0o600,
+    )
+    _safe_write_owned(
+        os.path.join(gtk3_dir, "bookmarks"),
+        f"file://{_url_quote(user_home, safe='/')} Home\n"
+        f"file://{_url_quote(downloads_dir, safe='/')} Downloads\n",
+        uid, smb_gid, 0o600,
+    )
 
     rc_path = os.path.join(cfg_dir, "rc.xml")
     _safe_write_owned(rc_path, OPENBOX_RC_XML, uid, smb_gid, 0o600)
@@ -1052,10 +1099,18 @@ def _prepare_user_env(username, lang, data_dir):
 
     user_js_path = os.path.join(prof_dir, "user.js")
     dl_escaped = json.dumps(dl_target)
+    home_escaped = json.dumps(user_home)
     user_js = f"""// Managed by IsrBox Firefox Manager
 user_pref("browser.download.folderList", 2);
 user_pref("browser.download.dir", {dl_escaped});
+user_pref("browser.download.lastDir", {dl_escaped});
 user_pref("browser.download.useDownloadDir", true);
+user_pref("browser.download.always_ask_before_handling_new_types", false);
+user_pref("browser.open.lastDir", {home_escaped});
+user_pref("browser.upload.lastDir", {home_escaped});
+user_pref("widget.use-xdg-desktop-portal.file-picker", 0);
+user_pref("widget.use-xdg-desktop-portal.mime-handler", 0);
+user_pref("widget.use-xdg-desktop-portal.settings", 0);
 user_pref("browser.shell.checkDefaultBrowser", false);
 user_pref("browser.tabs.warnOnClose", false);
 user_pref("browser.startup.homepage_override.mstone", "ignore");
@@ -1081,6 +1136,7 @@ user_pref("browser.tabs.inTitlebar", 0);
         "gid": gid,
         "smb_gid": smb_gid,
         "user_root": user_root,
+        "user_home": user_home,
         "prof_dir": prof_dir,
         "rc_path": rc_path,
         "cache_dir": cache_dir,
@@ -1380,6 +1436,136 @@ def _build_cgroup_firefox_cmd(username, env_info, limits, ff_cmd):
     return unit, cmd
 
 
+_PORTAL_DEPS_ATTEMPTED = False
+
+
+def _ensure_portal_deps():
+    """Verify dbus-daemon + python3-gi + GTK3 GIR are available; install once if missing."""
+    global _PORTAL_DEPS_ATTEMPTED
+    dbus_bin = shutil.which("dbus-daemon")
+    py_bin = "/usr/bin/python3" if os.path.isfile("/usr/bin/python3") else (shutil.which("python3") or "python3")
+
+    def _has_gi_gtk():
+        try:
+            r = subprocess.run(
+                [py_bin, "-c", "import gi; gi.require_version('Gtk','3.0'); from gi.repository import Gio, Gtk"],
+                capture_output=True, timeout=6,
+            )
+            return r.returncode == 0
+        except Exception:
+            return False
+
+    if dbus_bin and _has_gi_gtk():
+        return True
+    if _PORTAL_DEPS_ATTEMPTED:
+        return False
+    _PORTAL_DEPS_ATTEMPTED = True
+    try:
+        env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+        subprocess.run(
+            ["apt-get", "-o", "DPkg::Lock::Timeout=30", "install", "-y", "-qq", "dbus", "python3-gi", "gir1.2-gtk-3.0"],
+            env=env, capture_output=True, text=True, timeout=90,
+        )
+    except Exception:
+        return False
+    return bool(shutil.which("dbus-daemon")) and _has_gi_gtk()
+
+
+def _start_jailed_portal(env_info, base_env, preexec):
+    """Start a private per-session dbus-daemon and IsrBox Home-only FileChooser portal.
+    Returns (dbus_proc, portal_proc, dbus_addr) or (None, None, None) on fallback.
+    """
+    portal_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "firefox_portal.py")
+    if not os.path.isfile(portal_script) or not _ensure_portal_deps():
+        return None, None, None
+    try:
+        os.chmod(portal_script, 0o755)
+    except OSError:
+        pass
+
+    dbus_bin = shutil.which("dbus-daemon")
+    py_bin = "/usr/bin/python3" if os.path.isfile("/usr/bin/python3") else (shutil.which("python3") or "python3")
+    dbus_sock = os.path.join(env_info["user_root"], "dbus.sock")
+    try:
+        if os.path.lexists(dbus_sock):
+            os.unlink(dbus_sock)
+    except OSError:
+        pass
+    dbus_addr = f"unix:path={dbus_sock}"
+    dbus_proc = None
+    portal_proc = None
+    try:
+        dbus_proc = subprocess.Popen(
+            [dbus_bin, "--session", "--nofork", f"--address={dbus_addr}"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=base_env,
+            preexec_fn=preexec,
+        )
+        deadline = time.time() + 2.5
+        while time.time() < deadline:
+            if os.path.exists(dbus_sock):
+                break
+            if dbus_proc.poll() is not None:
+                raise RuntimeError("dbus-daemon exited early")
+            time.sleep(0.05)
+        if not os.path.exists(dbus_sock):
+            raise RuntimeError("dbus-daemon socket timeout")
+
+        portal_env = dict(
+            base_env,
+            DBUS_SESSION_BUS_ADDRESS=dbus_addr,
+            ISRBOX_HOME_ROOT=env_info["user_home"],
+            ISRBOX_DOWNLOADS_DIR=env_info["downloads_dir"],
+        )
+        portal_log_path = os.path.join(env_info["user_root"], "portal.log")
+        portal_err = open(portal_log_path, "wb")
+        os.chown(portal_log_path, env_info["uid"], env_info["gid"])
+        os.chmod(portal_log_path, 0o600)
+        portal_proc = subprocess.Popen(
+            [py_bin, portal_script],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=portal_err,
+            env=portal_env,
+            preexec_fn=preexec,
+        )
+        portal_err.close()
+
+        import select
+        ready = False
+        p_deadline = time.time() + 3.5
+        while time.time() < p_deadline:
+            if portal_proc.poll() is not None:
+                break
+            rlist, _, _ = select.select([portal_proc.stdout], [], [], 0.15)
+            if rlist:
+                line = portal_proc.stdout.readline()
+                if b"PORTAL_READY" in line:
+                    ready = True
+                    break
+        try:
+            portal_proc.stdout.close()
+        except Exception:
+            pass
+
+        if ready and portal_proc.poll() is None:
+            return dbus_proc, portal_proc, dbus_addr
+    except Exception:
+        pass
+
+    for p in (portal_proc, dbus_proc):
+        if p and p.pid:
+            _kill_pid(p.pid, wait_sec=0.8)
+    try:
+        if os.path.lexists(dbus_sock):
+            os.unlink(dbus_sock)
+    except OSError:
+        pass
+    return None, None, None
+
+
 def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data"):
     u = _validate_user(username)
     w = max(640, min(2560, int(width or 1280)))
@@ -1516,9 +1702,13 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
         groups = list({env_info["gid"], env_info["smb_gid"]})
         preexec = _drop_privs_fn(env_info["uid"], env_info["gid"], groups)
 
-        xvfb_proc = wm_proc = ff_proc = vnc_proc = None
+        xvfb_proc = wm_proc = ff_proc = vnc_proc = dbus_proc = portal_proc = None
         cgroup_unit = None
         try:
+            try:
+                apply_firefox_policies(limits)
+            except Exception:
+                pass
             sock_x = f"/tmp/.X11-unix/X{disp}"
             if use_tiger:
                 vnc_log = open(vnc_log_path, "ab")
@@ -1985,6 +2175,7 @@ def firefox_install():
         # Base X11 / VNC / noVNC packages
         base_pkgs = [
             "xvfb", "openbox", "x11vnc", "novnc", "python3-websockify",
+            "dbus", "python3-gi", "gir1.2-gtk-3.0",
             "xclip", "x11-xserver-utils", "fonts-dejavu-core", "fonts-liberation",
             "ca-certificates", "curl", "gnupg", "unattended-upgrades",
         ]

@@ -240,6 +240,7 @@ msg "=== [5/7] Configuration des paramètres locaux dans ${BIN_DIR} ===" \
     "=== [5/7] Applying local parameters in ${BIN_DIR} ==="
 DETECTED_EP="${WG_ENDPOINT:-$(hostname -I | awk '{print $1}')}"
 chmod 750 "${BIN_DIR}/"*.py
+[[ -f "${BIN_DIR}/firefox_portal.py" ]] && chmod 755 "${BIN_DIR}/firefox_portal.py"
 chmod 755 "${BIN_DIR}/smb-dfree.sh" 2>/dev/null || true
 
 cat << EOF_WRAP > "${BIN_DIR}/samba-manager"
