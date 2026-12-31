@@ -33,6 +33,7 @@ MUTATING_CMDS = {
     "--api-webdav-set",
     "--api-office-install", "--api-office-set", "--api-office-create",
     "--api-store-admin-save", "--api-store-admin-bulk", "--api-store-user-toggle",
+    "--api-ai-admin-install", "--api-ai-admin-start", "--api-ai-admin-stop", "--api-ai-admin-save", "--api-ai-admin-delete-model",
 }
 
 MUTATE_LOCK = threading.Lock()

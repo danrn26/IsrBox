@@ -705,7 +705,7 @@ if ($sub === 'add_user') {
     $okMsg = 'Certificat HTTPS signé par la CA Locale IsrBox — téléchargez IsrBox-Local-CA.crt pour supprimer l\'avertissement.';
 } elseif ($sub === 'install_module') {
     $mod = strtolower(trim((string)($_POST['module'] ?? '')));
-    if (!in_array($mod, ['firefox', 'calibre', 'office'], true)) {
+    if (!in_array($mod, ['firefox', 'calibre', 'office', 'ai'], true)) {
         $msg = 'Invalid optional module name.';
     } else {
         set_time_limit(660);
@@ -714,6 +714,7 @@ if ($sub === 'add_user') {
             'firefox' => 'Firefox + TigerVNC/noVNC installed / installé.',
             'calibre' => 'Calibre (EPUB ↔ DOCX/MOBI) installed / installé.',
             'office' => 'IsrBox Office (Collabora Online) installed / installé.',
+            'ai' => 'IsrBox AI (Ollama local) installed / installé.',
         ];
         $okMsg = $labels[$mod] ?? 'Module installed.';
     }
@@ -829,7 +830,7 @@ if ($sub === 'add_user') {
 } elseif ($sub === 'store_admin_install') {
     $mod = strtolower(trim((string)($_POST['module'] ?? '')));
     $appId = strtolower(trim((string)($_POST['app_id'] ?? '')));
-    if (!in_array($mod, ['firefox', 'calibre', 'office'], true)) {
+    if (!in_array($mod, ['firefox', 'calibre', 'office', 'ai'], true)) {
         $msg = 'Invalid optional module name.';
     } else {
         set_time_limit(660);
@@ -841,8 +842,75 @@ if ($sub === 'add_user') {
             'firefox' => 'Firefox installé et activé dans l\'App Store.',
             'calibre' => 'Calibre (EPUB) installé et activé dans l\'App Store.',
             'office' => 'IsrBox Office installé et activé dans l\'App Store.',
+            'ai' => 'IsrBox AI (Ollama local) installé et activé ! Téléchargement du modèle recommandé lancé en arrière-plan.',
         ];
         $okMsg = $labels[$mod] ?? 'Module installed.';
+    }
+} elseif ($sub === 'ai_install') {
+    set_time_limit(660);
+    [$rc, $msg] = call_mgr(['--api-ai-admin-install'], 660);
+    $okMsg = 'Ollama installé et démarré sur 127.0.0.1:11434 ! Téléchargement du modèle recommandé en cours…';
+} elseif ($sub === 'ai_start') {
+    [$rc, $msg] = call_mgr(['--api-ai-admin-start'], 45);
+    $okMsg = 'Service IA Locale (Ollama) démarré.';
+} elseif ($sub === 'ai_stop') {
+    [$rc, $msg] = call_mgr(['--api-ai-admin-stop'], 30);
+    $okMsg = 'Service IA Locale (Ollama) arrêté.';
+} elseif ($sub === 'ai_save') {
+    $patch = [];
+    if (array_key_exists('enabled', $_POST)) {
+        $patch['enabled'] = in_array(strtolower(trim((string)$_POST['enabled'])), ['1', 'true', 'yes', 'on'], true);
+    }
+    if (array_key_exists('mode', $_POST)) {
+        $patch['mode'] = strtolower(trim((string)$_POST['mode'])) === 'remote' ? 'remote' : 'local';
+    }
+    if (array_key_exists('remote_url', $_POST)) {
+        $patch['remote_url'] = trim((string)$_POST['remote_url']);
+    }
+    if (array_key_exists('default_model', $_POST)) {
+        $patch['default_model'] = trim((string)$_POST['default_model']);
+    }
+    if (array_key_exists('cpu_threads', $_POST)) {
+        $patch['cpu_threads'] = (int)$_POST['cpu_threads'];
+    }
+    if (array_key_exists('max_tokens', $_POST)) {
+        $patch['max_tokens'] = (int)$_POST['max_tokens'];
+    }
+    if (array_key_exists('context_chars', $_POST)) {
+        $patch['context_chars'] = (int)$_POST['context_chars'];
+    }
+    if (array_key_exists('temperature', $_POST)) {
+        $patch['temperature'] = (float)$_POST['temperature'];
+    }
+    if (array_key_exists('system_prompt', $_POST)) {
+        $patch['system_prompt'] = trim((string)$_POST['system_prompt']);
+    }
+    [$rc, $msg] = call_mgr(['--api-ai-admin-save', json_encode($patch, JSON_UNESCAPED_UNICODE)], 20);
+    $okMsg = 'Configuration IA Locale enregistrée.';
+} elseif ($sub === 'ai_pull') {
+    $model = trim((string)($_POST['model'] ?? ''));
+    if ($model === '' || !preg_match('/^[a-zA-Z0-9][a-zA-Z0-9._:\/-]{1,79}$/', $model)) {
+        $msg = 'Invalid model name.';
+    } else {
+        [$rc, $msg] = call_mgr(['--api-ai-admin-pull', $model], 30);
+        $okMsg = "Téléchargement du modèle « {$model} » lancé en arrière-plan.";
+    }
+} elseif ($sub === 'ai_pull_status') {
+    $refreshStatus = false;
+    [$rc, $out] = call_mgr(['--api-ai-admin-pull-status'], 15);
+    if ($rc !== 0) {
+        api_json(['ok' => false, 'error' => $out]);
+    }
+    $dec = json_decode($out, true) ?: [];
+    $dec['ok'] = true;
+    api_json($dec);
+} elseif ($sub === 'ai_delete_model') {
+    $model = trim((string)($_POST['model'] ?? ''));
+    if ($model === '' || !preg_match('/^[a-zA-Z0-9][a-zA-Z0-9._:\/-]{1,79}$/', $model)) {
+        $msg = 'Invalid model name.';
+    } else {
+        [$rc, $msg] = call_mgr(['--api-ai-admin-delete-model', $model], 30);
+        $okMsg = "Modèle « {$model} » supprimé.";
     }
 }
 

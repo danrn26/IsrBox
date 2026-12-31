@@ -324,6 +324,42 @@ const WIN_TUTORIALS = {
       tip: 'Tu selección de apps se guarda en el servidor y te acompaña en todos tus dispositivos.'
     }
   },
+  ai: {
+    icon: '✨',
+    fr: {
+      title: 'IsrBox AI (IA Locale)',
+      desc: 'Assistant IA 100 % privé exécuté localement sur votre serveur IsrBox (compatible sans carte graphique).',
+      steps: [
+        'Choisissez un mode (Assistant, Résumer, Rédiger, Traduire, Code) et discutez en direct.',
+        'Cliquez sur 📎 pour joindre un PDF, DOCX, EPUB, XLSX ou fichier texte de vos dossiers IsrBox.',
+        'Retrouvez vos conversations enregistrées à gauche et exportez toute réponse vers vos fichiers ou le Bloc-notes.',
+        'Utilisez aussi les boutons « ✨ IA » intégrés dans le Bloc-notes Pro, la Messagerie et le clic droit de l\'Explorateur.'
+      ],
+      tip: 'Aucune donnée ne sort de votre serveur. L\'administrateur gère les modèles dans Administration → IA Locale.'
+    },
+    en: {
+      title: 'IsrBox AI (Local AI)',
+      desc: '100% private AI assistant running locally on your IsrBox server (CPU-only ready).',
+      steps: [
+        'Pick a mode (Assistant, Summarize, Write, Translate, Code) and chat with live streaming.',
+        'Click 📎 to attach a PDF, DOCX, EPUB, XLSX or text file from your IsrBox folders.',
+        'Resume past conversations on the left and save any reply straight to your files or Notepad.',
+        'Also use the built-in "✨ AI" buttons inside Notepad Pro, Mail and File Explorer right-click.'
+      ],
+      tip: 'Zero data leaves your server. Admins manage models in Administration → Local AI.'
+    },
+    es: {
+      title: 'IsrBox AI (IA Local)',
+      desc: 'Asistente IA 100 % privado ejecutado localmente en tu servidor IsrBox (compatible sin GPU).',
+      steps: [
+        'Elige un modo (Asistente, Resumir, Redactar, Traducir, Código) y chatea en vivo.',
+        'Pulsa 📎 para adjuntar un PDF, DOCX, EPUB, XLSX o texto desde tus carpetas IsrBox.',
+        'Consulta tu historial a la izquierda y guarda cualquier respuesta en tus archivos.',
+        'Usa también los botones «✨ IA» integrados en Bloc de notas Pro, Correo y el Explorador.'
+      ],
+      tip: 'Ningún dato sale de tu servidor. El administrador gestiona los modelos en Administración → IA Local.'
+    }
+  },
   admin: {
     icon: '🛡️',
     fr: {
@@ -4474,6 +4510,12 @@ function showItemContextMenu(x, y, meta) {
   if (ctxPhoto) ctxPhoto.style.display = (selList.length === 1 && !selList[0].is_dir && isImageFile(selList[0].name)) ? 'flex' : 'none';
   const ctxPdf = document.getElementById('ctx-pdf');
   if (ctxPdf) ctxPdf.style.display = (selList.length === 1 && !selList[0].is_dir && /\.pdf$/i.test(selList[0].name)) ? 'flex' : 'none';
+  const ctxAi = document.getElementById('ctx-ai');
+  if (ctxAi) {
+    const aiExtRe = /\.(pdf|docx|odt|xlsx|epub|txt|md|markdown|csv|tsv|json|xml|yml|yaml|log|py|php|js|ts|html|htm|css|sql|sh|conf|ini|cfg)$/i;
+    const aiOk = (typeof window.isAppAllowedForUser !== 'function' || window.isAppAllowedForUser('ai'));
+    ctxAi.style.display = (aiOk && selList.length === 1 && !selList[0].is_dir && aiExtRe.test(selList[0].name)) ? 'flex' : 'none';
+  }
   const isSingleArc = selList.length === 1 && !selList[0].is_dir && window.isArchiveFile && window.isArchiveFile(selList[0].name);
   const ctxArcOpen = document.getElementById('ctx-archive-open');
   if (ctxArcOpen) ctxArcOpen.style.display = isSingleArc ? 'flex' : 'none';
@@ -4514,6 +4556,19 @@ function hideContextMenus() {
   if (m3) m3.style.display = 'none';
 }
 document.addEventListener('click', (e) => { if (!e.target.closest('.ctx-menu')) hideContextMenus(); });
+
+function triggerAiAnalyzeSelected() {
+  const meta = getActiveExplorerMeta();
+  if (!meta) return;
+  const selList = getWindowSelectedList(meta);
+  if (selList.length !== 1 || selList[0].is_dir) return;
+  const curShare = meta.explorerState.data.current_share || 'home';
+  hideContextMenus();
+  if (typeof openAiWindow === 'function') {
+    openAiWindow({ share: curShare, rel: selList[0].rel, name: selList[0].name, mode: 'summarize', autoSend: true });
+  }
+}
+window.triggerAiAnalyzeSelected = triggerAiAnalyzeSelected;
 
 function triggerEditPhotoSelected() {
   const meta = getActiveExplorerMeta();

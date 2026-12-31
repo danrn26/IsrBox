@@ -126,6 +126,7 @@
             <button type="button" class="cmd-btn np-find-toggle" title="${npT('Find & Replace (Ctrl+F)', 'Rechercher & Remplacer (Ctrl+F)')}">🔍</button>
             <button type="button" class="cmd-btn np-goto" title="${npT('Go to line (Ctrl+G)', 'Aller à la ligne (Ctrl+G)')}">#</button>
             <button type="button" class="cmd-btn np-speak" title="${npT('Read aloud (TTS)', 'Lecture à voix haute')}">🔊</button>
+            <button type="button" class="cmd-btn np-ai-btn" title="${npT('IsrBox AI Assistant (Fix, Summarize, Translate, Code)', 'Assistant IsrBox AI (Corriger, Résumer, Traduire, Code)')}">✨ IA</button>
             <button type="button" class="cmd-btn np-focus-btn" title="${npT('Focus / Zen Mode', 'Mode Focus / Zen')}">🧘</button>
             <div class="cmd-sep"></div>
             <button type="button" class="cmd-btn np-mode-btn" data-m="text" title="${npT('Plain Text / Code mode', 'Mode Texte / Code')}">📝 ${npT('Code', 'Code')}</button>
@@ -924,6 +925,44 @@
       speakBtn.textContent = '⏹️';
       window.speechSynthesis.speak(u);
     };
+
+    const npAiBtn = b.querySelector('.np-ai-btn');
+    if (npAiBtn) {
+      npAiBtn.onclick = () => {
+        if (typeof window.openAiAssistModal !== 'function') return;
+        const tab = getActiveTab();
+        const isRich = !!(tab && tab.mode === 'rich');
+        let selStart = 0, selEnd = 0, hasSel = false, srcText = '';
+        if (isRich) {
+          srcText = (richEl.innerText || '').trim();
+        } else {
+          selStart = plainEl.selectionStart || 0;
+          selEnd = plainEl.selectionEnd || 0;
+          hasSel = selEnd > selStart;
+          srcText = hasSel ? plainEl.value.slice(selStart, selEnd) : plainEl.value;
+        }
+        window.openAiAssistModal({
+          title: '✨ IsrBox AI — ' + (tab?.name || npT('Notepad', 'Bloc-notes')),
+          sourceText: srcText,
+          defaultTask: 'improve',
+          applyLabel: hasSel
+            ? npT('Replace selection', 'Remplacer la sélection')
+            : npT('Apply to document', 'Appliquer au document'),
+          onApply: (aiText) => {
+            if (isRich) {
+              richEl.innerText = aiText;
+              richEl.dispatchEvent(new Event('input', { bubbles: true }));
+            } else if (hasSel) {
+              plainEl.value = plainEl.value.slice(0, selStart) + aiText + plainEl.value.slice(selEnd);
+              plainEl.dispatchEvent(new Event('input', { bubbles: true }));
+            } else {
+              plainEl.value = aiText;
+              plainEl.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+          }
+        });
+      };
+    }
 
     // Find & Replace bindings
     b.querySelector('.np-find-toggle').onclick = () => {

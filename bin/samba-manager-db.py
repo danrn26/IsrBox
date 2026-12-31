@@ -151,7 +151,7 @@ def api_do_update(conn):
         "pdf_manager.py", "security_manager.py", "mail_helper.py", "epub_helper.py",
         "webdav_manager.py", "webdav_server.py", "office_manager.py", "office_wopi_server.py",
         "quickconnect_manager.py", "archive_manager.py", "photos_manager.py", "network_manager.py",
-        "app_store_manager.py",
+        "app_store_manager.py", "ai_manager.py",
     ):
         fp = os.path.join(BIN_DIR, pyf)
         if os.path.isfile(fp):
@@ -3131,11 +3131,24 @@ def api_status(conn):
         "security": (sec_ov := _get_security_admin_overview(conn, [u["name"] for u in users])),
         "webdav": _get_webdav_admin_overview(conn),
         "office": (off_ov := _get_office_admin_overview()),
+        "ai": (ai_ov := _get_ai_admin_overview(conn)),
         "network": _get_network_mode_info(conn, st, sec_ov),
-        "optional_modules": (opt_mods := _get_optional_modules_status(ff_ov, off_ov)),
+        "optional_modules": (opt_mods := _get_optional_modules_status(ff_ov, off_ov, ai_ov)),
         "app_store": _get_store_admin_overview(conn, opt_mods),
         "quickconnect": _get_qc_admin_overview(),
     }
+
+def _get_ai_mod():
+    if BIN_DIR not in sys.path:
+        sys.path.insert(0, BIN_DIR)
+    import ai_manager as aim
+    return aim
+
+def _get_ai_admin_overview(conn):
+    try:
+        return _get_ai_mod().get_ai_admin_status(conn)
+    except Exception:
+        return {"installed": False, "service_active": False, "reachable": False, "ready": False, "models": [], "catalog": [], "config": {}, "hardware": {}, "pull": {"running": False}}
 
 def _get_store_mod():
     if BIN_DIR not in sys.path:
@@ -3247,10 +3260,12 @@ def _get_network_mode_info(conn, st=None, sec_ov=None):
         "local_ca": nm.get_local_ca_info(),
     }
 
-def _get_optional_modules_status(ff_ov=None, off_ov=None):
+def _get_optional_modules_status(ff_ov=None, off_ov=None, ai_ov=None):
     ff_installed = bool((ff_ov or {}).get("installed"))
     calibre_bin = shutil.which("ebook-convert") or ""
     off = off_ov if isinstance(off_ov, dict) else _get_office_admin_overview()
+    ai_st = ai_ov if isinstance(ai_ov, dict) else {}
+    ai_installed = bool(ai_st.get("installed")) or bool(shutil.which("ollama") or os.path.isfile("/usr/local/bin/ollama"))
     return {
         "firefox": {
             "installed": ff_installed,
@@ -3264,6 +3279,11 @@ def _get_optional_modules_status(ff_ov=None, off_ov=None):
             "installed": bool(off.get("installed")),
             "enabled": bool(off.get("enabled")),
             "ready": bool(off.get("ready")),
+        },
+        "ai": {
+            "installed": ai_installed,
+            "enabled": bool((ai_st.get("config") or {}).get("enabled", False)),
+            "ready": bool(ai_st.get("ready", False)),
         },
     }
 
@@ -3318,6 +3338,15 @@ def _install_optional_module(conn, module_name):
         st = om.install_collabora_code()
         log_audit(conn, "MODULE_INSTALL", "office", "Installed & enabled Collabora Online (CODE)")
         return {"ok": True, "module": "office", "installed": bool(st.get("installed")), **st}
+    elif mod == "ai":
+        aim = _get_ai_mod()
+        st = aim.install_ollama(conn, auto_pull_recommended=True)
+        try:
+            _get_store_mod().update_single_app_policy(conn, "ai", {"enabled": True})
+        except Exception:
+            pass
+        log_audit(conn, "MODULE_INSTALL", "ai", "Installed & enabled Local AI (Ollama)")
+        return {"ok": True, "module": "ai", "installed": bool(st.get("installed")), **st}
     raise ValueError(f"Unknown optional module: {module_name}")
 
 def _apply_network_payload(conn, raw_payload):
@@ -3902,6 +3931,154 @@ def dispatch_command(argv, conn):
             log_audit(conn, "STORE_BULK", preset, f"Applied App Store preset '{preset}'")
             return json.dumps({"ok": True, **asm.get_admin_store_overview(conn)})
         raise RuntimeError(f"Unknown store command: {cmd}")
+    elif cmd.startswith("--api-ai-"):
+        aim = _get_ai_mod()
+        asm = _get_store_mod()
+        if cmd == "--api-ai-status":
+            u = argv[2] if len(argv) > 2 else ""
+            is_adm_u = u in get_admin_users(conn)
+            u_store = asm.get_user_store_state(conn, u, is_admin=is_adm_u)
+            allowed = "ai" in set(u_store.get("allowed_ids") or [])
+            st_ai = aim.get_ai_admin_status(conn)
+            convs = aim.list_conversations(conn, u) if (allowed and u) else []
+            return json.dumps({
+                "ok": True,
+                "allowed": allowed,
+                "installed": st_ai["installed"],
+                "reachable": st_ai["reachable"],
+                "ready": bool(allowed and st_ai["ready"]),
+                "enabled": bool(st_ai["config"].get("enabled")),
+                "active_model": st_ai["active_model"],
+                "models": [m["name"] for m in st_ai["models"]],
+                "hardware": st_ai["hardware"],
+                "pull": st_ai["pull"],
+                "conversations": convs,
+            })
+        elif cmd == "--api-ai-conv-get":
+            u = argv[2] if len(argv) > 2 else ""
+            cid = argv[3] if len(argv) > 3 else ""
+            c = aim.get_conversation(conn, u, cid)
+            if not c:
+                raise RuntimeError("Conversation not found.")
+            return json.dumps({"ok": True, "conversation": c})
+        elif cmd == "--api-ai-conv-del":
+            u = argv[2] if len(argv) > 2 else ""
+            cid = argv[3] if len(argv) > 3 else ""
+            aim.delete_conversation(conn, u, cid)
+            return json.dumps({"ok": True, "conversations": aim.list_conversations(conn, u)})
+        elif cmd == "--api-ai-prepare-chat":
+            u = argv[2] if len(argv) > 2 else ""
+            payload = json.loads(argv[3]) if len(argv) > 3 else {}
+            is_adm_u = u in get_admin_users(conn)
+            u_store = asm.get_user_store_state(conn, u, is_admin=is_adm_u)
+            if "ai" not in set(u_store.get("allowed_ids") or []):
+                raise RuntimeError("IsrBox AI is not enabled or authorized for your account.")
+            st_ai = aim.get_ai_admin_status(conn)
+            cfg = st_ai["config"]
+            if not cfg.get("enabled"):
+                raise RuntimeError("IsrBox AI is currently disabled by the administrator.")
+            if not st_ai["reachable"]:
+                raise RuntimeError("Local AI engine (Ollama) is not running. Start it in Administration → Local AI.")
+            model_names = [m["name"] for m in st_ai["models"]]
+            if not model_names:
+                raise RuntimeError("No AI model installed yet. Download a model in Administration → Local AI.")
+            req_model = str(payload.get("model") or "").strip()
+            model = req_model if (req_model and req_model in model_names) else (st_ai["active_model"] or model_names[0])
+
+            attached_text = ""
+            attached_name = ""
+            att_share = str(payload.get("share") or "").strip()
+            att_rel = str(payload.get("rel") or "").strip()
+            if att_share and att_rel:
+                sh_key = normalize_share_key(att_share)
+                info, base_real, target_path = resolve_safe_path(conn, u, sh_key, att_rel)
+                if target_path == base_real or not os.path.isfile(target_path):
+                    raise RuntimeError("Attached file not found.")
+                _assert_user_can_read(u, info["group"], target_path)
+                ext_res = aim.extract_text_from_file(target_path, max_chars=int(cfg.get("context_chars", 12000)))
+                attached_text = ext_res["text"]
+                attached_name = os.path.basename(target_path)
+
+            conv_id = str(payload.get("conv_id") or "").strip()
+            history = []
+            if conv_id:
+                conv = aim.get_conversation(conn, u, conv_id)
+                if conv and isinstance(conv.get("messages"), list):
+                    # Keep last 12 messages as context to stay fast on CPU
+                    for m_it in conv["messages"][-12:]:
+                        if m_it.get("role") in ("user", "assistant") and m_it.get("content"):
+                            history.append({"role": m_it["role"], "content": str(m_it["content"])[:4000]})
+
+            threads = int(cfg.get("cpu_threads") or 0) or int(st_ai["hardware"].get("recommended_threads") or 2)
+            return json.dumps({
+                "ok": True,
+                "endpoint": st_ai["endpoint"],
+                "model": model,
+                "conv_id": conv_id,
+                "system_prompt": cfg.get("system_prompt") or aim.DEFAULT_SYSTEM_PROMPT,
+                "options": {
+                    "num_thread": threads,
+                    "num_predict": int(cfg.get("max_tokens") or 1024),
+                    "temperature": float(cfg.get("temperature") or 0.4),
+                },
+                "history": history,
+                "attached_text": attached_text,
+                "attached_name": attached_name,
+            })
+        elif cmd == "--api-ai-save-turn":
+            u = argv[2] if len(argv) > 2 else ""
+            payload = json.loads(argv[3]) if len(argv) > 3 else {}
+            res = aim.save_conversation_turn(
+                conn,
+                u,
+                payload.get("conv_id", ""),
+                payload.get("model", ""),
+                payload.get("user_text", ""),
+                payload.get("assistant_text", ""),
+                payload.get("attachment_label", ""),
+            )
+            return json.dumps({"ok": True, "conversation": res, "conversations": aim.list_conversations(conn, u)})
+        elif cmd == "--api-ai-admin-status":
+            return json.dumps({"ok": True, **aim.get_ai_admin_status(conn)})
+        elif cmd == "--api-ai-admin-install":
+            st_ai = aim.install_ollama(conn, auto_pull_recommended=True)
+            try:
+                asm.update_single_app_policy(conn, "ai", {"enabled": True})
+            except Exception:
+                pass
+            log_audit(conn, "AI_INSTALL", "ollama", f"Installed local Ollama ({st_ai.get('active_model') or st_ai['hardware'].get('recommended_model')})")
+            return json.dumps({"ok": True, **st_ai})
+        elif cmd == "--api-ai-admin-start":
+            aim.start_ollama_service()
+            log_audit(conn, "AI_START", "ollama", "Started local Ollama service")
+            return json.dumps({"ok": True, **aim.get_ai_admin_status(conn)})
+        elif cmd == "--api-ai-admin-stop":
+            aim.stop_ollama_service()
+            log_audit(conn, "AI_STOP", "ollama", "Stopped local Ollama service")
+            return json.dumps({"ok": True, **aim.get_ai_admin_status(conn)})
+        elif cmd == "--api-ai-admin-save":
+            patch = json.loads(argv[2]) if len(argv) > 2 else {}
+            cfg = aim.save_ai_config(conn, patch)
+            if "enabled" in patch:
+                try:
+                    asm.update_single_app_policy(conn, "ai", {"enabled": bool(cfg["enabled"])})
+                except Exception:
+                    pass
+            log_audit(conn, "AI_CONFIG", cfg.get("mode", "local"), f"enabled={cfg.get('enabled')} model={cfg.get('default_model')}")
+            return json.dumps({"ok": True, **aim.get_ai_admin_status(conn)})
+        elif cmd == "--api-ai-admin-pull":
+            m_name = argv[2] if len(argv) > 2 else ""
+            pst = aim.start_pull_model(conn, m_name)
+            log_audit(conn, "AI_MODEL_PULL", m_name, "Started Ollama model download")
+            return json.dumps({"ok": True, "pull": pst})
+        elif cmd == "--api-ai-admin-pull-status":
+            return json.dumps({"ok": True, "pull": aim.get_pull_state(), **aim.get_ai_admin_status(conn)})
+        elif cmd == "--api-ai-admin-delete-model":
+            m_name = argv[2] if len(argv) > 2 else ""
+            aim.delete_model(conn, m_name)
+            log_audit(conn, "AI_MODEL_DEL", m_name, "Deleted Ollama model")
+            return json.dumps({"ok": True, **aim.get_ai_admin_status(conn)})
+        raise RuntimeError(f"Unknown AI command: {cmd}")
     elif cmd.startswith("--api-qc-"):
         qm = _get_qc_mod()
         if cmd == "--api-qc-status":

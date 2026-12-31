@@ -4,7 +4,7 @@
   const MANAGED_APP_IDS = new Set([
     'office', 'pdf', 'epub', 'notepad',
     'photos', 'photo', 'archive', 'mail',
-    'firefox', 'calculator', 'solitaire', 'mines'
+    'firefox', 'calculator', 'solitaire', 'mines', 'ai'
   ]);
 
   function tr(en, fr, es) {
@@ -115,6 +115,7 @@
       calculator: () => typeof openCalculatorWindow === 'function' && openCalculatorWindow(),
       solitaire: () => typeof openSolitaireWindow === 'function' && openSolitaireWindow(),
       mines: () => typeof openMinesWindow === 'function' && openMinesWindow(),
+      ai: () => typeof openAiWindow === 'function' && openAiWindow(),
     };
     const fn = map[id];
     if (fn) fn();

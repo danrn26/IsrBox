@@ -182,7 +182,13 @@
       <path d="M18.5 17V14.5C18.5 11.5 21 9.2 24 9.2C27 9.2 29.5 11.5 29.5 14.5V17" stroke="#ffffff" stroke-width="2.7" stroke-linecap="round"/>
       <path d="M24 21.5L29 32.5M24 21.5L19 32.5M20.7 29.2H27.3" stroke="#4f46e5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
       <circle cx="33.5" cy="15.5" r="3.2" fill="#34d399" stroke="#ffffff" stroke-width="1.4"/>
-    `, '#bae6fd')
+    `, '#bae6fd'),
+
+    ai: () => squircle('#a855f7', '#2563eb', `
+      <path d="M24 9.5L27.4 20.6L38.5 24L27.4 27.4L24 38.5L20.6 27.4L9.5 24L20.6 20.6Z" fill="#ffffff" fill-opacity="0.96"/>
+      <path d="M34.5 11.2L35.7 14.3L38.8 15.5L35.7 16.7L34.5 19.8L33.3 16.7L30.2 15.5L33.3 14.3Z" fill="#fde047"/>
+      <circle cx="14.5" cy="33.5" r="2.2" fill="#67e8f9"/>
+    `, '#e9d5ff')
   };
 
   function renderAppIcon(key, size = 'md') {

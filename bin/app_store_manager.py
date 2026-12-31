@@ -10,6 +10,7 @@ Provides a 2-tier application catalog:
      access, and can pin/unpin them on their personal desktop (synced in MariaDB).
 """
 import json
+import os
 import re
 import shutil
 
@@ -194,6 +195,21 @@ APP_CATALOG = [
             "fr": "Démineur moderne multi-niveaux avec chording, indices, effets sonores et records.",
             "en": "Modern Minesweeper with multiple difficulties, chording, hints, sound effects and best times.",
             "es": "Buscaminas moderno con varios niveles, chording, pistas, sonidos y récords.",
+        },
+    },
+    {
+        "id": "ai",
+        "category": "tools",
+        "icon": "ai",
+        "emoji": "✨",
+        "server_module": "ai",
+        "default_enabled": False,
+        "default_pinned": True,
+        "name": {"fr": "IsrBox AI", "en": "IsrBox AI", "es": "IsrBox AI"},
+        "desc": {
+            "fr": "Assistant IA 100 % local (Ollama, sans carte graphique) : chat privé, analyse de PDF/DOCX/EPUB, aide Bloc-notes et Messagerie.",
+            "en": "100% local private AI assistant (Ollama, CPU-only ready): streaming chat, PDF/DOCX/EPUB analysis, Notepad & Mail helper.",
+            "es": "Asistente IA 100% local (Ollama, sin GPU): chat privado, análisis de PDF/DOCX/EPUB, ayuda en Bloc de notas y Correo.",
         },
     },
 ]
@@ -397,11 +413,13 @@ def _detect_server_modules(opt_mods=None):
             "firefox": bool((opt_mods.get("firefox") or {}).get("installed")),
             "office": bool((opt_mods.get("office") or {}).get("installed")),
             "calibre": bool((opt_mods.get("calibre") or {}).get("installed")),
+            "ai": bool((opt_mods.get("ai") or {}).get("installed")),
         }
     return {
         "firefox": bool(shutil.which("firefox") or shutil.which("firefox-esr")),
         "office": bool(shutil.which("coolwsd")),
         "calibre": bool(shutil.which("ebook-convert")),
+        "ai": bool(shutil.which("ollama") or os.path.isfile("/usr/local/bin/ollama")),
     }
 
 

@@ -218,6 +218,7 @@ fi
 tty_read "🦊 $(msg "Installer Firefox (navigateur distant + TigerVNC/noVNC) ? [O/n]: " "Install Firefox (remote browser + TigerVNC/noVNC)? [Y/n]: " "¿Instalar Firefox (navegador remoto + TigerVNC/noVNC)? [S/n]: ")" INSTALL_FIREFOX "y"
 tty_read "📖 $(msg "Installer Calibre (conversion EPUB ↔ DOCX/MOBI) ? [O/n]: " "Install Calibre (EPUB <-> DOCX/MOBI conversion)? [Y/n]: " "¿Instalar Calibre (conversión EPUB <-> DOCX/MOBI)? [S/n]: ")" INSTALL_CALIBRE "y"
 tty_read "📊 $(msg "Installer IsrBox Office / Collabora Online maintenant (~450 Mo) ? [o/N]: " "Install IsrBox Office / Collabora Online now (~450 MB)? [y/N]: " "¿Instalar IsrBox Office / Collabora Online ahora (~450 MB)? [s/N]: ")" INSTALL_OFFICE "n"
+tty_read "✨ $(msg "Installer IsrBox AI (Ollama local sans GPU) maintenant ? [o/N]: " "Install IsrBox AI (local CPU-only Ollama) now? [y/N]: " "¿Instalar IsrBox AI (Ollama local sin GPU) ahora? [s/N]: ")" INSTALL_AI "n"
 
 # ------------------------------------------------------------
 # SUMMARY & CONFIRMATION
@@ -247,6 +248,7 @@ fi
 echo "     Firefox           : $(is_yes "$INSTALL_FIREFOX" && echo "ON" || echo "OFF (${LATER_HINT})")"
 echo "     Calibre           : $(is_yes "$INSTALL_CALIBRE" && echo "ON" || echo "OFF (${LATER_HINT})")"
 echo "     IsrBox Office     : $(is_yes "$INSTALL_OFFICE" && echo "ON" || echo "OFF (${LATER_HINT})")"
+echo "     IsrBox AI (Ollama): $(is_yes "$INSTALL_AI" && echo "ON" || echo "OFF (${LATER_HINT})")"
 echo "============================================================"
 tty_read "🚀 $(msg "Lancer l'installation ? [O/n]: " "Start installation? [Y/n]: " "¿Iniciar la instalación? [S/n]: ")" CONFIRM_GO "y"
 if ! is_yes "$CONFIRM_GO"; then
@@ -702,6 +704,11 @@ fi
 if is_yes "$INSTALL_OFFICE"; then
   echo "📊 $(msg "Installation de Collabora Online (IsrBox Office)..." "Installing Collabora Online (IsrBox Office)..." "Instalando Collabora Online (IsrBox Office)...")"
   python3 "${APP_BASE}/bin/samba-manager-db.py" --api-office-install >/dev/null 2>&1 || echo "⚠️ Office install can be retried anytime in Admin -> Office."
+fi
+
+if is_yes "$INSTALL_AI"; then
+  echo "✨ $(msg "Installation d'IsrBox AI (Ollama local 100% CPU)..." "Installing IsrBox AI (local CPU-only Ollama)..." "Instalando IsrBox AI (Ollama local CPU)...")"
+  python3 "${APP_BASE}/bin/samba-manager-db.py" --api-ai-admin-install >/dev/null 2>&1 || echo "⚠️ Local AI install can be retried anytime in Admin -> IA Locale / App Store."
 fi
 
 HSTS_VAL="false"

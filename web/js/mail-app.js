@@ -1063,6 +1063,7 @@
             <button type="button" class="cmd-btn primary ml-reply" title="R">↩️ ${mT('Reply', 'Répondre')}</button>
             <button type="button" class="cmd-btn ml-replyall" title="A">↩️ ${mT('All', 'Tous')}</button>
             <button type="button" class="cmd-btn ml-fwd" title="F">↪️ ${mT('Fwd', 'Transf.')}</button>
+            <button type="button" class="cmd-btn ml-r-ai" title="${mT('IsrBox AI: Summarize or draft a reply', 'IsrBox AI : Résumer ou rédiger une réponse')}">✨ IA</button>
             <div class="cmd-sep"></div>
             <button type="button" class="cmd-btn ml-r-star" title="S">${m.starred ? '★' : '☆'}</button>
             <button type="button" class="cmd-btn ml-r-unread" title="${mT('Mark unread (U)', 'Marquer non lu (U)')}">✉️</button>
@@ -1119,6 +1120,30 @@
       readerCol.querySelector('.ml-reply').onclick = () => openComposeWindow({ mode: 'reply', msg: m });
       readerCol.querySelector('.ml-replyall').onclick = () => openComposeWindow({ mode: 'replyall', msg: m });
       readerCol.querySelector('.ml-fwd').onclick = () => openComposeWindow({ mode: 'forward', msg: m });
+      const aiReadBtn = readerCol.querySelector('.ml-r-ai');
+      if (aiReadBtn) {
+        aiReadBtn.onclick = () => {
+          if (typeof window.openAiAssistModal !== 'function') return;
+          const plainMail = `From: ${m.from}\nSubject: ${m.subject}\nDate: ${m.date}\n\n${(m.body_text || U().stripHtmlToText(m.body_html) || '').slice(0, 12000)}`;
+          window.openAiAssistModal({
+            title: '✨ IsrBox AI — ' + (m.subject || mT('Email', 'Email')),
+            sourceText: plainMail,
+            defaultTask: 'mail_summarize',
+            tasks: [
+              { id: 'mail_summarize', ico: '📝', lbl: mT('Summarize email', 'Résumer l\'email') },
+              { id: 'mail_reply',     ico: '✍️', lbl: mT('Draft reply', 'Rédiger une réponse') },
+              { id: 'translate_fr',   ico: '🇫🇷', lbl: '→ FR' },
+              { id: 'translate_en',   ico: '🇬🇧', lbl: '→ EN' },
+              { id: 'translate_es',   ico: '🇪🇸', lbl: '→ ES' },
+            ],
+            applyLabel: mT('Use as reply draft', 'Utiliser comme réponse'),
+            onApply: (aiText) => {
+              const htmlReply = escHtml(aiText).replace(/\n/g, '<br>');
+              openComposeWindow({ mode: 'reply', msg: m, bodyHtml: htmlReply });
+            }
+          });
+        };
+      }
       readerCol.querySelector('.ml-r-raw').onclick = () => openRawSourceModal(m);
       readerCol.querySelector('.ml-r-to-cal').onclick = () => {
         openEventModal({ id: null, title: m.subject, start_dt: toIsoDate(new Date()) + 'T10:00', end_dt: toIsoDate(new Date()) + 'T11:00', all_day: 0, location: '', category: 'blue', description: `From: ${m.from}\n\n${(m.body_text || U().stripHtmlToText(m.body_html)).slice(0, 600)}` });
@@ -1346,7 +1371,10 @@
 
           <!-- Compose Footer Actions -->
           <div class="mc-footer">
-            <button type="button" class="btn-win sec mc-draft">💾 ${mT('Save Draft', 'Brouillon')}</button>
+            <div class="win-cmd-group">
+              <button type="button" class="btn-win sec mc-draft">💾 ${mT('Save Draft', 'Brouillon')}</button>
+              <button type="button" class="btn-win sec mc-ai-btn" title="${mT('IsrBox AI: Polish, fix or draft email', 'IsrBox AI : Peaufiner, corriger ou rédiger cet email')}">✨ IA</button>
+            </div>
             <div class="win-cmd-group">
               <button type="button" class="btn-win sec mc-cancel">${mT('Discard', 'Fermer')}</button>
               <button type="button" class="btn-win mc-send">📤 ${mT('Send', 'Envoyer')}</button>
@@ -1506,6 +1534,31 @@
       cw.querySelector('.mc-send').onclick = () => submitCompose(false);
       cw.querySelector('.mc-draft').onclick = () => submitCompose(true);
       cw.querySelector('.mc-cancel').onclick = closeCompose;
+      const mcAiBtn = cw.querySelector('.mc-ai-btn');
+      if (mcAiBtn) {
+        mcAiBtn.onclick = () => {
+          if (typeof window.openAiAssistModal !== 'function') return;
+          const draftText = (bodyEl.innerText || '').trim();
+          window.openAiAssistModal({
+            title: '✨ IsrBox AI — ' + (subjInp.value.trim() || mT('Compose Email', 'Rédiger un email')),
+            sourceText: draftText,
+            defaultTask: draftText ? 'mail_polish' : 'custom',
+            tasks: [
+              { id: 'mail_polish',  ico: '✨', lbl: mT('Polish email', 'Peaufiner l\'email') },
+              { id: 'fix',          ico: '✅', lbl: mT('Fix spelling', 'Corriger') },
+              { id: 'translate_fr', ico: '🇫🇷', lbl: '→ FR' },
+              { id: 'translate_en', ico: '🇬🇧', lbl: '→ EN' },
+              { id: 'translate_es', ico: '🇪🇸', lbl: '→ ES' },
+              { id: 'custom',       ico: '✍️', lbl: mT('Draft from prompt', 'Rédiger sur consigne') },
+            ],
+            applyLabel: mT('Insert into email', 'Insérer dans l\'email'),
+            onApply: (aiText) => {
+              bodyEl.innerHTML = escHtml(aiText).replace(/\n/g, '<br>');
+              bodyEl.focus();
+            }
+          });
+        };
+      }
       return cWin;
     }
 

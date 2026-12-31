@@ -674,6 +674,11 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
     <span class="d-lbl" data-i18n="desk_mines">Démineur</span>
   </div>
 
+  <div class="desktop-icon" data-desk-id="app:ai" onclick="openAiWindow()">
+    <span class="d-ico" data-app-icon="ai" data-icon-size="lg">✨</span>
+    <span class="d-lbl" data-i18n="desk_ai">IsrBox AI</span>
+  </div>
+
   <div class="desktop-icon" data-desk-id="app:store" onclick="openAppStoreWindow()">
     <span class="d-ico" data-app-icon="store" data-icon-size="lg">🏪</span>
     <span class="d-lbl" data-i18n="desk_store">App Store</span>
@@ -779,6 +784,10 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
     <button type="button" class="start-app-tile" data-app-id="mines" data-kw="mines demineur minesweeper buscaminas jeu game bombe" onclick="toggleStartMenu(false); openMinesWindow()">
       <span class="st-ico" data-app-icon="mines" data-icon-size="md">💣</span>
       <span class="st-lbl" data-i18n="desk_mines">Démineur</span>
+    </button>
+    <button type="button" class="start-app-tile" data-app-id="ai" data-kw="ai ia intelligence artificielle assistant chat ollama local llm resumer" onclick="toggleStartMenu(false); openAiWindow()">
+      <span class="st-ico" data-app-icon="ai" data-icon-size="md">✨</span>
+      <span class="st-lbl" data-i18n="desk_ai">IsrBox AI</span>
     </button>
     <button type="button" class="start-app-tile" data-app-id="settings" data-kw="parametres settings langue theme quotas 2fa" onclick="toggleStartMenu(false); openSettingsWindow()">
       <span class="st-ico" data-app-icon="settings" data-icon-size="md">⚙️</span>
@@ -1376,6 +1385,11 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
             <span class="adm-nav-lbl" data-i18n="tab_store">App Store</span>
             <span class="adm-nav-badge" data-abdg="store"></span>
           </button>
+          <button type="button" class="admin-tab-btn" data-atab="ai" data-kw="ai ia intelligence artificielle ollama local llm modeles cpu chat">
+            <span class="adm-nav-ico">✨</span>
+            <span class="adm-nav-lbl" data-i18n="tab_ai">IA Locale</span>
+            <span class="adm-nav-dot adm-dot-ai"></span>
+          </button>
           <button type="button" class="admin-tab-btn" data-atab="office" data-kw="office collabora libreoffice word excel powerpoint wopi documents">
             <span class="adm-nav-ico">📊</span>
             <span class="adm-nav-lbl" data-i18n="tab_office">IsrBox Office</span>
@@ -1459,6 +1473,7 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
   <button type="button" id="ctx-epub" class="ctx-item" onclick="triggerOpenEpubSelected()" style="display:none">📖 <span data-i18n="ctx_epub">Ouvrir dans l'Éditeur EPUB</span></button>
   <button type="button" id="ctx-photo" class="ctx-item" onclick="triggerEditPhotoSelected()" style="display:none">🎨 <span data-i18n="ctx_photo">Modifier dans l'Éditeur Photo</span></button>
   <button type="button" id="ctx-pdf" class="ctx-item" onclick="triggerEditPdfSelected()" style="display:none">📕 <span data-i18n="ctx_pdf">Modifier dans l'Éditeur PDF</span></button>
+  <button type="button" id="ctx-ai" class="ctx-item" onclick="triggerAiAnalyzeSelected()" style="display:none">✨ <span data-i18n="ctx_ai">Analyser / Résumer avec IsrBox AI</span></button>
   <button type="button" id="ctx-archive-open" class="ctx-item" onclick="triggerOpenArchiveSelected()" style="display:none">📦 <span data-i18n="ctx_archive_open">Ouvrir dans l'Archiveur</span></button>
   <button type="button" id="ctx-archive-extract" class="ctx-item" onclick="triggerExtractArchiveSelected()" style="display:none">📂 <span data-i18n="ctx_archive_extract">Extraire l'archive…</span></button>
   <button type="button" id="ctx-archive-compress" class="ctx-item" onclick="triggerCompressSelected()" style="display:none">🗜️ <span data-i18n="ctx_archive_compress">Compresser en archive…</span></button>
@@ -1585,6 +1600,7 @@ function updateClock() {
 <script src="/js/office-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/mail-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/firefox-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
+<script src="/js/ai-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/store-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <?php if ($is_admin): ?>
 <script src="/js/admin-panel.js?v=<?= htmlspecialchars($app_version) ?>"></script>

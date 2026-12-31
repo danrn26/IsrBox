@@ -73,6 +73,10 @@ function admGetTabMeta(tab) {
       ico: '🏪', catKey: 'adm_cat_apps',
       sub: fwTri('Enable/disable applications, install Linux server modules and control access per group or user.', 'Activez ou désactivez les applications, installez les modules Linux et gérez les droits par groupe ou utilisateur.', 'Activa o desactiva aplicaciones, instala módulos Linux y controla el acceso por grupo o usuario.')
     },
+    ai: {
+      ico: '✨', catKey: 'adm_cat_apps',
+      sub: fwTri('100% local CPU-ready AI assistant (Ollama), model manager, CPU limits and optional LAN GPU mode.', 'Assistant IA 100 % local sans carte graphique (Ollama), gestion des modèles, limites CPU et mode serveur LAN.', 'Asistente IA 100 % local sin GPU (Ollama), gestión de modelos, límites CPU y modo servidor LAN.')
+    },
     office: {
       ico: '📊', catKey: 'adm_cat_apps',
       sub: fwTri('Native Collabora Online (CODE) suite for Word, Excel and PowerPoint.', 'Suite Collabora Online (LibreOffice) intégrée pour Word, Excel et PowerPoint.', 'Suite Collabora Online (LibreOffice) integrada para Word, Excel y PowerPoint.')
@@ -147,6 +151,9 @@ function syncAdminSidebarBadges(b, d) {
 
   const off = d.office || {};
   setDot('.adm-dot-office', off.ready ? 'on' : (off.enabled ? 'warn' : (off.installed ? 'off' : '')));
+
+  const ai = d.ai || {};
+  setDot('.adm-dot-ai', ai.ready ? 'on' : ((ai.pull?.running || ai.config?.enabled) ? 'warn' : (ai.installed ? 'off' : '')));
 
   const ff = d.firefox || {};
   const ffEn = ff.limits ? (ff.limits.enabled !== false) : null;
@@ -1027,6 +1034,12 @@ function renderAdminHub(meta, opts = {}) {
       refreshAdminStatus(meta, { silent: true });
     }
     if (box) box.innerHTML = renderAdminStoreTab(d, meta);
+  } else if (tab === 'ai') {
+    if (!d.ai && typeof refreshAdminStatus === 'function' && !meta._aiFetchedOnce) {
+      meta._aiFetchedOnce = true;
+      refreshAdminStatus(meta, { silent: true });
+    }
+    if (box) box.innerHTML = renderAdminAiTab(d, meta);
   } else if (tab === 'firefox') {
     if (!d.firefox && typeof refreshAdminStatus === 'function' && !meta._ffFetchedOnce) {
       meta._ffFetchedOnce = true;
@@ -4316,6 +4329,332 @@ window.admStoreSearchInput = admStoreSearchInput;
 window.admStoreToggleAclDrawer = admStoreToggleAclDrawer;
 window.admStoreOnAclModeChange = admStoreOnAclModeChange;
 window.admStoreSaveAcl = admStoreSaveAcl;
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   ADMIN LOCAL AI PANEL (OLLAMA CPU-READY + MODELS + LIVE PULL PROGRESS)
+   ═══════════════════════════════════════════════════════════════════════════ */
+window.__admAiPullTimer = null;
+
+function _admAiStopPullPoll() {
+  if (window.__admAiPullTimer) {
+    clearInterval(window.__admAiPullTimer);
+    window.__admAiPullTimer = null;
+  }
+}
+
+function _admAiEnsurePullPoll() {
+  if (window.__admAiPullTimer) return;
+  window.__admAiPullTimer = setInterval(async () => {
+    const hasOpenAiTab = Array.from(windowsRegistry.values()).some(m => m.type === 'admin' && m.adminActiveTab === 'ai');
+    if (!hasOpenAiTab) { _admAiStopPullPoll(); return; }
+    try {
+      const fd = new FormData();
+      fd.append('action', 'ajax_admin');
+      fd.append('sub_action', 'ai_pull_status');
+      fd.append('csrf', typeof CSRF_TOKEN !== 'undefined' ? CSRF_TOKEN : '');
+      const resp = await fetch('/api/admin.php', { method: 'POST', body: fd });
+      const res = await resp.json();
+      if (res && res.ok) {
+        if (!adminStatusData || typeof adminStatusData !== 'object') adminStatusData = {};
+        adminStatusData.ai = res;
+        _admStoreRerender();
+        if (!res.pull || !res.pull.running) {
+          _admAiStopPullPoll();
+          if (typeof window.refreshUserAppStore === 'function') window.refreshUserAppStore();
+        }
+      }
+    } catch (e) {}
+  }, 2500);
+}
+
+async function admAiPost(payload, busyMsg = null) {
+  const res = await admStorePost(payload, busyMsg);
+  if (res && res.ok && (payload.sub_action === 'ai_pull' || payload.sub_action === 'ai_install')) {
+    _admAiEnsurePullPoll();
+  }
+  return res;
+}
+
+function admAiInstall(btnEl) {
+  if (!confirm(fwTri(
+    'Install Ollama locally (bound to 127.0.0.1:11434) and download the recommended CPU model?',
+    'Installer Ollama localement (verrouillé sur 127.0.0.1:11434) et télécharger le modèle CPU recommandé ?',
+    '¿Instalar Ollama localmente (127.0.0.1:11434) y descargar el modelo CPU recomendado?'
+  ))) return;
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = '⏳ ' + fwTri('Installing Ollama…', 'Installation d\'Ollama…', 'Instalando Ollama…');
+  }
+  admAiPost(
+    { sub_action: 'ai_install' },
+    '⏳ ' + fwTri('Installing local Ollama engine…', 'Installation du moteur IA local Ollama en cours…', 'Instalando motor IA Ollama…')
+  );
+}
+
+function admAiService(act) {
+  admAiPost({ sub_action: act === 'start' ? 'ai_start' : 'ai_stop' });
+}
+
+function admAiPullModel(modelId) {
+  const m = String(modelId || '').trim();
+  if (!m) return;
+  admAiPost(
+    { sub_action: 'ai_pull', model: m },
+    '⬇️ ' + fwTri(`Downloading ${m}…`, `Téléchargement de ${m} lancé…`, `Descargando ${m}…`)
+  );
+}
+
+function admAiPullCustom(formEl) {
+  const inp = formEl?.querySelector('input[name="custom_model"]');
+  const m = inp ? inp.value.trim() : '';
+  if (!m) return;
+  admAiPullModel(m);
+}
+
+function admAiDeleteModel(modelId) {
+  if (!confirm(fwTri(`Delete model "${modelId}" from disk?`, `Supprimer le modèle « ${modelId} » du disque ?`, `¿Eliminar el modelo "${modelId}"?`))) return;
+  admAiPost({ sub_action: 'ai_delete_model', model: modelId });
+}
+
+function admAiSaveConfig(formEl) {
+  if (!formEl) return;
+  const payload = {
+    sub_action: 'ai_save',
+    enabled: formEl.querySelector('[name="enabled"]')?.checked ? '1' : '0',
+    mode: formEl.querySelector('[name="mode"]')?.value || 'local',
+    remote_url: formEl.querySelector('[name="remote_url"]')?.value || '',
+    default_model: formEl.querySelector('[name="default_model"]')?.value || '',
+    cpu_threads: formEl.querySelector('[name="cpu_threads"]')?.value || '0',
+    max_tokens: formEl.querySelector('[name="max_tokens"]')?.value || '1024',
+    context_chars: formEl.querySelector('[name="context_chars"]')?.value || '12000',
+    temperature: formEl.querySelector('[name="temperature"]')?.value || '0.4',
+    system_prompt: formEl.querySelector('[name="system_prompt"]')?.value || '',
+  };
+  admAiPost(payload);
+}
+
+function admAiOnModeChange(sel) {
+  const row = sel?.closest('form')?.querySelector('.adm-ai-remote-row');
+  if (row) row.style.display = sel.value === 'remote' ? '' : 'none';
+}
+
+function renderAdminAiTab(d, meta) {
+  const ai = d.ai || null;
+  if (!ai || !ai.hardware) {
+    return `<div class="card"><div class="card-header"><h2>✨ ${escHtml(fwTri('Local AI (Ollama)', 'IA Locale (Ollama)', 'IA Local (Ollama)'))}</h2></div>
+      <p style="opacity:.75;margin:12px 0">⏳ ${escHtml(fwTri('Loading Local AI status…', 'Chargement de l\'état de l\'IA Locale…', 'Cargando estado de IA Local…'))}</p></div>`;
+  }
+
+  const hw = ai.hardware || {};
+  const cfg = ai.config || {};
+  const models = Array.isArray(ai.models) ? ai.models : [];
+  const catalog = Array.isArray(ai.catalog) ? ai.catalog : [];
+  const pull = ai.pull || {};
+  const installedSet = new Set(models.map(m => m.name));
+
+  if (pull.running) {
+    setTimeout(_admAiEnsurePullPoll, 50);
+  } else {
+    _admAiStopPullPoll();
+  }
+
+  const statusPill = ai.ready
+    ? `<span class="adm-ai-pill ok">🟢 ${escHtml(fwTri('Ready', 'Opérationnelle', 'Lista'))}</span>`
+    : (pull.running
+      ? `<span class="adm-ai-pill warn">⬇️ ${escHtml(fwTri('Downloading model', 'Téléchargement', 'Descargando'))} (${Number(pull.pct || 0)}%)</span>`
+      : (ai.installed
+        ? (ai.reachable
+          ? `<span class="adm-ai-pill warn">📦 ${escHtml(fwTri('Download a model', 'Télécharger un modèle', 'Descargar modelo'))}</span>`
+          : `<span class="adm-ai-pill err">🔴 ${escHtml(fwTri('Stopped', 'Arrêté', 'Detenido'))}</span>`)
+        : `<span class="adm-ai-pill">⏸️ ${escHtml(fwTri('Not installed (on-demand)', 'Non installé (à la demande)', 'No instalado'))}</span>`));
+
+  const hwBadge = hw.has_gpu
+    ? `🎮 GPU (${escHtml(hw.gpu_name || 'Detected')}) · ${hw.cpu_cores || '?'} CPU · ${hw.ram_total_gb || '?'} Go RAM`
+    : `🖥️ CPU uniquement (${hw.cpu_cores || '?'} cœurs) · ${hw.ram_total_gb || '?'} Go RAM (${hw.ram_avail_gb || '?'} Go libre)`;
+
+  const pullBarHtml = pull.running ? `
+    <div class="adm-ai-pull-box">
+      <div class="adm-ai-pull-head">
+        <span>⬇️ ${escHtml(fwTri('Downloading model:', 'Téléchargement du modèle :', 'Descargando modelo:'))} <strong>${escHtml(pull.model || '')}</strong></span>
+        <span><strong>${Number(pull.pct || 0)}%</strong> · <small>${escHtml(pull.status || '')}</small></span>
+      </div>
+      <div class="adm-ai-pull-track"><div class="adm-ai-pull-fill" style="width:${Math.max(4, Number(pull.pct || 0))}%"></div></div>
+    </div>` : (pull.error ? `<div class="adm-ai-pull-box is-err">⚠️ ${escHtml(pull.error)}</div>` : '');
+
+  const installedRows = models.length ? models.map(m => `
+    <tr>
+      <td><strong>${escHtml(m.name)}</strong> ${m.name === ai.active_model ? `<span class="adm-ai-pill ok" style="margin-left:6px">★ ${escHtml(fwTri('Default', 'Par défaut', 'Por defecto'))}</span>` : ''}</td>
+      <td>${m.size_gb ? `${m.size_gb} Go` : '—'}</td>
+      <td>${escHtml([m.parameter_size, m.quantization].filter(Boolean).join(' · ') || '—')}</td>
+      <td style="text-align:right">
+        ${m.name !== ai.active_model ? `<button type="button" class="btn-win sec sm" onclick="admAiPost({sub_action:'ai_save',default_model:'${escHtml(m.name)}'})">★ ${escHtml(fwTri('Set default', 'Définir par défaut', 'Por defecto'))}</button>` : ''}
+        <button type="button" class="btn-win danger sm" onclick="admAiDeleteModel('${escHtml(m.name)}')">🗑️</button>
+      </td>
+    </tr>
+  `).join('') : `<tr><td colspan="4" style="opacity:.7;text-align:center;padding:12px">${escHtml(fwTri('No models downloaded yet. Pick one from the CPU catalog below!', 'Aucun modèle installé. Choisissez-en un dans le catalogue CPU ci-dessous !', 'Ningún modelo instalado aún.'))}</td></tr>`;
+
+  const catCards = catalog.map(cm => {
+    const isInst = installedSet.has(cm.id) || installedSet.has(cm.id + ':latest');
+    const isRec = cm.id === hw.recommended_model;
+    const tooHeavy = !hw.has_gpu && (Number(hw.ram_total_gb || 0) > 0) && (Number(hw.ram_total_gb) < Number(cm.min_ram_gb || 0));
+    const speedTxt = _admStoreLoc(cm.speed, '');
+    const descTxt = _admStoreLoc(cm.desc, '');
+    return `
+      <div class="adm-ai-cat-card ${isRec ? 'is-rec' : ''} ${tooHeavy ? 'is-heavy' : ''}">
+        <div class="adm-ai-cat-top">
+          <div>
+            <strong>${escHtml(cm.label)}</strong>
+            ${isRec ? `<span class="adm-ai-pill ok">⭐ ${escHtml(fwTri('Recommended for your PC', 'Recommandé pour ce PC', 'Recomendado'))}</span>` : ''}
+          </div>
+          <span class="adm-ai-size-pill">${cm.size_gb} Go · RAM ≥ ${cm.min_ram_gb} Go</span>
+        </div>
+        <div class="adm-ai-cat-speed">${escHtml(speedTxt)}</div>
+        <p>${escHtml(descTxt)}</p>
+        <div class="adm-ai-cat-foot">
+          <code>${escHtml(cm.id)}</code>
+          ${isInst
+            ? `<span class="adm-ai-pill ok">✓ ${escHtml(fwTri('Installed', 'Installé', 'Instalado'))}</span>`
+            : `<button type="button" class="btn-win sm" ${(!ai.reachable || pull.running) ? 'disabled' : ''} onclick="admAiPullModel('${escHtml(cm.id)}')">⬇️ ${escHtml(fwTri('Download', 'Télécharger', 'Descargar'))}</button>`}
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  return `
+    <div class="adm-store-kpis">
+      <div class="adm-store-kpi-card">
+        <span class="kpi-val">${statusPill}</span>
+        <span class="kpi-lbl">${escHtml(fwTri('Engine status', 'État du moteur IA', 'Estado motor IA'))}</span>
+      </div>
+      <div class="adm-store-kpi-card">
+        <span class="kpi-val">${models.length}</span>
+        <span class="kpi-lbl">${escHtml(fwTri('Installed models', 'Modèles installés', 'Modelos instalados'))}</span>
+      </div>
+      <div class="adm-store-kpi-card">
+        <span class="kpi-val" style="font-size:1rem">${escHtml(ai.active_model || hw.recommended_model || '—')}</span>
+        <span class="kpi-lbl">${escHtml(fwTri('Active / recommended model', 'Modèle actif / recommandé', 'Modelo activo'))}</span>
+      </div>
+      <div class="adm-store-kpi-card is-action">
+        ${ai.ready
+          ? `<button type="button" class="btn-win" onclick="if(typeof openAiWindow==='function') openAiWindow()">✨ ${escHtml(fwTri('Open IsrBox AI', 'Ouvrir IsrBox AI', 'Abrir IsrBox AI'))}</button>`
+          : (!ai.installed
+            ? `<button type="button" class="btn-win" onclick="admAiInstall(this)">⬇️ ${escHtml(fwTri('Install Local AI (Ollama)', 'Installer IA Locale (Ollama)', 'Instalar IA Local'))}</button>`
+            : `<button type="button" class="btn-win" onclick="admAiService('start')">▶️ ${escHtml(fwTri('Start Ollama', 'Démarrer Ollama', 'Iniciar Ollama'))}</button>`)}
+        <small>${hwBadge}</small>
+      </div>
+    </div>
+
+    ${pullBarHtml}
+
+    <div class="card">
+      <div class="card-header">
+        <h2>⚙️ ${escHtml(fwTri('Engine, CPU Protection & Access', 'Moteur Ollama, Protection CPU & Paramètres', 'Motor Ollama, Protección CPU y Ajustes'))}</h2>
+        <div class="act-row">
+          ${ai.installed ? (ai.service_active
+            ? `<button type="button" class="btn-win sec sm" onclick="admAiService('stop')">⏹️ ${escHtml(fwTri('Stop Ollama', 'Arrêter Ollama', 'Detener'))}</button>`
+            : `<button type="button" class="btn-win sm" onclick="admAiService('start')">▶️ ${escHtml(fwTri('Start Ollama', 'Démarrer Ollama', 'Iniciar'))}</button>`) : ''}
+          <button type="button" class="btn-win sec sm" onclick="admNavTo('store')">👥 ${escHtml(fwTri('User / Group Permissions', 'Droits Groupes / Utilisateurs', 'Permisos'))}</button>
+        </div>
+      </div>
+
+      <form onsubmit="event.preventDefault(); admAiSaveConfig(this)">
+        <div class="adm-ai-form-grid">
+          <label class="adm-store-switch" style="grid-column:1 / -1">
+            <input type="checkbox" name="enabled" ${cfg.enabled ? 'checked' : ''}>
+            <span>${escHtml(fwTri('Enable IsrBox AI for authorized users (also synced with App Store)', 'Activer IsrBox AI pour les utilisateurs autorisés (synchronisé avec l\'App Store)', 'Activar IsrBox AI para usuarios autorizados'))}</span>
+          </label>
+
+          <label class="sec-field">
+            <span>${escHtml(fwTri('Execution Mode', 'Mode d\'exécution', 'Modo de ejecución'))}</span>
+            <select name="mode" onchange="admAiOnModeChange(this)">
+              <option value="local" ${cfg.mode !== 'remote' ? 'selected' : ''}>🖥️ ${escHtml(fwTri('Local on this IsrBox (127.0.0.1:11434 — 100% private)', 'Local sur ce serveur IsrBox (127.0.0.1:11434 — 100 % privé)', 'Local en este servidor'))}</option>
+              <option value="remote" ${cfg.mode === 'remote' ? 'selected' : ''}>🌐 ${escHtml(fwTri('Remote Ollama server on LAN (e.g. PC with GPU)', 'Serveur Ollama distant sur le LAN (ex : PC fixe avec GPU)', 'Servidor Ollama remoto en LAN'))}</option>
+            </select>
+          </label>
+
+          <label class="sec-field adm-ai-remote-row" ${cfg.mode === 'remote' ? '' : 'style="display:none"'}>
+            <span>${escHtml(fwTri('Remote Ollama URL', 'URL du serveur Ollama LAN', 'URL servidor Ollama LAN'))}</span>
+            <input type="url" name="remote_url" value="${escHtml(cfg.remote_url || '')}" placeholder="http://192.168.1.50:11434">
+          </label>
+
+          <label class="sec-field">
+            <span>${escHtml(fwTri('Default Model', 'Modèle par défaut', 'Modelo por defecto'))}</span>
+            <select name="default_model">
+              <option value="">${escHtml(fwTri('Auto (first available)', 'Automatique', 'Automático'))}</option>
+              ${models.map(m => `<option value="${escHtml(m.name)}" ${m.name === (cfg.default_model || ai.active_model) ? 'selected' : ''}>${escHtml(m.name)}</option>`).join('')}
+            </select>
+          </label>
+
+          <label class="sec-field">
+            <span>${escHtml(fwTri(`CPU Threads Limit (0 = Auto: ${hw.recommended_threads || 2})`, `Limite threads CPU (0 = Auto : ${hw.recommended_threads || 2} cœurs)`, `Límite hilos CPU (0 = Auto)`))}</span>
+            <input type="number" name="cpu_threads" min="0" max="${hw.cpu_cores || 32}" value="${Number(cfg.cpu_threads || 0)}">
+          </label>
+
+          <label class="sec-field">
+            <span>${escHtml(fwTri('Max Reply Length (tokens)', 'Longueur max des réponses (tokens)', 'Longitud máx. (tokens)'))}</span>
+            <input type="number" name="max_tokens" min="128" max="4096" step="128" value="${Number(cfg.max_tokens || 1024)}">
+          </label>
+
+          <label class="sec-field">
+            <span>${escHtml(fwTri('Max File Text Context (chars)', 'Limite lecture fichiers joints (caractères)', 'Límite contexto archivos'))}</span>
+            <input type="number" name="context_chars" min="2000" max="40000" step="1000" value="${Number(cfg.context_chars || 12000)}">
+          </label>
+
+          <label class="sec-field">
+            <span>${escHtml(fwTri('Creativity (Temperature 0.0 – 1.2)', 'Créativité (Température 0.0 – 1.2)', 'Temperatura (0.0 – 1.2)'))}</span>
+            <input type="number" name="temperature" min="0" max="1.2" step="0.1" value="${Number(cfg.temperature ?? 0.4)}">
+          </label>
+
+          <label class="sec-field" style="grid-column:1 / -1">
+            <span>${escHtml(fwTri('System Instructions (Assistant Personality)', 'Consignes système de l\'assistant IsrBox', 'Instrucciones del sistema'))}</span>
+            <textarea name="system_prompt" rows="2" style="width:100%;resize:vertical">${escHtml(cfg.system_prompt || '')}</textarea>
+          </label>
+        </div>
+        <div class="act-row" style="justify-content:flex-end;margin-top:10px">
+          <button type="submit" class="btn-win">💾 ${escHtml(fwTri('Save AI Configuration', 'Enregistrer la configuration IA', 'Guardar configuración IA'))}</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2>📦 ${escHtml(fwTri('Installed Models on Server', 'Modèles installés sur ce serveur', 'Modelos instalados'))} <span class="sec-pill">${models.length}</span></h2>
+        <form class="act-row" onsubmit="event.preventDefault(); admAiPullCustom(this)">
+          <input type="text" name="custom_model" placeholder="ex: phi3:mini" style="width:160px;padding:5px 9px;font-size:.78rem">
+          <button type="submit" class="btn-win sec sm" ${(!ai.reachable || pull.running) ? 'disabled' : ''}>⬇️ ${escHtml(fwTri('Pull custom', 'Télécharger', 'Descargar'))}</button>
+        </form>
+      </div>
+      <table class="win-table">
+        <thead>
+          <tr>
+            <th>${escHtml(fwTri('Model', 'Modèle', 'Modelo'))}</th>
+            <th>${escHtml(fwTri('Size', 'Taille', 'Tamaño'))}</th>
+            <th>${escHtml(fwTri('Details', 'Détails', 'Detalles'))}</th>
+            <th style="text-align:right">Action</th>
+          </tr>
+        </thead>
+        <tbody>${installedRows}</tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2>🧠 ${escHtml(fwTri('Recommended CPU-Friendly Models Catalog', 'Catalogue de modèles optimisés sans carte graphique', 'Catálogo de modelos optimizados CPU'))}</h2>
+      </div>
+      <div class="adm-ai-cat-grid">${catCards}</div>
+    </div>
+  `;
+}
+
+window.admAiInstall = admAiInstall;
+window.admAiService = admAiService;
+window.admAiPullModel = admAiPullModel;
+window.admAiPullCustom = admAiPullCustom;
+window.admAiDeleteModel = admAiDeleteModel;
+window.admAiSaveConfig = admAiSaveConfig;
+window.admAiOnModeChange = admAiOnModeChange;
+window.admAiPost = admAiPost;
+
 
 
 
