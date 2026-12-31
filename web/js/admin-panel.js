@@ -69,6 +69,10 @@ function admGetTabMeta(tab) {
       ico: '🔒', catKey: 'adm_cat_network',
       sub: fwTri('QuickConnect remote access, WireGuard VPN tunnels and HTTPS WebDAV network drive.', 'Accès distant QuickConnect, VPN WireGuard et serveur WebDAV HTTPS (lecteur réseau).', 'Acceso remoto QuickConnect, VPN WireGuard y servidor WebDAV HTTPS (unidad de red).')
     },
+    store: {
+      ico: '🏪', catKey: 'adm_cat_apps',
+      sub: fwTri('Enable/disable applications, install Linux server modules and control access per group or user.', 'Activez ou désactivez les applications, installez les modules Linux et gérez les droits par groupe ou utilisateur.', 'Activa o desactiva aplicaciones, instala módulos Linux y controla el acceso por grupo o usuario.')
+    },
     office: {
       ico: '📊', catKey: 'adm_cat_apps',
       sub: fwTri('Native Collabora Online (CODE) suite for Word, Excel and PowerPoint.', 'Suite Collabora Online (LibreOffice) intégrée pour Word, Excel et PowerPoint.', 'Suite Collabora Online (LibreOffice) integrada para Word, Excel y PowerPoint.')
@@ -126,6 +130,9 @@ function syncAdminSidebarBadges(b, d) {
   setTxt('.adm-badge-groups', String(groups.length));
   setTxt('.adm-badge-backups', String(backups.length));
   setTxt('.adm-badge-disk', diskPct >= 0 ? `${diskPct}%` : '—');
+  if (d.app_store && Number.isFinite(d.app_store.total_count) && d.app_store.total_count > 0) {
+    setTxt('[data-abdg="store"]', `${d.app_store.enabled_count}/${d.app_store.total_count}`);
+  }
 
   const fwIn = d.firewall?.chains?.INPUT;
   const fwPolicy = String(fwIn?.policy || d.firewall?.policy || '').toUpperCase();
@@ -1014,6 +1021,12 @@ function renderAdminHub(meta, opts = {}) {
         </table>
       </div>`;
     }
+  } else if (tab === 'store') {
+    if (!d.app_store && typeof refreshAdminStatus === 'function' && !meta._storeFetchedOnce) {
+      meta._storeFetchedOnce = true;
+      refreshAdminStatus(meta, { silent: true });
+    }
+    if (box) box.innerHTML = renderAdminStoreTab(d, meta);
   } else if (tab === 'firefox') {
     if (!d.firefox && typeof refreshAdminStatus === 'function' && !meta._ffFetchedOnce) {
       meta._ffFetchedOnce = true;
@@ -3940,6 +3953,370 @@ window.qcHubToggle = qcHubToggle;
 window.qcHubDelete = qcHubDelete;
 window.qcHubIssueSsl = qcHubIssueSsl;
 window.qcShowQrModal = qcShowQrModal;
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   ADMIN APP STORE (2-TIER CATALOG + SERVER MODULES + GROUP/USER ACLs)
+   ═══════════════════════════════════════════════════════════════════════════ */
+window.__admStoreCat = 'all';
+window.__admStoreQuery = '';
+window.__admStoreOpenAcl = {};
+
+function _admStoreLoc(obj, fallback) {
+  if (!obj || typeof obj !== 'object') return fallback || '';
+  const l = (typeof currentLang !== 'undefined' ? currentLang : 'fr');
+  return obj[l] || obj.fr || obj.en || fallback || '';
+}
+
+function _admStoreRerender() {
+  for (const m of windowsRegistry.values()) {
+    if (m.type === 'admin' && typeof renderAdminHub === 'function') {
+      renderAdminHub(m);
+    }
+  }
+}
+
+async function admStorePost(payload, busyMsg = null) {
+  if (busyMsg && typeof showToast === 'function') showToast(busyMsg, 'ok');
+  const fd = new FormData();
+  fd.append('action', 'ajax_admin');
+  fd.append('csrf', typeof CSRF_TOKEN !== 'undefined' ? CSRF_TOKEN : '');
+  for (const [k, v] of Object.entries(payload)) {
+    fd.append(k, typeof v === 'object' ? JSON.stringify(v) : String(v ?? ''));
+  }
+  try {
+    const resp = await fetch('/api/admin.php', { method: 'POST', body: fd });
+    const res = await resp.json();
+    if (res && res.ok) {
+      if (res.status && typeof res.status === 'object') {
+        adminStatusData = res.status;
+      }
+      _admStoreRerender();
+      if (typeof window.refreshUserAppStore === 'function') {
+        window.refreshUserAppStore();
+      }
+      if (typeof showToast === 'function' && res.message) showToast(res.message, 'ok');
+    } else if (typeof showToast === 'function') {
+      showToast((res && (res.error || res.message)) || fwTri('App Store update failed.', 'Erreur App Store.', 'Error en App Store.'), 'err');
+    }
+    return res;
+  } catch (e) {
+    if (typeof showToast === 'function') showToast(String(e.message || e), 'err');
+    return null;
+  }
+}
+
+function admStoreQuickToggle(appId, field, checked) {
+  const payload = { sub_action: 'store_admin_save', app_id: appId };
+  payload[field] = checked ? '1' : '0';
+  admStorePost(payload);
+}
+
+function admStoreBulk(preset) {
+  if (preset === 'disable_games' && !confirm(fwTri('Disable all games for every user?', 'Désactiver tous les jeux pour tous les utilisateurs ?', '¿Desactivar todos los juegos?'))) {
+    return;
+  }
+  admStorePost({ sub_action: 'store_admin_bulk', preset });
+}
+
+function admStoreInstallModule(appId, modKey, btnEl) {
+  if (!confirm(fwTri(
+    `Install the Linux server module "${modKey}" now? This may take 1 to 4 minutes.`,
+    `Installer le module serveur Linux « ${modKey} » maintenant ? Cela peut prendre 1 à 4 minutes.`,
+    `¿Instalar el módulo Linux "${modKey}" ahora? Puede tardar de 1 a 4 minutos.`
+  ))) return;
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = '⏳ ' + fwTri('Installing…', 'Installation…', 'Instalando…');
+  }
+  admStorePost(
+    { sub_action: 'store_admin_install', app_id: appId, module: modKey },
+    '⏳ ' + fwTri(`Installing ${modKey}…`, `Installation de ${modKey} en cours…`, `Instalando ${modKey}…`)
+  );
+}
+
+function admStoreFilterCat(cat) {
+  window.__admStoreCat = cat || 'all';
+  _admStoreRerender();
+}
+
+function admStoreSearchInput(val) {
+  window.__admStoreQuery = String(val || '');
+  const box = document.querySelector('.admin-content-box');
+  if (!box) return;
+  const q = window.__admStoreQuery.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+  box.querySelectorAll('.adm-store-card').forEach(card => {
+    const hay = String(card.dataset.hay || '');
+    card.style.display = (!q || hay.includes(q)) ? '' : 'none';
+  });
+}
+
+function admStoreToggleAclDrawer(appId) {
+  window.__admStoreOpenAcl[appId] = !window.__admStoreOpenAcl[appId];
+  _admStoreRerender();
+}
+
+function admStoreOnAclModeChange(appId, mode) {
+  const drawer = document.getElementById('adm-store-acl-' + appId);
+  if (!drawer) return;
+  const lists = drawer.querySelector('.adm-store-acl-lists');
+  const hint = drawer.querySelector('.adm-store-acl-hint');
+  if (lists) lists.style.display = (mode === 'all') ? 'none' : '';
+  if (hint) {
+    if (mode === 'allow') {
+      hint.textContent = fwTri(
+        'Only checked groups or users can see & use this app (Admins always keep access).',
+        'Seuls les groupes ou utilisateurs cochés voient et utilisent cette app (les admins gardent toujours l\'accès).',
+        'Solo los grupos o usuarios marcados ven y usan esta app (los admins mantienen acceso).'
+      );
+    } else if (mode === 'deny') {
+      hint.textContent = fwTri(
+        'Everyone can use this app EXCEPT the checked groups or users.',
+        'Tout le monde peut utiliser cette app SAUF les groupes ou utilisateurs cochés.',
+        'Todos pueden usar esta app EXCEPTO los grupos o usuarios marcados.'
+      );
+    } else {
+      hint.textContent = fwTri(
+        'All accounts on this server can add and use this application.',
+        'Tous les comptes du serveur peuvent ajouter et utiliser cette application.',
+        'Todas las cuentas del servidor pueden añadir y usar esta aplicación.'
+      );
+    }
+  }
+}
+
+function admStoreSaveAcl(appId) {
+  const drawer = document.getElementById('adm-store-acl-' + appId);
+  if (!drawer) return;
+  const modeSel = drawer.querySelector('select[name="access_mode"]');
+  const mode = modeSel ? modeSel.value : 'all';
+  const checkedGroups = Array.from(drawer.querySelectorAll('input[name="acl_group"]:checked')).map(i => i.value);
+  const checkedUsers = Array.from(drawer.querySelectorAll('input[name="acl_user"]:checked')).map(i => i.value);
+
+  const payload = {
+    sub_action: 'store_admin_save',
+    app_id: appId,
+    access_mode: mode,
+    allowed_groups: mode === 'allow' ? checkedGroups : [],
+    allowed_users: mode === 'allow' ? checkedUsers : [],
+    denied_groups: mode === 'deny' ? checkedGroups : [],
+    denied_users: mode === 'deny' ? checkedUsers : [],
+  };
+  admStorePost(payload);
+}
+
+function renderAdminStoreTab(d, meta) {
+  const st = d.app_store || null;
+  if (!st || !Array.isArray(st.apps)) {
+    return `<div class="card"><div class="card-header"><h2>🏪 App Store</h2></div>
+      <p style="opacity:.75;margin:12px 0">⏳ ${escHtml(fwTri('Loading App Store catalog…', 'Chargement du catalogue App Store…', 'Cargando catálogo App Store…'))}</p></div>`;
+  }
+
+  const apps = st.apps;
+  const users = Array.isArray(d.users) ? d.users : [];
+  const groups = Array.isArray(d.groups) ? d.groups : [];
+  const enabledCnt = apps.filter(a => a.enabled).length;
+  const pinnedDefCnt = apps.filter(a => a.enabled && a.default_pinned).length;
+  const restrictedCnt = apps.filter(a => a.access_mode && a.access_mode !== 'all').length;
+
+  const activeCat = window.__admStoreCat || 'all';
+  const cats = [
+    { id: 'all',        ico: '✨', lbl: fwTri('All', 'Tout', 'Todo'), cnt: apps.length },
+    { id: 'office',     ico: '📄', lbl: fwTri('Office', 'Bureautique', 'Ofimática'), cnt: apps.filter(a => a.category === 'office').length },
+    { id: 'media',      ico: '🖼️', lbl: fwTri('Media', 'Médias', 'Multimedia'), cnt: apps.filter(a => a.category === 'media').length },
+    { id: 'tools',      ico: '🧰', lbl: fwTri('Utilities', 'Utilitaires', 'Utilidades'), cnt: apps.filter(a => a.category === 'tools').length },
+    { id: 'games',      ico: '🎮', lbl: fwTri('Games', 'Jeux', 'Juegos'), cnt: apps.filter(a => a.category === 'games').length },
+    { id: 'restricted', ico: '🔒', lbl: fwTri('Restricted', 'Restreintes', 'Restringidas'), cnt: restrictedCnt },
+  ];
+
+  const catLabels = {
+    office: fwTri('Office', 'Bureautique', 'Ofimática'),
+    media:  fwTri('Media', 'Média', 'Multimedia'),
+    tools:  fwTri('Utility', 'Utilitaire', 'Utilidad'),
+    games:  fwTri('Game', 'Jeu', 'Juego'),
+  };
+
+  const filtered = apps.filter(a => {
+    if (activeCat === 'restricted') return a.access_mode && a.access_mode !== 'all';
+    if (activeCat !== 'all' && a.category !== activeCat) return false;
+    return true;
+  });
+
+  const qNorm = String(window.__admStoreQuery || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+
+  const cardsHtml = filtered.map(a => {
+    const name = _admStoreLoc(a.name, a.id);
+    const desc = _admStoreLoc(a.desc, '');
+    const icoHtml = window.IsrIcons ? window.IsrIcons.app(a.icon || a.id, 'lg') : escHtml(a.emoji || '📦');
+    const am = a.access_mode || 'all';
+    const selGroups = new Set(am === 'allow' ? (a.allowed_groups || []) : (am === 'deny' ? (a.denied_groups || []) : []));
+    const selUsers = new Set(am === 'allow' ? (a.allowed_users || []) : (am === 'deny' ? (a.denied_users || []) : []));
+    const drawerOpen = !!window.__admStoreOpenAcl[a.id];
+
+    let aclPill = `<span class="adm-store-acl-pill is-all">🌍 ${escHtml(fwTri('Everyone', 'Tous', 'Todos'))}</span>`;
+    if (am === 'allow') {
+      aclPill = `<span class="adm-store-acl-pill is-allow">✅ ${escHtml(fwTri('Allowlist', 'Autorisés', 'Permitidos'))} (${selGroups.size}g · ${selUsers.size}u)</span>`;
+    } else if (am === 'deny') {
+      aclPill = `<span class="adm-store-acl-pill is-deny">🚫 ${escHtml(fwTri('Denylist', 'Exclus', 'Excluidos'))} (${selGroups.size}g · ${selUsers.size}u)</span>`;
+    }
+
+    let modBadge = '';
+    if (a.server_module) {
+      if (a.module_installed) {
+        modBadge = `<span class="adm-store-mod-pill ok">✓ ${escHtml(fwTri('Server module ready', 'Module Linux prêt', 'Módulo Linux listo'))} (${escHtml(a.server_module)})</span>`;
+      } else {
+        modBadge = `<button type="button" class="btn-win sm" onclick="admStoreInstallModule('${escHtml(a.id)}','${escHtml(a.server_module)}',this)">⬇️ ${escHtml(fwTri('Install module', 'Installer module', 'Instalar módulo'))} (${escHtml(a.server_module)})</button>`;
+      }
+    }
+
+    const hay = (name + ' ' + desc + ' ' + a.id + ' ' + a.category).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const hideBySearch = qNorm && !hay.includes(qNorm) ? ' style="display:none"' : '';
+
+    const groupChecks = groups.length
+      ? groups.map(g => {
+          const gn = g.name || '';
+          const chk = selGroups.has(gn) ? 'checked' : '';
+          return `<label class="adm-acl-chk"><input type="checkbox" name="acl_group" value="${escHtml(gn)}" ${chk}><span>👥 ${escHtml(gn)}</span></label>`;
+        }).join('')
+      : `<span class="adm-acl-empty">${escHtml(fwTri('No groups yet.', 'Aucun groupe.', 'Sin grupos.'))}</span>`;
+
+    const userChecks = users.length
+      ? users.map(u => {
+          const un = u.name || '';
+          const chk = selUsers.has(un) ? 'checked' : '';
+          return `<label class="adm-acl-chk"><input type="checkbox" name="acl_user" value="${escHtml(un)}" ${chk}><span>👤 ${escHtml(un)}</span></label>`;
+        }).join('')
+      : `<span class="adm-acl-empty">${escHtml(fwTri('No users.', 'Aucun utilisateur.', 'Sin usuarios.'))}</span>`;
+
+    const aclHint = am === 'allow'
+      ? fwTri('Only checked groups or users can see & use this app (Admins always keep access).', 'Seuls les groupes ou utilisateurs cochés voient et utilisent cette app (les admins gardent toujours l\'accès).', 'Solo los grupos o usuarios marcados ven y usan esta app (los admins mantienen acceso).')
+      : (am === 'deny'
+        ? fwTri('Everyone can use this app EXCEPT the checked groups or users.', 'Tout le monde peut utiliser cette app SAUF les groupes ou utilisateurs cochés.', 'Todos pueden usar esta app EXCEPTO los grupos o usuarios marcados.')
+        : fwTri('All accounts on this server can add and use this application.', 'Tous les comptes du serveur peuvent ajouter et utiliser cette application.', 'Todas las cuentas del servidor pueden añadir y usar esta aplicación.'));
+
+    return `
+      <div class="adm-store-card ${a.enabled ? 'is-enabled' : 'is-disabled'}" data-hay="${escHtml(hay)}"${hideBySearch}>
+        <div class="adm-store-card-head">
+          <div class="adm-store-card-ico">${icoHtml}</div>
+          <div class="adm-store-card-info">
+            <div class="adm-store-card-title">
+              <h4>${escHtml(name)}</h4>
+              <span class="adm-store-cat-tag">${escHtml(catLabels[a.category] || a.category)}</span>
+            </div>
+            <p>${escHtml(desc)}</p>
+          </div>
+        </div>
+
+        <div class="adm-store-card-controls">
+          <label class="adm-store-switch">
+            <input type="checkbox" ${a.enabled ? 'checked' : ''} onchange="admStoreQuickToggle('${escHtml(a.id)}','enabled',this.checked)">
+            <span>${escHtml(fwTri('Enabled on server', 'Activée sur le serveur', 'Activada en servidor'))}</span>
+          </label>
+          <label class="adm-store-switch ${!a.enabled ? 'is-muted' : ''}">
+            <input type="checkbox" ${a.default_pinned ? 'checked' : ''} ${!a.enabled ? 'disabled' : ''} onchange="admStoreQuickToggle('${escHtml(a.id)}','default_pinned',this.checked)">
+            <span>${escHtml(fwTri('Pinned by default', 'Sur le bureau par défaut', 'Fija por defecto'))}</span>
+          </label>
+        </div>
+
+        <div class="adm-store-card-foot">
+          <div class="adm-store-card-pills">
+            ${aclPill}
+            ${modBadge}
+          </div>
+          <button type="button" class="btn-win sec sm" onclick="admStoreToggleAclDrawer('${escHtml(a.id)}')">
+            👥 ${escHtml(fwTri('Permissions', 'Permissions', 'Permisos'))} ${drawerOpen ? '▴' : '▾'}
+          </button>
+        </div>
+
+        ${drawerOpen ? `
+        <div class="adm-store-acl" id="adm-store-acl-${escHtml(a.id)}">
+          <div class="adm-store-acl-row">
+            <label><strong>${escHtml(fwTri('Access policy:', 'Politique d\'accès :', 'Política de acceso:'))}</strong></label>
+            <select name="access_mode" onchange="admStoreOnAclModeChange('${escHtml(a.id)}', this.value)">
+              <option value="all" ${am === 'all' ? 'selected' : ''}>🌍 ${escHtml(fwTri('All users', 'Tous les utilisateurs', 'Todos los usuarios'))}</option>
+              <option value="allow" ${am === 'allow' ? 'selected' : ''}>✅ ${escHtml(fwTri('Allow only selected groups / users', 'Autoriser uniquement les groupes / utilisateurs cochés', 'Permitir solo grupos / usuarios seleccionados'))}</option>
+              <option value="deny" ${am === 'deny' ? 'selected' : ''}>🚫 ${escHtml(fwTri('Block selected groups / users', 'Bloquer les groupes / utilisateurs cochés', 'Bloquear grupos / usuarios seleccionados'))}</option>
+            </select>
+          </div>
+          <div class="adm-store-acl-hint">${escHtml(aclHint)}</div>
+          <div class="adm-store-acl-lists" ${am === 'all' ? 'style="display:none"' : ''}>
+            <div class="adm-acl-col">
+              <div class="adm-acl-col-title">👥 ${escHtml(fwTri('Groups', 'Groupes', 'Grupos'))}</div>
+              <div class="adm-acl-grid">${groupChecks}</div>
+            </div>
+            <div class="adm-acl-col">
+              <div class="adm-acl-col-title">👤 ${escHtml(fwTri('Users', 'Utilisateurs', 'Usuarios'))}</div>
+              <div class="adm-acl-grid">${userChecks}</div>
+            </div>
+          </div>
+          <div class="adm-store-acl-actions">
+            <button type="button" class="btn-win sm" onclick="admStoreSaveAcl('${escHtml(a.id)}')">💾 ${escHtml(fwTri('Save permissions', 'Enregistrer les droits', 'Guardar permisos'))}</button>
+            <button type="button" class="btn-win sec sm" onclick="admStoreToggleAclDrawer('${escHtml(a.id)}')">${escHtml(fwTri('Close', 'Fermer', 'Cerrar'))}</button>
+          </div>
+        </div>` : ''}
+      </div>
+    `;
+  }).join('');
+
+  return `
+    <div class="adm-store-kpis">
+      <div class="adm-store-kpi-card">
+        <span class="kpi-val">${enabledCnt} / ${apps.length}</span>
+        <span class="kpi-lbl">${escHtml(fwTri('Enabled on server', 'Apps actives sur le serveur', 'Apps activas en servidor'))}</span>
+      </div>
+      <div class="adm-store-kpi-card">
+        <span class="kpi-val">${pinnedDefCnt}</span>
+        <span class="kpi-lbl">${escHtml(fwTri('Pinned by default', 'Épinglées par défaut', 'Fijas por defecto'))}</span>
+      </div>
+      <div class="adm-store-kpi-card">
+        <span class="kpi-val">${restrictedCnt}</span>
+        <span class="kpi-lbl">${escHtml(fwTri('Custom ACL rules', 'Avec droits personnalisés', 'Con reglas de acceso'))}</span>
+      </div>
+      <div class="adm-store-kpi-card is-action">
+        <button type="button" class="btn-win" onclick="if(typeof openAppStoreWindow==='function') openAppStoreWindow()">🏪 ${escHtml(fwTri('Open User Store', 'Voir le Store utilisateur', 'Abrir Store usuario'))}</button>
+        <small>${escHtml(fwTri('Core apps (Explorer, Store, Settings) are always available.', 'Explorateur, Store et Paramètres restent toujours actifs.', 'Explorador, Store y Ajustes siempre están activos.'))}</small>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2>⚡ ${escHtml(fwTri('Quick Presets', 'Préréglages rapides', 'Ajustes rápidos'))}</h2>
+      </div>
+      <div class="adm-store-presets">
+        <button type="button" class="btn-win sec sm" onclick="admStoreBulk('enable_all')">✅ ${escHtml(fwTri('Enable all apps', 'Tout activer', 'Activar todo'))}</button>
+        <button type="button" class="btn-win sec sm" onclick="admStoreBulk('pin_all_default')">📌 ${escHtml(fwTri('Pin all by default', 'Tout sur le bureau par défaut', 'Fijar todo por defecto'))}</button>
+        <button type="button" class="btn-win sec sm" onclick="admStoreBulk('minimal_default')">🧹 ${escHtml(fwTri('Minimal desktop for new users', 'Bureau minimaliste (nouveaux comptes)', 'Escritorio mínimo (nuevos)'))}</button>
+        <button type="button" class="btn-win sec sm" onclick="admStoreBulk('disable_games')">🚫 ${escHtml(fwTri('Disable games', 'Désactiver les jeux', 'Desactivar juegos'))}</button>
+        <button type="button" class="btn-win sec sm" onclick="admStoreBulk('enable_games')">🎮 ${escHtml(fwTri('Enable games', 'Activer les jeux', 'Activar juegos'))}</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header adm-store-catalog-hdr">
+        <h2>🏪 ${escHtml(fwTri('Server Application Catalog', 'Catalogue des applications du serveur', 'Catálogo de aplicaciones del servidor'))}</h2>
+        <input type="search" class="adm-store-search" value="${escHtml(window.__admStoreQuery || '')}" oninput="admStoreSearchInput(this.value)" placeholder="${escHtml(fwTri('Filter apps…', 'Filtrer une app…', 'Filtrar apps…'))}" autocomplete="off">
+      </div>
+      <div class="adm-store-cats">
+        ${cats.map(c => `
+          <button type="button" class="adm-store-cat-pill ${activeCat === c.id ? 'active' : ''}" onclick="admStoreFilterCat('${c.id}')">
+            <span>${c.ico}</span><span>${escHtml(c.lbl)}</span><span class="cnt">${c.cnt}</span>
+          </button>`).join('')}
+      </div>
+      <div class="adm-store-grid">
+        ${cardsHtml || `<p style="opacity:.7;padding:12px">${escHtml(fwTri('No apps in this category.', 'Aucune application dans cette catégorie.', 'Sin aplicaciones en esta categoría.'))}</p>`}
+      </div>
+    </div>
+  `;
+}
+
+window.admStoreQuickToggle = admStoreQuickToggle;
+window.admStoreBulk = admStoreBulk;
+window.admStoreInstallModule = admStoreInstallModule;
+window.admStoreFilterCat = admStoreFilterCat;
+window.admStoreSearchInput = admStoreSearchInput;
+window.admStoreToggleAclDrawer = admStoreToggleAclDrawer;
+window.admStoreOnAclModeChange = admStoreOnAclModeChange;
+window.admStoreSaveAcl = admStoreSaveAcl;
+
 
 
 

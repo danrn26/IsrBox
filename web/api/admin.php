@@ -786,6 +786,64 @@ if ($sub === 'add_user') {
 } elseif ($sub === 'qc_client_deactivate') {
     [$rc, $msg] = call_mgr(['--api-qc-client-deactivate'], 30);
     $okMsg = 'QuickConnect disconnected / Déconnecté.';
+} elseif ($sub === 'store_admin_save') {
+    $appId = strtolower(trim((string)($_POST['app_id'] ?? '')));
+    if ($appId === '' || !preg_match('/^[a-z0-9_-]{1,32}$/', $appId)) {
+        $msg = 'Invalid application ID.';
+    } else {
+        $patch = [];
+        if (array_key_exists('enabled', $_POST)) {
+            $patch['enabled'] = in_array(strtolower(trim((string)$_POST['enabled'])), ['1', 'true', 'yes', 'on'], true);
+        }
+        if (array_key_exists('default_pinned', $_POST)) {
+            $patch['default_pinned'] = in_array(strtolower(trim((string)$_POST['default_pinned'])), ['1', 'true', 'yes', 'on'], true);
+        }
+        if (array_key_exists('access_mode', $_POST)) {
+            $am = strtolower(trim((string)$_POST['access_mode']));
+            if (in_array($am, ['all', 'allow', 'deny'], true)) {
+                $patch['access_mode'] = $am;
+            }
+        }
+        foreach (['allowed_users', 'allowed_groups', 'denied_users', 'denied_groups'] as $k) {
+            if (array_key_exists($k, $_POST)) {
+                $rawList = $_POST[$k];
+                if (is_string($rawList)) {
+                    $dec = json_decode($rawList, true);
+                    $rawList = is_array($dec) ? $dec : array_filter(array_map('trim', explode(',', $rawList)));
+                }
+                $patch[$k] = is_array($rawList) ? array_values(array_filter(array_map('strval', $rawList))) : [];
+            }
+        }
+        [$rc, $msg] = call_mgr(['--api-store-admin-save', $appId, json_encode($patch, JSON_UNESCAPED_UNICODE)]);
+        $okMsg = "App Store updated ({$appId}) / App Store mis à jour.";
+    }
+} elseif ($sub === 'store_admin_bulk') {
+    $preset = strtolower(trim((string)($_POST['preset'] ?? '')));
+    $allowedPresets = ['enable_all', 'pin_all_default', 'minimal_default', 'disable_games', 'enable_games'];
+    if (!in_array($preset, $allowedPresets, true)) {
+        $msg = 'Invalid App Store bulk preset.';
+    } else {
+        [$rc, $msg] = call_mgr(['--api-store-admin-bulk', $preset]);
+        $okMsg = 'App Store preset applied / Préréglage App Store appliqué.';
+    }
+} elseif ($sub === 'store_admin_install') {
+    $mod = strtolower(trim((string)($_POST['module'] ?? '')));
+    $appId = strtolower(trim((string)($_POST['app_id'] ?? '')));
+    if (!in_array($mod, ['firefox', 'calibre', 'office'], true)) {
+        $msg = 'Invalid optional module name.';
+    } else {
+        set_time_limit(660);
+        [$rc, $msg] = call_mgr(['--api-module-install', $mod], 660);
+        if ($rc === 0 && $appId !== '' && preg_match('/^[a-z0-9_-]{1,32}$/', $appId)) {
+            call_mgr(['--api-store-admin-save', $appId, json_encode(['enabled' => true])]);
+        }
+        $labels = [
+            'firefox' => 'Firefox installé et activé dans l\'App Store.',
+            'calibre' => 'Calibre (EPUB) installé et activé dans l\'App Store.',
+            'office' => 'IsrBox Office installé et activé dans l\'App Store.',
+        ];
+        $okMsg = $labels[$mod] ?? 'Module installed.';
+    }
 }
 
 $statusObj = null;

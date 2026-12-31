@@ -543,6 +543,16 @@ if ($ffaRc === 0) {
         $firefox_allowed = (bool)$ffa['allowed'];
     }
 }
+$store_state = ['allowed_ids' => [], 'pinned_ids' => [], 'apps' => []];
+if (!$force_2fa_setup) {
+    [$stRc, $stJson] = call_mgr(['--api-store-user-get', $cur_user], 10);
+    if ($stRc === 0) {
+        $stDec = json_decode($stJson, true);
+        if (is_array($stDec) && isset($stDec['allowed_ids'])) {
+            $store_state = $stDec;
+        }
+    }
+}
 $ip_addr = (string)($_SERVER['SERVER_ADDR'] ?? '');
 if ($ip_addr === '' || $ip_addr === '127.0.0.1' || $ip_addr === '::1') {
     $ip_addr = (string)($_SERVER['HTTP_HOST'] ?? $hostname);
@@ -664,6 +674,11 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
     <span class="d-lbl" data-i18n="desk_mines">Démineur</span>
   </div>
 
+  <div class="desktop-icon" data-desk-id="app:store" onclick="openAppStoreWindow()">
+    <span class="d-ico" data-app-icon="store" data-icon-size="lg">🏪</span>
+    <span class="d-lbl" data-i18n="desk_store">App Store</span>
+  </div>
+
   <div class="desktop-icon" data-desk-id="app:settings" onclick="openSettingsWindow()">
     <span class="d-ico" data-app-icon="settings" data-icon-size="lg">⚙️</span>
     <span class="d-lbl" data-i18n="desk_settings">Paramètres</span>
@@ -703,70 +718,74 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
   </div>
 
   <div id="start-apps-grid" class="start-apps-grid">
-    <button type="button" class="start-app-tile" data-kw="explorer fichiers dossiers files folders" onclick="toggleStartMenu(false); openExplorerWindow('home', '', null)">
+    <button type="button" class="start-app-tile" data-app-id="explorer" data-kw="explorer fichiers dossiers files folders" onclick="toggleStartMenu(false); openExplorerWindow('home', '', null)">
       <span class="st-ico" data-app-icon="explorer" data-icon-size="md">📁</span>
       <span class="st-lbl" data-i18n="desk_explorer">Explorateur</span>
     </button>
-    <button type="button" class="start-app-tile" data-kw="public partage share dossier commun" onclick="toggleStartMenu(false); openExplorerWindow('public', '', 'Public')">
+    <button type="button" class="start-app-tile" data-app-id="public" data-kw="public partage share dossier commun" onclick="toggleStartMenu(false); openExplorerWindow('public', '', 'Public')">
       <span class="st-ico" data-app-icon="public" data-icon-size="md">🌐</span>
       <span class="st-lbl" data-i18n="sm_public">Partage Public</span>
     </button>
-    <button type="button" class="start-app-tile" data-kw="notepad bloc notes texte editeur code" onclick="toggleStartMenu(false); openNotepadWindow()">
+    <button type="button" class="start-app-tile" data-app-id="store" data-kw="store magasin boutique apps applications installer catalogue" onclick="toggleStartMenu(false); openAppStoreWindow()">
+      <span class="st-ico" data-app-icon="store" data-icon-size="md">🏪</span>
+      <span class="st-lbl" data-i18n="desk_store">App Store</span>
+    </button>
+    <button type="button" class="start-app-tile" data-app-id="notepad" data-kw="notepad bloc notes texte editeur code" onclick="toggleStartMenu(false); openNotepadWindow()">
       <span class="st-ico" data-app-icon="notepad" data-icon-size="md">📝</span>
       <span class="st-lbl" data-i18n="desk_notepad">Bloc-notes Pro</span>
     </button>
-    <button type="button" class="start-app-tile" data-kw="epub livre ebook book studio" onclick="toggleStartMenu(false); openEpubEditor()">
+    <button type="button" class="start-app-tile" data-app-id="epub" data-kw="epub livre ebook book studio" onclick="toggleStartMenu(false); openEpubEditor()">
       <span class="st-ico" data-app-icon="epub" data-icon-size="md">📖</span>
       <span class="st-lbl" data-i18n="desk_epub">Éditeur EPUB</span>
     </button>
-    <button type="button" class="start-app-tile" data-kw="photos galerie albums images diaporama trier visionner gallery" onclick="toggleStartMenu(false); openPhotosWindow()">
+    <button type="button" class="start-app-tile" data-app-id="photos" data-kw="photos galerie albums images diaporama trier visionner gallery" onclick="toggleStartMenu(false); openPhotosWindow()">
       <span class="st-ico" data-app-icon="photos" data-icon-size="md">🖼️</span>
       <span class="st-lbl" data-i18n="desk_photos">Photos</span>
     </button>
-    <button type="button" class="start-app-tile" data-kw="photo image retouche studio dessin" onclick="toggleStartMenu(false); openPhotoEditorWindow()">
+    <button type="button" class="start-app-tile" data-app-id="photo" data-kw="photo image retouche studio dessin" onclick="toggleStartMenu(false); openPhotoEditorWindow()">
       <span class="st-ico" data-app-icon="photo" data-icon-size="md">🎨</span>
       <span class="st-lbl" data-i18n="desk_photo">Éditeur Photo</span>
     </button>
-    <button type="button" class="start-app-tile" data-kw="pdf document signer fusionner" onclick="toggleStartMenu(false); openPdfEditorWindow()">
+    <button type="button" class="start-app-tile" data-app-id="pdf" data-kw="pdf document signer fusionner" onclick="toggleStartMenu(false); openPdfEditorWindow()">
       <span class="st-ico" data-app-icon="pdf" data-icon-size="md">📕</span>
       <span class="st-lbl" data-i18n="desk_pdf">Éditeur PDF</span>
     </button>
-    <button type="button" class="start-app-tile" data-kw="archive zip 7z rar tar gz xz zst compresser decompresser extraire" onclick="toggleStartMenu(false); openArchiveWindow()">
+    <button type="button" class="start-app-tile" data-app-id="archive" data-kw="archive zip 7z rar tar gz xz zst compresser decompresser extraire" onclick="toggleStartMenu(false); openArchiveWindow()">
       <span class="st-ico" data-app-icon="archive" data-icon-size="md">📦</span>
       <span class="st-lbl" data-i18n="desk_archive">Archiveur</span>
     </button>
-    <button type="button" class="start-app-tile" data-kw="office word excel powerpoint collabora suite" onclick="toggleStartMenu(false); openOfficeWindow()">
+    <button type="button" class="start-app-tile" data-app-id="office" data-kw="office word excel powerpoint collabora suite" onclick="toggleStartMenu(false); openOfficeWindow()">
       <span class="st-ico" data-app-icon="office" data-icon-size="md">📊</span>
       <span class="st-lbl" data-i18n="desk_office">IsrBox Office</span>
     </button>
-    <button type="button" class="start-app-tile" data-kw="mail messagerie email courrier imap smtp" onclick="toggleStartMenu(false); openMailWindow()">
+    <button type="button" class="start-app-tile" data-app-id="mail" data-kw="mail messagerie email courrier imap smtp" onclick="toggleStartMenu(false); openMailWindow()">
       <span class="st-ico" data-app-icon="mail" data-icon-size="md">📧</span>
       <span class="st-lbl" data-i18n="desk_mail">Messagerie</span>
     </button>
     <?php if ($firefox_allowed): ?>
-    <button type="button" class="start-app-tile" data-kw="firefox navigateur web browser internet" onclick="toggleStartMenu(false); openFirefoxWindow()">
+    <button type="button" class="start-app-tile" data-app-id="firefox" data-kw="firefox navigateur web browser internet" onclick="toggleStartMenu(false); openFirefoxWindow()">
       <span class="st-ico" data-app-icon="firefox" data-icon-size="md">🦊</span>
       <span class="st-lbl" data-i18n="desk_firefox">Firefox</span>
     </button>
     <?php endif; ?>
-    <button type="button" class="start-app-tile" data-kw="calculatrice calculator maths scientifique convertisseur" onclick="toggleStartMenu(false); openCalculatorWindow()">
+    <button type="button" class="start-app-tile" data-app-id="calculator" data-kw="calculatrice calculator maths scientifique convertisseur" onclick="toggleStartMenu(false); openCalculatorWindow()">
       <span class="st-ico" data-app-icon="calculator" data-icon-size="md">🧮</span>
       <span class="st-lbl" data-i18n="desk_calc">Calculatrice</span>
     </button>
-    <button type="button" class="start-app-tile" data-kw="solitaire jeu cartes klondike game cards solitario" onclick="toggleStartMenu(false); openSolitaireWindow()">
+    <button type="button" class="start-app-tile" data-app-id="solitaire" data-kw="solitaire jeu cartes klondike game cards solitario" onclick="toggleStartMenu(false); openSolitaireWindow()">
       <span class="st-ico" data-app-icon="solitaire" data-icon-size="md">🃏</span>
       <span class="st-lbl" data-i18n="desk_solitaire">Solitaire</span>
     </button>
-    <button type="button" class="start-app-tile" data-kw="mines demineur minesweeper buscaminas jeu game bombe" onclick="toggleStartMenu(false); openMinesWindow()">
+    <button type="button" class="start-app-tile" data-app-id="mines" data-kw="mines demineur minesweeper buscaminas jeu game bombe" onclick="toggleStartMenu(false); openMinesWindow()">
       <span class="st-ico" data-app-icon="mines" data-icon-size="md">💣</span>
       <span class="st-lbl" data-i18n="desk_mines">Démineur</span>
     </button>
-    <button type="button" class="start-app-tile" data-kw="parametres settings langue theme quotas 2fa" onclick="toggleStartMenu(false); openSettingsWindow()">
+    <button type="button" class="start-app-tile" data-app-id="settings" data-kw="parametres settings langue theme quotas 2fa" onclick="toggleStartMenu(false); openSettingsWindow()">
       <span class="st-ico" data-app-icon="settings" data-icon-size="md">⚙️</span>
       <span class="st-lbl" data-i18n="desk_settings">Paramètres</span>
     </button>
     <?php if ($is_admin): ?>
-    <button type="button" class="start-app-tile is-admin-tile" data-kw="admin administration serveur securite firewall vpn users" onclick="toggleStartMenu(false); openAdminWindow('overview')">
+    <button type="button" class="start-app-tile is-admin-tile" data-app-id="admin" data-kw="admin administration serveur securite firewall vpn users" onclick="toggleStartMenu(false); openAdminWindow('overview')">
       <span class="st-ico" data-app-icon="admin" data-icon-size="md">🛡️</span>
       <span class="st-lbl" data-i18n="desk_admin">Administration</span>
     </button>
@@ -1352,6 +1371,11 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
 
         <div class="adm-nav-group">
           <div class="adm-nav-cat" data-i18n="adm_cat_apps">Applications &amp; Système</div>
+          <button type="button" class="admin-tab-btn" data-atab="store" data-kw="store magasin boutique apps applications permissions groupes utilisateurs catalogue installer">
+            <span class="adm-nav-ico">🏪</span>
+            <span class="adm-nav-lbl" data-i18n="tab_store">App Store</span>
+            <span class="adm-nav-badge" data-abdg="store"></span>
+          </button>
           <button type="button" class="admin-tab-btn" data-atab="office" data-kw="office collabora libreoffice word excel powerpoint wopi documents">
             <span class="adm-nav-ico">📊</span>
             <span class="adm-nav-lbl" data-i18n="tab_office">IsrBox Office</span>
@@ -1520,6 +1544,7 @@ const IS_ADMIN = <?= json_encode($is_admin, $jsonFlags) ?>;
 const SESSION_IDLE_MIN = <?= json_encode($session_idle_min, $jsonFlags) ?>;
 const FORCE_2FA_SETUP = <?= json_encode($force_2fa_setup, $jsonFlags) ?>;
 const INITIAL_FDATA = <?= json_encode($fdata, $jsonFlags) ?>;
+let userStoreState = <?= json_encode($store_state, $jsonFlags) ?>;
 let adminStatusData = <?= json_encode($data, $jsonFlags) ?>;
 const QUOTA_PRESETS = [[0,'∞'],[5,'5 GB'],[10,'10 GB'],[25,'25 GB'],[50,'50 GB'],[100,'100 GB'],[250,'250 GB'],[500,'500 GB']];
 const WEEK_DAYS = [['Mon','Lun / Mon'],['Tue','Mar / Tue'],['Wed','Mer / Wed'],['Thu','Jeu / Thu'],['Fri','Ven / Fri'],['Sat','Sam / Sat'],['Sun','Dim / Sun']];
@@ -1560,6 +1585,7 @@ function updateClock() {
 <script src="/js/office-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/mail-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/firefox-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
+<script src="/js/store-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <?php if ($is_admin): ?>
 <script src="/js/admin-panel.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <?php endif; ?>
@@ -1569,6 +1595,7 @@ initAppearance();
 updateClock();
 setInterval(updateClock, 15000);
 renderDesktopShortcuts();
+if (typeof applyUserAppStoreVisibility === 'function') applyUserAppStoreVisibility(userStoreState);
 if (typeof initDesktopIconsGrid === 'function') initDesktopIconsGrid();
 restoreOpenWindowsSession(<?= json_encode($init_share, $jsonFlags) ?>, <?= json_encode($init_path, $jsonFlags) ?>);
 

@@ -288,6 +288,42 @@ const WIN_TUTORIALS = {
       tip: 'Haz doble clic en la barra de título para maximizar o restaurar.'
     }
   },
+  store: {
+    icon: '🏪',
+    fr: {
+      title: 'IsrBox App Store',
+      desc: 'Découvrez et épinglez sur votre bureau les applications autorisées par votre administrateur.',
+      steps: [
+        'Filtrez par catégorie (Bureautique, Médias, Utilitaires, Jeux) ou utilisez la barre de recherche.',
+        'Cliquez sur « + Ajouter au bureau » pour afficher une application sur votre Bureau.',
+        'Cliquez sur « Retirer » à tout moment pour alléger votre Bureau sans perdre vos données.',
+        'Cliquez sur « Ouvrir » pour lancer une application directement depuis le magasin.'
+      ],
+      tip: 'Votre sélection d\'applications est sauvegardée sur le serveur et vous suit sur tous vos appareils.'
+    },
+    en: {
+      title: 'IsrBox App Store',
+      desc: 'Browse and pin applications enabled for your account by your server administrator.',
+      steps: [
+        'Filter by category (Office, Media, Tools, Games) or search by keyword.',
+        'Click "+ Add to desktop" to pin an app onto your personal desktop.',
+        'Click "Remove" anytime to declutter your desktop without losing data.',
+        'Click "Open" to launch any authorized application directly from the store.'
+      ],
+      tip: 'Your desktop app selection is saved per account on the server.'
+    },
+    es: {
+      title: 'IsrBox App Store',
+      desc: 'Explora y fija en tu escritorio las aplicaciones autorizadas por tu administrador.',
+      steps: [
+        'Filtra por categoría (Ofimática, Multimedia, Utilidades, Juegos) o usa el buscador.',
+        'Pulsa «+ Añadir al escritorio» para mostrar una app en tu escritorio.',
+        'Pulsa «Quitar» en cualquier momento para mantener tu escritorio limpio.',
+        'Pulsa «Abrir» para iniciar una aplicación directamente desde la tienda.'
+      ],
+      tip: 'Tu selección de apps se guarda en el servidor y te acompaña en todos tus dispositivos.'
+    }
+  },
   admin: {
     icon: '🛡️',
     fr: {
@@ -1897,7 +1933,7 @@ function deskPxToCell(left, top, bounds) {
 function layoutDesktopIcons() {
   const desk = document.getElementById('desktop-area');
   if (!desk) return;
-  const icons = Array.from(desk.querySelectorAll('.desktop-icon'));
+  const icons = Array.from(desk.querySelectorAll('.desktop-icon:not(.store-hidden)'));
   const bounds = getDesktopGridBounds();
   const saved = loadDesktopIconPositions();
   const occupied = new Set();

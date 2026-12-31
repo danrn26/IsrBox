@@ -32,6 +32,7 @@ MUTATING_CMDS = {
     "--api-qc-client-activate", "--api-qc-client-deactivate",
     "--api-webdav-set",
     "--api-office-install", "--api-office-set", "--api-office-create",
+    "--api-store-admin-save", "--api-store-admin-bulk", "--api-store-user-toggle",
 }
 
 MUTATE_LOCK = threading.Lock()

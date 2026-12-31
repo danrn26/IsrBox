@@ -206,6 +206,27 @@ if ($act === 'ajax_upload') {
     $decoded = decode_mgr_json($out);
     $decoded['ok'] = true;
     api_json($decoded);
+} elseif ($act === 'ajax_store_get') {
+    [$rc, $out] = call_mgr(['--api-store-user-get', $cur_user]);
+    if ($rc !== 0) {
+        api_json(['ok' => false, 'error' => $out]);
+    }
+    $decoded = decode_mgr_json($out);
+    $decoded['ok'] = true;
+    api_json($decoded);
+} elseif ($act === 'ajax_store_toggle') {
+    $appId = strtolower(clean_str($_POST['app_id'] ?? '', 32));
+    $pin = in_array(strtolower(trim((string)($_POST['pin'] ?? '1'))), ['1', 'true', 'yes', 'on'], true) ? '1' : '0';
+    if ($appId === '' || !preg_match('/^[a-z0-9_-]{1,32}$/', $appId)) {
+        api_json(['ok' => false, 'error' => 'Invalid application ID.']);
+    }
+    [$rc, $out] = call_mgr(['--api-store-user-toggle', $cur_user, $appId, $pin]);
+    if ($rc !== 0) {
+        api_json(['ok' => false, 'error' => $out]);
+    }
+    $decoded = decode_mgr_json($out);
+    $decoded['ok'] = true;
+    api_json($decoded);
 }
 
 api_json(['ok' => false, 'error' => 'Unknown desktop action.'], 400);

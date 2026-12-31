@@ -151,6 +151,7 @@ def api_do_update(conn):
         "pdf_manager.py", "security_manager.py", "mail_helper.py", "epub_helper.py",
         "webdav_manager.py", "webdav_server.py", "office_manager.py", "office_wopi_server.py",
         "quickconnect_manager.py", "archive_manager.py", "photos_manager.py", "network_manager.py",
+        "app_store_manager.py",
     ):
         fp = os.path.join(BIN_DIR, pyf)
         if os.path.isfile(fp):
@@ -3131,9 +3132,22 @@ def api_status(conn):
         "webdav": _get_webdav_admin_overview(conn),
         "office": (off_ov := _get_office_admin_overview()),
         "network": _get_network_mode_info(conn, st, sec_ov),
-        "optional_modules": _get_optional_modules_status(ff_ov, off_ov),
+        "optional_modules": (opt_mods := _get_optional_modules_status(ff_ov, off_ov)),
+        "app_store": _get_store_admin_overview(conn, opt_mods),
         "quickconnect": _get_qc_admin_overview(),
     }
+
+def _get_store_mod():
+    if BIN_DIR not in sys.path:
+        sys.path.insert(0, BIN_DIR)
+    import app_store_manager as asm
+    return asm
+
+def _get_store_admin_overview(conn, opt_mods=None):
+    try:
+        return _get_store_mod().get_admin_store_overview(conn, opt_mods)
+    except Exception:
+        return {"apps": [], "enabled_count": 0, "restricted_count": 0, "total_count": 0}
 
 def _get_webdav_mod():
     if BIN_DIR not in sys.path:
@@ -3857,6 +3871,37 @@ def dispatch_command(argv, conn):
         mod_name = argv[2] if len(argv) > 2 else ""
         res = _install_optional_module(conn, mod_name)
         return json.dumps(res)
+    elif cmd.startswith("--api-store-"):
+        asm = _get_store_mod()
+        if cmd == "--api-store-user-get":
+            u = argv[2] if len(argv) > 2 else ""
+            is_adm_u = u in get_admin_users(conn)
+            return json.dumps({"ok": True, **asm.get_user_store_state(conn, u, is_admin=is_adm_u)})
+        elif cmd == "--api-store-user-toggle":
+            u = argv[2] if len(argv) > 2 else ""
+            app_id = argv[3] if len(argv) > 3 else ""
+            pin_flag = str(argv[4] if len(argv) > 4 else "1").strip().lower() in ("1", "true", "yes", "on")
+            is_adm_u = u in get_admin_users(conn)
+            st_u = asm.toggle_user_app_pin(conn, u, app_id, pin_flag, is_admin=is_adm_u)
+            return json.dumps({"ok": True, **st_u})
+        elif cmd == "--api-store-admin-get":
+            return json.dumps({"ok": True, **asm.get_admin_store_overview(conn)})
+        elif cmd == "--api-store-admin-save":
+            app_id = argv[2] if len(argv) > 2 else ""
+            patch = json.loads(argv[3]) if len(argv) > 3 else {}
+            asm.update_single_app_policy(conn, app_id, patch)
+            log_audit(conn, "STORE_APP_UPDATE", app_id, json.dumps({
+                "enabled": patch.get("enabled"),
+                "default_pinned": patch.get("default_pinned"),
+                "access_mode": patch.get("access_mode"),
+            }))
+            return json.dumps({"ok": True, **asm.get_admin_store_overview(conn)})
+        elif cmd == "--api-store-admin-bulk":
+            preset = argv[2] if len(argv) > 2 else ""
+            asm.apply_bulk_preset(conn, preset)
+            log_audit(conn, "STORE_BULK", preset, f"Applied App Store preset '{preset}'")
+            return json.dumps({"ok": True, **asm.get_admin_store_overview(conn)})
+        raise RuntimeError(f"Unknown store command: {cmd}")
     elif cmd.startswith("--api-qc-"):
         qm = _get_qc_mod()
         if cmd == "--api-qc-status":
