@@ -4147,5 +4147,7 @@ body:not(.theme-light) .mon-svc-state.warn { color:#fbbf24; }
 .ml-resizer.dragging::after { background:var(--win-accent); opacity:1; height:48px; }
 .ml-wrap.ml-resizing { user-select:none; cursor:col-resize !important; }
 .ml-wrap.ml-resizing iframe { pointer-events:none !important; }
+.ct-dragging { opacity:0.45; }
+
 
 

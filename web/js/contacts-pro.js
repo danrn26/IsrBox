@@ -468,6 +468,74 @@
     document.body.appendChild(modal);
   }
 
+  let _draggedContactIds = null;
+
+  function getAllContactGroups(state) {
+    const cats = new Set(['Personnel', 'Travail', 'Famille']);
+    (state.customGroups || []).forEach(g => { if (g) cats.add(g); });
+    (state.contacts || []).forEach(c => (c.categories || []).forEach(g => { if (g) cats.add(g); }));
+    return Array.from(cats);
+  }
+
+  function showCtxMenu(x, y, items) {
+    if (window.IsrMailExtras && typeof window.IsrMailExtras.showMailContextMenu === 'function') {
+      window.IsrMailExtras.showMailContextMenu(x, y, items);
+    }
+  }
+
+  function openGroupPickerMenu(x, y, ids, ctx, op = 'set_category') {
+    const groups = getAllContactGroups(ctx.state);
+    const applyGrp = async (grpName) => {
+      const name = String(grpName || '').trim();
+      if (!name) return;
+      const r = await ctx.mailApi('contacts_bulk', { ids: ids.join(','), op, value: name });
+      if (r.ok) {
+        ctx.state.selectedContactIds?.clear();
+        await ctx.reloadContacts();
+        showToast(
+          op === 'add_category'
+            ? mT(`Added ${ids.length} contact(s) to "${name}"`, `${ids.length} contact(s) ajouté(s) au groupe « ${name} »`)
+            : mT(`Moved ${ids.length} contact(s) to "${name}"`, `${ids.length} contact(s) déplacé(s) dans « ${name} »`),
+          'ok'
+        );
+      } else {
+        showToast(r.error || 'Error', 'err');
+      }
+    };
+    const items = groups.map(g => ({
+      ico: '🏷️',
+      label: g,
+      onClick: () => applyGrp(g)
+    }));
+    items.push('sep');
+    items.push({
+      ico: '➕',
+      label: mT('New group...', 'Nouveau groupe...'),
+      onClick: () => {
+        const ng = (prompt(mT('New group name:', 'Nom du nouveau groupe :')) || '').trim();
+        if (!ng) return;
+        if (!ctx.state.customGroups) ctx.state.customGroups = [];
+        if (!ctx.state.customGroups.includes(ng)) ctx.state.customGroups.push(ng);
+        applyGrp(ng);
+      }
+    });
+    if (op === 'set_category') {
+      items.push({
+        ico: '🧹',
+        label: mT('Remove from all groups', 'Retirer de tous les groupes'),
+        onClick: async () => {
+          const r = await ctx.mailApi('contacts_bulk', { ids: ids.join(','), op: 'set_category', value: '' });
+          if (r.ok) {
+            ctx.state.selectedContactIds?.clear();
+            await ctx.reloadContacts();
+            showToast(mT('Group cleared', 'Groupe retiré'), 'ok');
+          }
+        }
+      });
+    }
+    setTimeout(() => showCtxMenu(x, y, items), 10);
+  }
+
   /* ==================== CONTACTS PRO SIDEBAR ==================== */
   function renderSidebar(ctx) {
     const { state, sideDynamic } = ctx;
@@ -476,9 +544,7 @@
     const dir = state.directory || [];
     const favCnt = contacts.filter(c => c.favorite).length;
 
-    const cats = new Set(['Personnel', 'Travail', 'Famille']);
-    contacts.forEach(c => (c.categories || []).forEach(g => { if (g) cats.add(g); }));
-    const catList = Array.from(cats);
+    const catList = getAllContactGroups(state);
     const bdays = getUpcomingBirthdays(contacts);
 
     sideDynamic.innerHTML = `
@@ -487,11 +553,11 @@
           <span class="ml-folder-lbl">📇 ${mT('All contacts', 'Tous les contacts')}</span>
           <span class="ml-count-pill">${contacts.length}</span>
         </div>
-        <div class="ml-folder-row ${state.contactCat === '__fav__' ? 'active' : ''}" data-cc="__fav__">
+        <div class="ml-folder-row ${state.contactCat === '__fav__' ? 'active' : ''}" data-cc="__fav__" data-drop-role="fav" title="${mT('Drop contacts here to favorite', 'Glissez un contact ici pour le mettre en favori')}">
           <span class="ml-folder-lbl">⭐ ${mT('Favorites', 'Favoris')}</span>
           <span class="ml-count-pill">${favCnt}</span>
         </div>
-        <div class="ml-folder-row ${state.contactCat === '__shared__' ? 'active' : ''}" data-cc="__shared__">
+        <div class="ml-folder-row ${state.contactCat === '__shared__' ? 'active' : ''}" data-cc="__shared__" data-drop-role="shared" title="${mT('Drop contacts here to share', 'Glissez un contact ici pour le partager')}">
           <span class="ml-folder-lbl">🤝 ${mT('Shared Book', 'Carnet partagé')}</span>
           <span class="ml-count-pill">${shared.length}</span>
         </div>
@@ -500,11 +566,14 @@
           <span class="ml-count-pill">${dir.length}</span>
         </div>
 
-        <div class="ml-side-section-hdr"><span>🏷️ ${mT('Groups', 'Groupes')}</span></div>
+        <div class="ml-side-section-hdr">
+          <span>🏷️ ${mT('Groups', 'Groupes')}</span>
+          <button type="button" class="cmd-btn ct-add-grp-btn" title="${mT('Create a new group', 'Créer un nouveau groupe')}" style="padding:0 5px;font-size:.68rem">＋</button>
+        </div>
         ${catList.map(cat => {
           const members = contacts.filter(c => (c.categories || []).some(g => g.toLowerCase() === cat.toLowerCase()));
           return `
-            <div class="ml-folder-row ${state.contactCat === cat ? 'active' : ''}" data-cc="${escHtml(cat)}">
+            <div class="ml-folder-row ${state.contactCat === cat ? 'active' : ''}" data-cc="${escHtml(cat)}" data-drop-role="group" title="${mT('Drop contact here to move (Ctrl+drop to add)', 'Glissez un contact ici pour le déplacer (Ctrl+glisser pour ajouter)')}">
               <span class="ml-folder-lbl">🏷️ ${escHtml(cat)}</span>
               <span style="display:inline-flex;align-items:center;gap:3px">
                 ${members.some(m => m.email) ? `<button type="button" class="cmd-btn ct-grp-mail" data-grp="${escHtml(cat)}" title="${mT('Email this group', 'Écrire à tout ce groupe')}" style="padding:0 4px;font-size:.66rem">✉️</button>` : ''}
@@ -537,12 +606,83 @@
         </div>
       </div>`;
 
-    sideDynamic.querySelectorAll('[data-cc]').forEach(row => row.onclick = (e) => {
-      if (e.target.closest('.ct-grp-mail')) return;
-      state.contactCat = row.dataset.cc;
-      state.contactLetter = '';
+    const addGrpBtn = sideDynamic.querySelector('.ct-add-grp-btn');
+    if (addGrpBtn) addGrpBtn.onclick = () => {
+      const ng = (prompt(mT('New group name:', 'Nom du nouveau groupe :')) || '').trim();
+      if (!ng) return;
+      if (!state.customGroups) state.customGroups = [];
+      if (!state.customGroups.includes(ng)) state.customGroups.push(ng);
+      state.contactCat = ng;
       renderSidebar(ctx);
       renderWorkspace(ctx, false);
+      showToast(mT(`Group "${ng}" created — drop contacts onto it!`, `Groupe « ${ng} » créé — glissez vos contacts dessus !`), 'ok');
+    };
+
+    sideDynamic.querySelectorAll('[data-cc]').forEach(row => {
+      row.onclick = (e) => {
+        if (e.target.closest('.ct-grp-mail')) return;
+        state.contactCat = row.dataset.cc;
+        state.contactLetter = '';
+        renderSidebar(ctx);
+        renderWorkspace(ctx, false);
+      };
+
+      const dropRole = row.dataset.dropRole;
+      if (dropRole) {
+        row.addEventListener('dragover', (e) => {
+          if (!_draggedContactIds || !_draggedContactIds.length) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = (e.ctrlKey || e.shiftKey) ? 'copy' : 'move';
+          row.classList.add('drag-target');
+        });
+        row.addEventListener('dragleave', () => row.classList.remove('drag-target'));
+        row.addEventListener('drop', async (e) => {
+          e.preventDefault();
+          row.classList.remove('drag-target');
+          let ids = _draggedContactIds ? _draggedContactIds.slice() : [];
+          try {
+            const raw = e.dataTransfer.getData('application/x-isrcontacts-ids');
+            if (raw) {
+              const parsed = JSON.parse(raw);
+              if (Array.isArray(parsed.ids) && parsed.ids.length) ids = parsed.ids;
+            }
+          } catch (_) {}
+          _draggedContactIds = null;
+          if (!ids.length) return;
+
+          if (dropRole === 'fav') {
+            const r = await ctx.mailApi('contacts_bulk', { ids: ids.join(','), op: 'favorite' });
+            if (r.ok) {
+              state.selectedContactIds?.clear();
+              await ctx.reloadContacts();
+              showToast(mT(`Added ${ids.length} contact(s) to Favorites!`, `⭐ ${ids.length} contact(s) ajouté(s) aux Favoris !`), 'ok');
+            }
+          } else if (dropRole === 'shared') {
+            const r = await ctx.mailApi('contacts_bulk', { ids: ids.join(','), op: 'share' });
+            if (r.ok) {
+              state.selectedContactIds?.clear();
+              await ctx.reloadContacts();
+              showToast(mT(`Shared ${ids.length} contact(s)!`, `🤝 ${ids.length} contact(s) partagé(s) !`), 'ok');
+            }
+          } else if (dropRole === 'group') {
+            const targetGrp = row.dataset.cc;
+            const op = (e.ctrlKey || e.shiftKey) ? 'add_category' : 'set_category';
+            const r = await ctx.mailApi('contacts_bulk', { ids: ids.join(','), op, value: targetGrp });
+            if (r.ok) {
+              state.selectedContactIds?.clear();
+              await ctx.reloadContacts();
+              showToast(
+                op === 'add_category'
+                  ? mT(`Added ${ids.length} contact(s) to "${targetGrp}"!`, `🏷️ ${ids.length} contact(s) ajouté(s) au groupe « ${targetGrp} » !`)
+                  : mT(`Moved ${ids.length} contact(s) to "${targetGrp}"!`, `🏷️ ${ids.length} contact(s) déplacé(s) dans « ${targetGrp} » !`),
+                'ok'
+              );
+            } else {
+              showToast(r.error || 'Error', 'err');
+            }
+          }
+        });
+      }
     });
     sideDynamic.querySelectorAll('.ct-grp-mail').forEach(btn => btn.onclick = (e) => {
       e.stopPropagation();
@@ -679,7 +819,7 @@
 
     const listRowsHtml = filtered.length
       ? filtered.map(c => `
-          <div class="ml-msg-row ${!editNew && active && String(active.id) === String(c.id) ? 'active' : ''}" data-cid="${c.id}">
+          <div class="ml-msg-row ${!editNew && active && String(active.id) === String(c.id) ? 'active' : ''}" data-cid="${c.id}" draggable="${c.readonly_shared ? 'false' : 'true'}">
             ${!c.readonly_shared ? `<input type="checkbox" class="ct-sel-chk" data-cid="${c.id}" ${state.selectedContactIds.has(String(c.id)) ? 'checked' : ''}>` : ''}
             ${avatarHtml(c, 34)}
             <div class="ml-msg-meta">
@@ -861,7 +1001,7 @@
           </div>` : ''}
         ${state.contactViewMode === 'cards'
           ? `<div style="flex:1;overflow-y:auto;padding:12px"><div class="ct-cards-grid">${filtered.map(c => `
-              <div class="ct-card-tile" data-cid="${c.id}" style="cursor:pointer">
+              <div class="ct-card-tile" data-cid="${c.id}" draggable="${c.readonly_shared ? 'false' : 'true'}" style="cursor:pointer">
                 <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
                   ${avatarHtml(c, 42)}
                   <div style="min-width:0;flex:1">
@@ -927,11 +1067,154 @@
       const r = await ctx.mailApi('contacts_bulk', { ids: ids.join(','), op, value: val });
       if (r.ok) { state.selectedContactIds.clear(); await ctx.reloadContacts(); showToast(mT('Bulk action done!', 'Action groupée effectuée !'), 'ok'); }
     });
-    secContacts.querySelectorAll('[data-cid]').forEach(row => row.onclick = (e) => {
-      if (e.target.closest('input,button,a')) return;
-      state.activeContactId = row.dataset.cid;
-      if (state.contactViewMode === 'cards') state.contactViewMode = 'split';
-      renderWorkspace(ctx, false);
+    secContacts.querySelectorAll('[data-cid]').forEach(row => {
+      const cid = String(row.dataset.cid);
+      const ctObj = filtered.find(x => String(x.id) === cid);
+
+      row.onclick = (e) => {
+        if (e.target.closest('input,button,a')) return;
+        state.activeContactId = cid;
+        if (state.contactViewMode === 'cards') state.contactViewMode = 'split';
+        renderWorkspace(ctx, false);
+      };
+
+      // Drag & drop contact(s) into sidebar groups / Favorites / Shared Book
+      if (ctObj && !ctObj.readonly_shared) {
+        row.addEventListener('dragstart', (e) => {
+          const ids = (state.selectedContactIds.has(cid) && state.selectedContactIds.size > 0)
+            ? Array.from(state.selectedContactIds)
+            : [cid];
+          _draggedContactIds = ids;
+          try {
+            e.dataTransfer.setData('application/x-isrcontacts-ids', JSON.stringify({ ids }));
+            e.dataTransfer.setData('text/plain', ctObj.name || ctObj.email || cid);
+          } catch (_) {}
+          e.dataTransfer.effectAllowed = 'copyMove';
+          row.classList.add('ct-dragging');
+        });
+        row.addEventListener('dragend', () => {
+          _draggedContactIds = null;
+          row.classList.remove('ct-dragging');
+          ctx.sideDynamic.querySelectorAll('.drag-target').forEach(el => el.classList.remove('drag-target'));
+        });
+      }
+
+      // Right-click context menu on contact row / card
+      row.addEventListener('contextmenu', (e) => {
+        if (!ctObj) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const cx = e.clientX, cy = e.clientY;
+        const isMulti = !ctObj.readonly_shared && state.selectedContactIds.has(cid) && state.selectedContactIds.size > 1;
+        if (isMulti) {
+          const ids = Array.from(state.selectedContactIds);
+          const picked = pool.filter(x => ids.includes(String(x.id)));
+          const ems = picked.map(x => x.email).filter(Boolean);
+          const items = [];
+          if (ems.length) {
+            items.push({ ico: '✉️', label: mT(`Email ${ids.length} selected (BCC)`, `Écrire aux ${ids.length} sélectionnés (CCI)`), onClick: () => ctx.openComposeWindow({ bcc: ems.join(', ') }) });
+            items.push('sep');
+          }
+          items.push({ ico: '🏷️', label: mT('Move to group...', 'Déplacer dans un groupe...'), onClick: () => openGroupPickerMenu(cx, cy, ids, ctx, 'set_category') });
+          items.push({ ico: '➕', label: mT('Add to group...', 'Ajouter à un groupe...'), onClick: () => openGroupPickerMenu(cx, cy, ids, ctx, 'add_category') });
+          items.push({ ico: '⭐', label: mT('Add to Favorites', 'Ajouter aux favoris'), onClick: async () => { const r = await ctx.mailApi('contacts_bulk', { ids: ids.join(','), op: 'favorite' }); if (r.ok) { state.selectedContactIds.clear(); await ctx.reloadContacts(); showToast(mT('Added to favorites!', 'Ajoutés aux favoris !'), 'ok'); } } });
+          items.push({ ico: '🤝', label: mT('Share with IsrBox', 'Partager avec IsrBox'), onClick: async () => { const r = await ctx.mailApi('contacts_bulk', { ids: ids.join(','), op: 'share' }); if (r.ok) { state.selectedContactIds.clear(); await ctx.reloadContacts(); showToast(mT('Contacts shared!', 'Contacts partagés !'), 'ok'); } } });
+          items.push('sep');
+          items.push({ ico: '📤', label: mT('Export selection (.vcf)', 'Exporter la sélection (.vcf)'), onClick: () => U().downloadBlob(exportContactsVcfRich(picked), 'isrbox-selection.vcf', 'text/vcard;charset=utf-8') });
+          items.push('sep');
+          items.push({
+            ico: '🗑️', danger: true,
+            label: mT(`Delete ${ids.length} contacts`, `Supprimer les ${ids.length} contacts`),
+            onClick: async () => {
+              if (!confirm(mT(`Delete ${ids.length} contact(s)?`, `Supprimer ${ids.length} contact(s) ?`))) return;
+              const r = await ctx.mailApi('contacts_bulk', { ids: ids.join(','), op: 'delete' });
+              if (r.ok) { state.selectedContactIds.clear(); state.activeContactId = null; await ctx.reloadContacts(); showToast(mT('Contacts deleted', 'Contacts supprimés'), 'ok'); }
+            }
+          });
+          showCtxMenu(cx, cy, items);
+          return;
+        }
+
+        const waDigits = ((ctObj.socials && ctObj.socials.whatsapp) || ctObj.phone || '').replace(/\D+/g, '');
+        const cleanTel = String(ctObj.phone || '').replace(/[^\d+]/g, '');
+        const items = [];
+        if (ctObj.email) items.push({ ico: '✉️', label: mT('Send Email', 'Écrire un email'), onClick: () => ctx.openComposeWindow({ to: ctObj.email }) });
+        if (cleanTel) items.push({ ico: '📞', label: `${mT('Call', 'Appeler')} (${ctObj.phone})`, onClick: () => { window.location.href = `tel:${cleanTel}`; } });
+        if (waDigits) items.push({ ico: '💬', label: 'WhatsApp', onClick: () => window.open(`https://wa.me/${waDigits}`, '_blank', 'noopener') });
+        if (items.length) items.push('sep');
+
+        items.push({
+          ico: '✏️',
+          label: ctObj.readonly_shared ? mT('Open details', 'Voir la fiche') : mT('Edit contact', 'Modifier la fiche'),
+          onClick: () => {
+            state.activeContactId = cid;
+            state.contactViewMode = 'split';
+            renderWorkspace(ctx, false);
+          }
+        });
+
+        if (!ctObj.readonly_shared) {
+          items.push({
+            ico: ctObj.favorite ? '☆' : '⭐',
+            label: ctObj.favorite ? mT('Remove from Favorites', 'Retirer des favoris') : mT('Add to Favorites', 'Ajouter aux favoris'),
+            onClick: async () => {
+              const r = await ctx.mailApi('contacts_bulk', { ids: cid, op: ctObj.favorite ? 'unfavorite' : 'favorite' });
+              if (r.ok) { await ctx.reloadContacts(); showToast(ctObj.favorite ? mT('Removed from favorites', 'Retiré des favoris') : mT('Added to favorites!', 'Ajouté aux favoris !'), 'ok'); }
+            }
+          });
+          items.push({ ico: '🏷️', label: mT('Move to group...', 'Déplacer vers un groupe...'), onClick: () => openGroupPickerMenu(cx, cy, [cid], ctx, 'set_category') });
+          items.push({ ico: '➕', label: mT('Add to group...', 'Ajouter à un groupe...'), onClick: () => openGroupPickerMenu(cx, cy, [cid], ctx, 'add_category') });
+          items.push({
+            ico: ctObj.is_shared ? '🔒' : '🤝',
+            label: ctObj.is_shared ? mT('Make private', 'Rendre privé') : mT('Share with IsrBox', 'Partager avec IsrBox'),
+            onClick: async () => {
+              const r = await ctx.mailApi('contacts_bulk', { ids: cid, op: ctObj.is_shared ? 'unshare' : 'share' });
+              if (r.ok) { await ctx.reloadContacts(); showToast(ctObj.is_shared ? mT('Contact is now private', 'Contact rendu privé') : mT('Contact shared!', 'Contact partagé !'), 'ok'); }
+            }
+          });
+        } else {
+          items.push({
+            ico: '📥',
+            label: mT('Copy to my contacts', 'Copier dans mes contacts'),
+            onClick: async () => {
+              const copy = Object.assign({}, ctObj, { id: null, is_shared: false, readonly_shared: false });
+              const r = await ctx.mailApi('contact_save', { payload: JSON.stringify(copy) });
+              if (r.ok) { await ctx.reloadContacts(); showToast(mT('Copied to your contacts!', 'Copié dans vos contacts !'), 'ok'); }
+            }
+          });
+        }
+
+        items.push('sep');
+        items.push({
+          ico: '📋',
+          label: mT('Copy contact info', 'Copier les coordonnées'),
+          onClick: () => {
+            const txt = [ctObj.name, [ctObj.job_title, ctObj.company].filter(Boolean).join(' — '), ctObj.email, ctObj.phone, [ctObj.address_street, ctObj.address_zip, ctObj.address_city, ctObj.address_country].filter(Boolean).join(', ')].filter(Boolean).join('\n');
+            navigator.clipboard?.writeText(txt).then(() => showToast(mT('Contact copied!', 'Fiche copiée !'), 'ok'));
+          }
+        });
+        items.push({ ico: '📱', label: mT('vCard QR Code', 'QR Code vCard'), onClick: () => openContactQrModal(ctx, ctObj) });
+        items.push({ ico: '📤', label: mT('Export vCard (.vcf)', 'Exporter (.vcf)'), onClick: () => U().downloadBlob(exportContactsVcfRich([ctObj]), `${(ctObj.name || 'contact').replace(/[^\w.-]+/g, '_')}.vcf`, 'text/vcard;charset=utf-8') });
+
+        if (!ctObj.readonly_shared) {
+          items.push('sep');
+          items.push({
+            ico: '🗑️', danger: true,
+            label: mT('Delete contact', 'Supprimer le contact'),
+            onClick: async () => {
+              if (!confirm(mT(`Delete "${ctObj.name}"?`, `Supprimer « ${ctObj.name} » ?`))) return;
+              const r = await ctx.mailApi('contact_delete', { contact_id: ctObj.id });
+              if (r.ok) {
+                if (String(state.activeContactId) === cid) state.activeContactId = null;
+                state.selectedContactIds.delete(cid);
+                await ctx.reloadContacts();
+                showToast(mT('Contact deleted', 'Contact supprimé'), 'ok');
+              }
+            }
+          });
+        }
+        showCtxMenu(cx, cy, items);
+      });
     });
 
     const emptyNew = secContacts.querySelector('.ml-ct-new-empty');
