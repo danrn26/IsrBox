@@ -120,22 +120,31 @@ def contacts_list(conn, username):
         for s in shared:
             s["readonly_shared"] = True
 
-        # Server directory: active IsrBox users + their primary configured mail address if any
-        cur.execute(
-            "SELECT u.username, u.role, "
-            "(SELECT ma.email_address FROM mail_accounts ma WHERE ma.username = u.username ORDER BY ma.id ASC LIMIT 1) AS email_address, "
-            "(SELECT ma.display_name FROM mail_accounts ma WHERE ma.username = u.username ORDER BY ma.id ASC LIMIT 1) AS display_name "
-            "FROM users u ORDER BY u.username ASC"
-        )
+        # Server directory: active IsrBox users (smb_users) + their primary configured mail address if any
         directory = []
-        for u in cur.fetchall():
-            directory.append({
-                "username": u["username"],
-                "name": u.get("display_name") or u["username"],
-                "email": u.get("email_address") or "",
-                "role": u.get("role") or "user",
-                "avatar_color": _pick_avatar_color(u["username"]),
-            })
+        try:
+            admin_user = ""
+            cur.execute("SELECT v FROM settings WHERE k='admin_user' LIMIT 1")
+            arow = cur.fetchone()
+            if arow and arow.get("v"):
+                admin_user = str(arow["v"]).strip()
+            cur.execute(
+                "SELECT u.username, "
+                "(SELECT ma.email_address FROM mail_accounts ma WHERE ma.username = u.username ORDER BY ma.id ASC LIMIT 1) AS email_address, "
+                "(SELECT ma.display_name FROM mail_accounts ma WHERE ma.username = u.username ORDER BY ma.id ASC LIMIT 1) AS display_name "
+                "FROM smb_users u ORDER BY u.username ASC"
+            )
+            for u in cur.fetchall():
+                uname = u["username"]
+                directory.append({
+                    "username": uname,
+                    "name": u.get("display_name") or uname,
+                    "email": u.get("email_address") or "",
+                    "role": "admin" if (admin_user and uname == admin_user) else "user",
+                    "avatar_color": _pick_avatar_color(uname),
+                })
+        except Exception:
+            directory = []
 
     return {"contacts": mine, "shared_contacts": shared, "directory": directory}
 

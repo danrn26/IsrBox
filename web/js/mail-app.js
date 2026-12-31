@@ -228,7 +228,10 @@
       threadView: true,
       autoSaveDraft: true,
       soundNotif: true,
-      desktopNotif: false
+      desktopNotif: false,
+      sideWidth: 210,
+      listWidth: 340,
+      ctListWidth: 345
     };
     let prefs = Object.assign({}, defaultPrefs);
     try {
@@ -290,6 +293,9 @@
       lastSyncAt: ''
     };
 
+    const initSideW = Math.max(150, Math.min(420, Number(prefs.sideWidth) || 210));
+    const initListW = Math.max(220, Math.min(680, Number(prefs.listWidth) || 340));
+
     meta.bodyEl.innerHTML = `
       <div class="ml-wrap">
         <!-- Unified Clean Top Bar -->
@@ -329,7 +335,7 @@
         <!-- Evolution-Style Workspace -->
         <div class="ml-workspace">
           <!-- Left Sidebar: Contextual Pane + Evolution Category Switcher -->
-          <div class="ml-folders-col">
+          <div class="ml-folders-col" style="width:${initSideW}px">
             <div class="ml-side-dynamic"></div>
             <div class="ml-evo-switcher">
               <button type="button" class="ml-evo-btn active" data-sec="mail">
@@ -351,11 +357,13 @@
             </div>
           </div>
 
+          <div class="ml-resizer ml-resizer-side" title="${mT('Drag to resize sidebar (double-click to reset)', 'Glisser pour redimensionner le menu (double-clic pour réinitialiser)')}"></div>
+
           <!-- Right Main Content Area (switches between Mail / Contacts / Calendar) -->
           <div class="ml-main-area">
             <!-- Section 1: Mail 2-pane (List + Reader) -->
             <div class="ml-sec-mail" style="display:flex;flex:1;min-width:0;min-height:0">
-              <div class="ml-list-col">
+              <div class="ml-list-col" style="width:${initListW}px">
                 <div class="ml-list-bar">
                   <div class="win-cmd-group">
                     <input type="checkbox" class="ml-sel-all" title="${mT('Select all', 'Tout sélectionner')}">
@@ -386,6 +394,7 @@
                   <button type="button" class="cmd-btn ml-next-p">▶</button>
                 </div>
               </div>
+              <div class="ml-resizer ml-resizer-list" title="${mT('Drag to resize list (double-click to reset)', 'Glisser pour redimensionner la liste (double-clic pour réinitialiser)')}"></div>
               <div class="ml-reader-col">
                 <div class="ml-empty-reader">
                   <div style="font-size:2.6rem;margin-bottom:8px">📧</div>
@@ -406,6 +415,61 @@
     `;
 
     const b = meta.bodyEl;
+    const mlWrap = b.querySelector('.ml-wrap');
+    const foldersCol = b.querySelector('.ml-folders-col');
+    const mailListCol = b.querySelector('.ml-sec-mail > .ml-list-col');
+
+    function attachVerticalResizer(handleEl, targetEl, opts = {}) {
+      if (!handleEl || !targetEl) return;
+      const minW = opts.min || 150;
+      const maxW = opts.max || 650;
+      const defW = opts.defaultWidth || 240;
+      const prefKey = opts.prefKey || '';
+      const applyW = (w) => {
+        const parentW = targetEl.parentElement ? targetEl.parentElement.clientWidth : 1200;
+        const dynamicMax = Math.max(minW, Math.min(maxW, parentW - 220));
+        const clamped = Math.round(Math.max(minW, Math.min(dynamicMax, w)));
+        targetEl.style.width = `${clamped}px`;
+        return clamped;
+      };
+      handleEl.addEventListener('dblclick', () => {
+        const w = applyW(defW);
+        if (prefKey) { prefs[prefKey] = w; savePrefs(); }
+      });
+      handleEl.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        const startX = e.clientX;
+        const startW = targetEl.getBoundingClientRect().width;
+        let lastW = startW;
+        handleEl.classList.add('dragging');
+        mlWrap.classList.add('ml-resizing');
+        try { handleEl.setPointerCapture(e.pointerId); } catch (_) {}
+
+        const onMove = (ev) => {
+          lastW = applyW(startW + (ev.clientX - startX));
+        };
+        const onUp = () => {
+          handleEl.classList.remove('dragging');
+          mlWrap.classList.remove('ml-resizing');
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+          window.removeEventListener('pointercancel', onUp);
+          if (prefKey) { prefs[prefKey] = lastW; savePrefs(); }
+        };
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onUp);
+      });
+    }
+
+    attachVerticalResizer(b.querySelector('.ml-resizer-side'), foldersCol, {
+      min: 150, max: 420, defaultWidth: 210, prefKey: 'sideWidth'
+    });
+    attachVerticalResizer(b.querySelector('.ml-resizer-list'), mailListCol, {
+      min: 220, max: 680, defaultWidth: 340, prefKey: 'listWidth'
+    });
+
     const primaryCta = b.querySelector('.ml-primary-cta');
     const accSel = b.querySelector('.ml-acc-sel');
     const topLedBox = b.querySelector('.ml-sync-led-box');
@@ -546,7 +610,9 @@
       openMailFromHistory: (uid, fld) => {
         switchSection('mail');
         openMessage(uid, state.accountId, fld || state.folder);
-      }
+      },
+      attachResizer: attachVerticalResizer,
+      getCtListWidth: () => Math.max(230, Math.min(620, Number(prefs.ctListWidth) || 345))
     };
 
     async function moveDraggedUidsToFolder(targetFolder, dragInfo) {
@@ -2838,6 +2904,8 @@
             renderLeftSidebar();
             renderContactsWorkspace(false);
           }
+        } else if (state.section === 'contacts' && res.error) {
+          showToast(res.error, 'err');
         }
       } catch (e) {}
     }

@@ -829,8 +829,9 @@
         </div>`;
     };
 
+    const ctListW = (typeof ctx.getCtListWidth === 'function' ? ctx.getCtListWidth() : 345);
     secContacts.innerHTML = `
-      <div class="ml-list-col" style="width:${state.contactViewMode === 'cards' ? '100%' : '345px'}">
+      <div class="ml-list-col ct-list-col" style="width:${state.contactViewMode === 'cards' ? '100%' : `${ctListW}px`}">
         <div class="ml-list-bar" style="flex-wrap:wrap;gap:4px">
           <strong style="font-size:.8rem">📇 (${filtered.length})</strong>
           <select class="ct-sort-sel" style="width:auto;padding:2px 5px;font-size:.73rem">
@@ -873,7 +874,18 @@
               </div>`).join('')}</div></div>`
           : `<div class="ml-msg-list">${listRowsHtml}</div>`}
       </div>
-      ${state.contactViewMode === 'split' ? `<div class="ml-reader-col" style="padding:16px 22px;overflow-y:auto">${buildDetailHtml()}</div>` : ''}`;
+      ${state.contactViewMode === 'split'
+        ? `<div class="ml-resizer ml-resizer-ct" title="${mT('Drag to resize (double-click to reset)', 'Glisser pour redimensionner (double-clic pour réinitialiser)')}"></div>
+           <div class="ml-reader-col" style="padding:16px 22px;overflow-y:auto">${buildDetailHtml()}</div>`
+        : ''}`;
+
+    if (state.contactViewMode === 'split' && typeof ctx.attachResizer === 'function') {
+      const ctHandle = secContacts.querySelector('.ml-resizer-ct');
+      const ctListEl = secContacts.querySelector('.ct-list-col');
+      if (ctHandle && ctListEl) {
+        ctx.attachResizer(ctHandle, ctListEl, { min: 230, max: 620, defaultWidth: 345, prefKey: 'ctListWidth' });
+      }
+    }
 
     secContacts.querySelector('.ml-ct-new').onclick = () => { state.contactViewMode = 'split'; renderWorkspace(ctx, true); };
     secContacts.querySelector('.ct-sort-sel').onchange = (e) => { state.contactSort = e.target.value; renderWorkspace(ctx, false); };
@@ -1048,6 +1060,12 @@
       const r = await ctx.mailApi('contact_save', { payload: JSON.stringify(payload) });
       if (!r.ok) { showToast(r.error || 'Error', 'err'); return; }
       state.activeContactId = r.id;
+      if (!active.id) {
+        if (['__fav__', '__shared__', '__dir__'].includes(state.contactCat) || (state.contactCat !== 'all' && !(payload.category || '').toLowerCase().includes(state.contactCat.toLowerCase()))) {
+          state.contactCat = 'all';
+        }
+        state.contactLetter = '';
+      }
       await ctx.reloadContacts();
       showToast(mT('Contact saved!', 'Contact enregistré !'), 'ok');
     };

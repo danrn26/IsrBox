@@ -4125,3 +4125,27 @@ body:not(.theme-light) .mon-svc-state.warn { color:#fbbf24; }
 }
 .ct-card-tile:hover { border-color:var(--win-accent); background:var(--win-hover); }
 
+/* ==================== MAIL & CONTACTS RESIZABLE SPLITTERS (v0.43.1) ==================== */
+.ml-resizer {
+  width:6px; flex-shrink:0; cursor:col-resize; position:relative;
+  background:transparent; z-index:4; touch-action:none;
+  margin-left:-3px; margin-right:-3px;
+  transition:background .12s;
+}
+.ml-resizer::before {
+  content:''; position:absolute; top:0; bottom:0; left:2px; width:2px;
+  background:transparent; transition:background .12s;
+}
+.ml-resizer::after {
+  content:''; position:absolute; top:50%; left:2px; width:2px; height:32px;
+  transform:translateY(-50%); border-radius:2px;
+  background:var(--win-border-strong); opacity:0.55; transition:opacity .12s, background .12s, height .12s;
+}
+.ml-resizer:hover::before,
+.ml-resizer.dragging::before { background:var(--win-accent); }
+.ml-resizer:hover::after,
+.ml-resizer.dragging::after { background:var(--win-accent); opacity:1; height:48px; }
+.ml-wrap.ml-resizing { user-select:none; cursor:col-resize !important; }
+.ml-wrap.ml-resizing iframe { pointer-events:none !important; }
+
+
