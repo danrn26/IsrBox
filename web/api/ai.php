@@ -406,6 +406,7 @@ if ($act === 'ai_status') {
         'mail_short' => "Raccourcis cet email pour qu'il soit direct, clair et concis en gardant toutes les informations essentielles. Renvoie uniquement le corps du message.",
         'mail_digest' => "Voici la liste des emails non lus de l'utilisateur. Fais un résumé structuré et concis en français : 1) Messages prioritaires / urgents, 2) Autres messages regroupés par thème, 3) Actions recommandées.",
         'mail_extract_event' => "Extrais les informations de rendez-vous ou d'événement présentes dans cet email et renvoie STRICTEMENT un objet JSON valide sans aucun texte autour ni balise markdown : {\"title\":\"...\",\"start_dt\":\"YYYY-MM-DDTHH:MM\",\"end_dt\":\"YYYY-MM-DDTHH:MM\",\"location\":\"...\",\"description\":\"...\"}. Si aucune date n'est trouvée, mets la date du jour à 10:00.",
+        'contact_extract' => "Extrais toutes les coordonnées de contact présentes dans ce texte ou cette signature d'email et renvoie STRICTEMENT un objet JSON valide sans aucun texte autour ni balise markdown : {\"first_name\":\"\",\"last_name\":\"\",\"name\":\"\",\"job_title\":\"\",\"company\":\"\",\"email\":\"\",\"phone\":\"\",\"address_street\":\"\",\"address_zip\":\"\",\"address_city\":\"\",\"address_country\":\"\",\"website\":\"\",\"notes\":\"\"}. Laisse vide les champs absents.",
         'custom' => $custom !== '' ? $custom : "Aide l'utilisateur sur le texte suivant.",
     ];
     $instruction = $taskPrompts[$task] ?? $taskPrompts['improve'];

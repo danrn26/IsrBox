@@ -91,6 +91,15 @@
       <path d="M34.5 29.8V35.2M31.8 32.5H37.2" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round"/>
     `),
 
+    contacts: () => squircle('#2dd4bf', '#0f766e', `
+      <rect x="11.5" y="10.5" width="23" height="27" rx="4" fill="#ffffff" fill-opacity="0.96"/>
+      <rect x="34.5" y="14" width="3.5" height="5" rx="1.2" fill="#fde047"/>
+      <rect x="34.5" y="21" width="3.5" height="5" rx="1.2" fill="#38bdf8"/>
+      <rect x="34.5" y="28" width="3.5" height="5" rx="1.2" fill="#fb7185"/>
+      <circle cx="23" cy="20" r="4.3" fill="#0d9488"/>
+      <path d="M15.8 31.8C16.4 27.6 19.3 25.6 23 25.6C26.7 25.6 29.6 27.6 30.2 31.8" fill="#0d9488"/>
+    `, '#99f6e4'),
+
     firefox: () => squircle('#fb923c', '#9333ea', `
       <circle cx="24" cy="24" r="12" fill="#f97316"/>
       <circle cx="24.5" cy="25" r="7.2" fill="#38bdf8"/>

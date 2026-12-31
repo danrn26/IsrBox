@@ -652,6 +652,11 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
     <span class="d-lbl" data-i18n="desk_mail">Messagerie</span>
   </div>
 
+  <div class="desktop-icon" data-desk-id="app:contacts" onclick="openContactsWindow()">
+    <span class="d-ico" data-app-icon="contacts" data-icon-size="lg">📇</span>
+    <span class="d-lbl" data-i18n="desk_contacts">Contacts</span>
+  </div>
+
   <?php if ($firefox_allowed): ?>
   <div class="desktop-icon" data-desk-id="app:firefox" onclick="openFirefoxWindow()">
     <span class="d-ico" data-app-icon="firefox" data-icon-size="lg">🦊</span>
@@ -766,6 +771,10 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
     <button type="button" class="start-app-tile" data-app-id="mail" data-kw="mail messagerie email courrier imap smtp" onclick="toggleStartMenu(false); openMailWindow()">
       <span class="st-ico" data-app-icon="mail" data-icon-size="md">📧</span>
       <span class="st-lbl" data-i18n="desk_mail">Messagerie</span>
+    </button>
+    <button type="button" class="start-app-tile" data-app-id="contacts" data-kw="contacts carnet adresse annuaire telephone carddav vcard" onclick="toggleStartMenu(false); openContactsWindow()">
+      <span class="st-ico" data-app-icon="contacts" data-icon-size="md">📇</span>
+      <span class="st-lbl" data-i18n="desk_contacts">Contacts</span>
     </button>
     <?php if ($firefox_allowed): ?>
     <button type="button" class="start-app-tile" data-app-id="firefox" data-kw="firefox navigateur web browser internet" onclick="toggleStartMenu(false); openFirefoxWindow()">
@@ -1616,6 +1625,7 @@ function updateClock() {
 <script src="/js/mines-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/office-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/mail-extras.js?v=<?= htmlspecialchars($app_version) ?>"></script>
+<script src="/js/contacts-pro.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/mail-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/firefox-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/ai-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>

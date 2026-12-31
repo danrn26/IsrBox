@@ -200,16 +200,19 @@
     return out;
   }
 
-  function openMailWindow() {
+  function openMailWindow(initialSection = 'mail') {
     const meta = createOSWindow({
-      title: mT('Mail', 'Messagerie'),
-      icon: '📧',
+      title: initialSection === 'contacts' ? mT('Contacts', 'Contacts') : mT('Mail', 'Messagerie'),
+      icon: initialSection === 'contacts' ? '📇' : '📧',
       width: 1260,
       height: 760,
       type: 'mail',
       singletonKey: 'isrmail_main'
     });
-    if (meta.bodyEl.hasChildNodes()) return meta;
+    if (meta.bodyEl.hasChildNodes()) {
+      if (initialSection && typeof meta._switchSection === 'function') meta._switchSection(initialSection);
+      return meta;
+    }
 
     const EX = () => window.IsrMailExtras;
     const userKey = (typeof CUR_USER !== 'undefined' ? CUR_USER : 'user');
@@ -257,8 +260,14 @@
       expandedThreads: new Set(),
       darkReadOverride: null,
       contacts: [],
+      sharedContacts: [],
+      directory: [],
       contactCat: 'all',
       contactSearch: '',
+      contactLetter: '',
+      contactSort: 'name',
+      contactViewMode: 'split',
+      selectedContactIds: new Set(),
       activeContactId: null,
       events: [],
       calYear: now.getFullYear(),
@@ -518,6 +527,27 @@
       if (sec === 'calendar') renderCalendarWorkspace();
       updateEvoBadges();
     }
+    meta._switchSection = switchSection;
+
+    const contactsCtx = {
+      state,
+      sideDynamic,
+      secContacts,
+      mailApi,
+      openComposeWindow: (opts) => openComposeWindow(opts),
+      loadEvents: () => loadEvents(),
+      reloadContacts: async () => {
+        await loadContacts();
+        if (state.section === 'contacts') {
+          renderLeftSidebar();
+          renderContactsWorkspace(false);
+        }
+      },
+      openMailFromHistory: (uid, fld) => {
+        switchSection('mail');
+        openMessage(uid, state.accountId, fld || state.folder);
+      }
+    };
 
     async function moveDraggedUidsToFolder(targetFolder, dragInfo) {
       if (!targetFolder || !dragInfo || !dragInfo.uids || !dragInfo.uids.length) return;
@@ -699,55 +729,9 @@
           else showToast(res.error || 'Error', 'err');
         };
       } else if (state.section === 'contacts') {
-        const cats = new Set(['Personnel', 'Travail', 'Famille']);
-        state.contacts.forEach(c => { if (c.category && c.category.trim()) cats.add(c.category.trim()); });
-        const catItems = [
-          { key: 'all', lbl: '📇 ' + mT('All contacts', 'Tous les contacts'), cnt: state.contacts.length },
-          ...Array.from(cats).map(cat => ({
-            key: cat,
-            lbl: '🏷️ ' + cat,
-            cnt: state.contacts.filter(c => (c.category || '').trim().toLowerCase() === cat.toLowerCase()).length
-          }))
-        ];
-        sideDynamic.innerHTML = `
-          <div class="ml-folders-list">
-            <div style="font-size:.72rem;font-weight:700;color:var(--win-muted);padding:4px 6px;text-transform:uppercase">${mT('Groups', 'Groupes')}</div>
-            ${catItems.map(it => `
-              <div class="ml-folder-row ${state.contactCat === it.key ? 'active' : ''}" data-cc="${escHtml(it.key)}">
-                <span class="ml-folder-lbl">${escHtml(it.lbl)}</span>
-                <span class="ml-count-pill">${it.cnt}</span>
-              </div>`).join('')}
-          </div>
-          <div style="padding:6px 8px;border-top:1px solid var(--win-border);display:flex;flex-direction:column;gap:4px">
-            <button type="button" class="btn-win sec ml-ct-imp-btn" style="width:100%;font-size:.73rem">📥 ${mT('Import vCard (.vcf)', 'Importer .vcf')}</button>
-            <input type="file" class="ml-ct-imp-inp" accept=".vcf,.vcard" style="display:none">
-            <button type="button" class="btn-win sec ml-ct-exp-btn" style="width:100%;font-size:.73rem">📤 ${mT('Export vCard (.vcf)', 'Exporter .vcf')}</button>
-          </div>`;
-        sideDynamic.querySelectorAll('[data-cc]').forEach(row => row.onclick = () => {
-          state.contactCat = row.dataset.cc;
-          renderLeftSidebar();
-          renderContactsWorkspace();
-        });
-        const impInp = sideDynamic.querySelector('.ml-ct-imp-inp');
-        sideDynamic.querySelector('.ml-ct-imp-btn').onclick = () => impInp.click();
-        impInp.onchange = async (e) => {
-          const f = e.target.files[0]; if (!f) return;
-          const text = await f.text();
-          const parsed = parseVcfText(text);
-          let okCount = 0;
-          for (const ct of parsed) {
-            const r = await mailApi('contact_save', { payload: JSON.stringify(ct) });
-            if (r.ok) okCount++;
-          }
-          impInp.value = '';
-          await loadContacts();
-          renderLeftSidebar();
-          renderContactsWorkspace();
-          showToast(mT(`Imported ${okCount} contact(s)!`, `${okCount} contact(s) importé(s) !`, `¡${okCount} contacto(s) importado(s)!`), 'ok');
-        };
-        sideDynamic.querySelector('.ml-ct-exp-btn').onclick = () => {
-          U().downloadBlob(exportContactsVcf(state.contacts), 'isrbox-contacts.vcf', 'text/vcard;charset=utf-8');
-        };
+        if (window.IsrContactsPro) {
+          window.IsrContactsPro.renderSidebar(contactsCtx);
+        }
       } else {
         const todayIso = toIsoDate(new Date());
         const upcoming = state.events.filter(ev => String(ev.end_dt || ev.start_dt) >= todayIso).slice(0, 6);
@@ -808,125 +792,10 @@
       }
     }
 
-    /* ==================== CONTACTS WORKSPACE (EVOLUTION STYLE) ==================== */
-    function renderContactsWorkspace(editNew = false) {
-      const q = (state.contactSearch || '').trim().toLowerCase();
-      const filtered = state.contacts.filter(c => {
-        if (state.contactCat !== 'all' && (c.category || '').trim().toLowerCase() !== state.contactCat.toLowerCase()) return false;
-        if (!q) return true;
-        return (c.name || '').toLowerCase().includes(q) || (c.email || '').toLowerCase().includes(q) ||
-               (c.company || '').toLowerCase().includes(q) || (c.phone || '').toLowerCase().includes(q);
-      });
-
-      const active = editNew
-        ? { id: null, name: '', email: '', phone: '', company: '', category: state.contactCat !== 'all' ? state.contactCat : 'Personnel', birthday: '', notes: '' }
-        : (filtered.find(c => String(c.id) === String(state.activeContactId)) || filtered[0] || null);
-      if (active && active.id) state.activeContactId = active.id;
-
-      secContacts.innerHTML = `
-        <div class="ml-list-col" style="width:330px">
-          <div class="ml-list-bar" style="justify-content:space-between">
-            <strong style="font-size:.82rem">📇 ${mT('Contacts', 'Contacts')} (${filtered.length})</strong>
-            <button type="button" class="cmd-btn primary ml-ct-new">➕ ${mT('New', 'Nouveau')}</button>
-          </div>
-          <div class="ml-msg-list">
-            ${filtered.length
-              ? filtered.map(c => {
-                  const init = (c.name || c.email || '?')[0].toUpperCase();
-                  return `
-                    <div class="ml-msg-row ${!editNew && active && String(active.id) === String(c.id) ? 'active' : ''}" data-cid="${c.id}">
-                      <div class="ml-avatar">${escHtml(init)}</div>
-                      <div class="ml-msg-meta">
-                        <div class="ml-msg-top">
-                          <span class="ml-msg-from" style="font-weight:600">${escHtml(c.name)}</span>
-                          ${c.category ? `<span class="ml-count-pill">${escHtml(c.category)}</span>` : ''}
-                        </div>
-                        <div class="ml-msg-subj">${escHtml(c.email)}${c.company ? ' · ' + escHtml(c.company) : ''}</div>
-                      </div>
-                    </div>`;
-                }).join('')
-              : `<div style="padding:20px;text-align:center;color:var(--win-muted);font-size:.82rem">${mT('No contacts found.', 'Aucun contact trouvé.')}</div>`}
-          </div>
-        </div>
-        <div class="ml-reader-col" style="padding:18px 24px;overflow-y:auto">
-          ${active ? `
-            <div style="max-width:640px">
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px">
-                <div style="display:flex;align-items:center;gap:12px">
-                  <div class="ml-avatar" style="width:46px;height:46px;font-size:1.25rem">${escHtml((active.name || active.email || '+')[0].toUpperCase())}</div>
-                  <div>
-                    <h3 style="margin:0">${active.id ? escHtml(active.name) : mT('New Contact', 'Nouveau contact')}</h3>
-                    <small style="color:var(--win-muted)">${escHtml(active.email || mT('Fill contact details below', 'Remplissez la fiche contact'))}</small>
-                  </div>
-                </div>
-                ${active.id ? `
-                  <div class="win-cmd-group">
-                    <button type="button" class="btn-win ml-ct-send-mail">✉️ ${mT('Send Email', 'Écrire un mail')}</button>
-                    <button type="button" class="btn-win danger ml-ct-delete">🗑️</button>
-                  </div>` : ''}
-              </div>
-              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
-                <label class="ep-fld">${mT('Full Name', 'Nom complet')}<input type="text" id="ct-f-name" value="${escHtml(active.name)}"></label>
-                <label class="ep-fld">${mT('Email Address', 'Adresse email')}<input type="email" id="ct-f-email" value="${escHtml(active.email)}" required></label>
-                <label class="ep-fld">${mT('Phone', 'Téléphone')}<input type="text" id="ct-f-phone" value="${escHtml(active.phone || '')}" placeholder="+33 ..."></label>
-                <label class="ep-fld">${mT('Company / Organization', 'Société / Organisation')}<input type="text" id="ct-f-comp" value="${escHtml(active.company || '')}"></label>
-                <label class="ep-fld">${mT('Group / Category', 'Groupe / Catégorie')}<input type="text" id="ct-f-cat" list="ct-cat-dl" value="${escHtml(active.category || '')}" placeholder="Personnel, Travail..."><datalist id="ct-cat-dl"><option value="Personnel"><option value="Travail"><option value="Famille"></datalist></label>
-                <label class="ep-fld">${mT('Birthday', 'Anniversaire')}<input type="date" id="ct-f-bday" value="${escHtml(active.birthday || '')}"></label>
-              </div>
-              <label class="ep-fld" style="margin-bottom:12px">${mT('Notes', 'Notes')}<textarea id="ct-f-notes" rows="4">${escHtml(active.notes || '')}</textarea></label>
-              <div class="act-row">
-                <button type="button" class="btn-win" id="ct-f-save">💾 ${mT('Save Contact', 'Enregistrer le contact')}</button>
-              </div>
-            </div>
-          ` : `
-            <div class="ml-empty-reader">
-              <div style="font-size:2.4rem">📇</div>
-              <div style="margin-bottom:10px">${mT('Select a contact or create a new one', 'Sélectionnez un contact ou créez-en un')}</div>
-              <button type="button" class="btn-win ml-ct-new-empty">➕ ${mT('New Contact', 'Nouveau contact')}</button>
-            </div>`}
-        </div>`;
-
-      secContacts.querySelector('.ml-ct-new').onclick = () => renderContactsWorkspace(true);
-      const emptyBtn = secContacts.querySelector('.ml-ct-new-empty');
-      if (emptyBtn) emptyBtn.onclick = () => renderContactsWorkspace(true);
-      secContacts.querySelectorAll('[data-cid]').forEach(row => row.onclick = () => {
-        state.activeContactId = row.dataset.cid;
-        renderContactsWorkspace(false);
-      });
-      if (active) {
-        const sendBtn = secContacts.querySelector('.ml-ct-send-mail');
-        if (sendBtn) sendBtn.onclick = () => openComposeWindow({ to: active.email });
-        const delBtn = secContacts.querySelector('.ml-ct-delete');
-        if (delBtn) delBtn.onclick = async () => {
-          if (!confirm(mT(`Delete "${active.name}"?`, `Supprimer « ${active.name} » ?`, `¿Eliminar «${active.name}»?`))) return;
-          const res = await mailApi('contact_delete', { contact_id: active.id });
-          if (res.ok) {
-            state.activeContactId = null;
-            await loadContacts();
-            renderLeftSidebar();
-            renderContactsWorkspace(false);
-            showToast(mT('Contact deleted', 'Contact supprimé'), 'ok');
-          }
-        };
-        secContacts.querySelector('#ct-f-save').onclick = async () => {
-          const payload = {
-            id: active.id || null,
-            name: secContacts.querySelector('#ct-f-name').value.trim(),
-            email: secContacts.querySelector('#ct-f-email').value.trim(),
-            phone: secContacts.querySelector('#ct-f-phone').value.trim(),
-            company: secContacts.querySelector('#ct-f-comp').value.trim(),
-            category: secContacts.querySelector('#ct-f-cat').value.trim(),
-            birthday: secContacts.querySelector('#ct-f-bday').value.trim(),
-            notes: secContacts.querySelector('#ct-f-notes').value.trim()
-          };
-          const res = await mailApi('contact_save', { payload: JSON.stringify(payload) });
-          if (!res.ok) { showToast(res.error || 'Error', 'err'); return; }
-          state.activeContactId = res.id;
-          await loadContacts();
-          renderLeftSidebar();
-          renderContactsWorkspace(false);
-          showToast(mT('Contact saved!', 'Contact enregistré !'), 'ok');
-        };
+    /* ==================== CONTACTS WORKSPACE (CONTACTS PRO SUITE) ==================== */
+    function renderContactsWorkspace(editNew = false, prefill = null) {
+      if (window.IsrContactsPro) {
+        window.IsrContactsPro.renderWorkspace(contactsCtx, editNew, prefill);
       }
     }
 
@@ -2960,7 +2829,16 @@
     async function loadContacts() {
       try {
         const res = await mailApi('contacts_list');
-        if (res.ok) { state.contacts = res.contacts || []; updateEvoBadges(); }
+        if (res.ok) {
+          state.contacts = res.contacts || [];
+          state.sharedContacts = res.shared_contacts || [];
+          state.directory = res.directory || [];
+          updateEvoBadges();
+          if (state.section === 'contacts') {
+            renderLeftSidebar();
+            renderContactsWorkspace(false);
+          }
+        }
       } catch (e) {}
     }
 
@@ -3313,9 +3191,13 @@
     });
 
     scheduleAutoRefresh();
+    if (initialSection && initialSection !== 'mail') {
+      switchSection(initialSection);
+    }
     loadAccounts();
     return meta;
   }
 
   window.openMailWindow = openMailWindow;
+  window.openContactsWindow = () => openMailWindow('contacts');
 })();

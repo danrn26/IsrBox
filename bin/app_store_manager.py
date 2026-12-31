@@ -138,6 +138,21 @@ APP_CATALOG = [
         },
     },
     {
+        "id": "contacts",
+        "category": "tools",
+        "icon": "contacts",
+        "emoji": "📇",
+        "server_module": None,
+        "default_enabled": True,
+        "default_pinned": True,
+        "name": {"fr": "Contacts", "en": "Contacts", "es": "Contactos"},
+        "desc": {
+            "fr": "Carnet d'adresses Pro avec photos, QR vCard, doublons, annuaire partagé et synchronisation CardDAV bidirectionnelle.",
+            "en": "Pro address book with photos, QR vCard, duplicate merge, shared directory and 2-way CardDAV sync.",
+            "es": "Libreta de contactos Pro con fotos, QR vCard, fusión de duplicados, directorio compartido y sincronización CardDAV.",
+        },
+    },
+    {
         "id": "firefox",
         "category": "tools",
         "icon": "firefox",

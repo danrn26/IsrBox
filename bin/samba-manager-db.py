@@ -151,7 +151,7 @@ def api_do_update(conn):
         "pdf_manager.py", "security_manager.py", "mail_helper.py", "epub_helper.py",
         "webdav_manager.py", "webdav_server.py", "office_manager.py", "office_wopi_server.py",
         "quickconnect_manager.py", "archive_manager.py", "photos_manager.py", "network_manager.py",
-        "app_store_manager.py", "ai_manager.py",
+        "app_store_manager.py", "ai_manager.py", "contacts_manager.py",
     ):
         fp = os.path.join(BIN_DIR, pyf)
         if os.path.isfile(fp):
@@ -784,27 +784,100 @@ def ensure_schema(conn, force=False):
             CREATE TABLE IF NOT EXISTS mail_contacts (
                 id INT AUTO_INCREMENT PRIMARY KEY,
                 username VARCHAR(64) NOT NULL,
+                uid VARCHAR(128) NOT NULL DEFAULT '',
                 name VARCHAR(120) NOT NULL,
-                email VARCHAR(255) NOT NULL,
+                first_name VARCHAR(80) NOT NULL DEFAULT '',
+                last_name VARCHAR(80) NOT NULL DEFAULT '',
+                nickname VARCHAR(80) NOT NULL DEFAULT '',
+                job_title VARCHAR(120) NOT NULL DEFAULT '',
+                email VARCHAR(255) NOT NULL DEFAULT '',
+                emails_json TEXT,
                 phone VARCHAR(64) NOT NULL DEFAULT '',
+                phones_json TEXT,
                 company VARCHAR(120) NOT NULL DEFAULT '',
-                category VARCHAR(64) NOT NULL DEFAULT '',
+                category VARCHAR(255) NOT NULL DEFAULT '',
                 birthday VARCHAR(16) NOT NULL DEFAULT '',
-                notes VARCHAR(500) NOT NULL DEFAULT '',
+                address_street VARCHAR(200) NOT NULL DEFAULT '',
+                address_zip VARCHAR(32) NOT NULL DEFAULT '',
+                address_city VARCHAR(100) NOT NULL DEFAULT '',
+                address_country VARCHAR(100) NOT NULL DEFAULT '',
+                website VARCHAR(255) NOT NULL DEFAULT '',
+                socials_json TEXT,
+                photo_data MEDIUMTEXT,
+                avatar_color VARCHAR(16) NOT NULL DEFAULT '#38bdf8',
+                favorite TINYINT(1) NOT NULL DEFAULT 0,
+                is_shared TINYINT(1) NOT NULL DEFAULT 0,
+                carddav_account_id INT NOT NULL DEFAULT 0,
+                carddav_href VARCHAR(512) NOT NULL DEFAULT '',
+                carddav_etag VARCHAR(128) NOT NULL DEFAULT '',
+                notes TEXT,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                UNIQUE KEY uniq_user_email (username, email),
-                INDEX idx_mc_user (username)
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                INDEX idx_mc_user (username),
+                INDEX idx_mc_uid (username, uid),
+                INDEX idx_mc_shared (is_shared)
             ) ENGINE=InnoDB
         """)
         for col, ddl in (
+            ("uid", "ALTER TABLE mail_contacts ADD COLUMN uid VARCHAR(128) NOT NULL DEFAULT '' AFTER username"),
+            ("first_name", "ALTER TABLE mail_contacts ADD COLUMN first_name VARCHAR(80) NOT NULL DEFAULT '' AFTER name"),
+            ("last_name", "ALTER TABLE mail_contacts ADD COLUMN last_name VARCHAR(80) NOT NULL DEFAULT '' AFTER first_name"),
+            ("nickname", "ALTER TABLE mail_contacts ADD COLUMN nickname VARCHAR(80) NOT NULL DEFAULT '' AFTER last_name"),
+            ("job_title", "ALTER TABLE mail_contacts ADD COLUMN job_title VARCHAR(120) NOT NULL DEFAULT '' AFTER nickname"),
+            ("emails_json", "ALTER TABLE mail_contacts ADD COLUMN emails_json TEXT AFTER email"),
             ("phone", "ALTER TABLE mail_contacts ADD COLUMN phone VARCHAR(64) NOT NULL DEFAULT '' AFTER email"),
+            ("phones_json", "ALTER TABLE mail_contacts ADD COLUMN phones_json TEXT AFTER phone"),
             ("company", "ALTER TABLE mail_contacts ADD COLUMN company VARCHAR(120) NOT NULL DEFAULT '' AFTER phone"),
-            ("category", "ALTER TABLE mail_contacts ADD COLUMN category VARCHAR(64) NOT NULL DEFAULT '' AFTER company"),
+            ("category", "ALTER TABLE mail_contacts ADD COLUMN category VARCHAR(255) NOT NULL DEFAULT '' AFTER company"),
             ("birthday", "ALTER TABLE mail_contacts ADD COLUMN birthday VARCHAR(16) NOT NULL DEFAULT '' AFTER category"),
+            ("address_street", "ALTER TABLE mail_contacts ADD COLUMN address_street VARCHAR(200) NOT NULL DEFAULT '' AFTER birthday"),
+            ("address_zip", "ALTER TABLE mail_contacts ADD COLUMN address_zip VARCHAR(32) NOT NULL DEFAULT '' AFTER address_street"),
+            ("address_city", "ALTER TABLE mail_contacts ADD COLUMN address_city VARCHAR(100) NOT NULL DEFAULT '' AFTER address_zip"),
+            ("address_country", "ALTER TABLE mail_contacts ADD COLUMN address_country VARCHAR(100) NOT NULL DEFAULT '' AFTER address_city"),
+            ("website", "ALTER TABLE mail_contacts ADD COLUMN website VARCHAR(255) NOT NULL DEFAULT '' AFTER address_country"),
+            ("socials_json", "ALTER TABLE mail_contacts ADD COLUMN socials_json TEXT AFTER website"),
+            ("photo_data", "ALTER TABLE mail_contacts ADD COLUMN photo_data MEDIUMTEXT AFTER socials_json"),
+            ("avatar_color", "ALTER TABLE mail_contacts ADD COLUMN avatar_color VARCHAR(16) NOT NULL DEFAULT '#38bdf8' AFTER photo_data"),
+            ("favorite", "ALTER TABLE mail_contacts ADD COLUMN favorite TINYINT(1) NOT NULL DEFAULT 0 AFTER avatar_color"),
+            ("is_shared", "ALTER TABLE mail_contacts ADD COLUMN is_shared TINYINT(1) NOT NULL DEFAULT 0 AFTER favorite"),
+            ("carddav_account_id", "ALTER TABLE mail_contacts ADD COLUMN carddav_account_id INT NOT NULL DEFAULT 0 AFTER is_shared"),
+            ("carddav_href", "ALTER TABLE mail_contacts ADD COLUMN carddav_href VARCHAR(512) NOT NULL DEFAULT '' AFTER carddav_account_id"),
+            ("carddav_etag", "ALTER TABLE mail_contacts ADD COLUMN carddav_etag VARCHAR(128) NOT NULL DEFAULT '' AFTER carddav_href"),
+            ("updated_at", "ALTER TABLE mail_contacts ADD COLUMN updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP"),
         ):
             cur.execute(f"SHOW COLUMNS FROM mail_contacts LIKE '{col}'")
             if not cur.fetchone():
                 cur.execute(ddl)
+        # Allow phone-only & multi-source contacts by dropping legacy UNIQUE(username, email) if present
+        cur.execute("SHOW INDEX FROM mail_contacts WHERE Key_name = 'uniq_user_email'")
+        if cur.fetchone():
+            cur.execute("ALTER TABLE mail_contacts DROP INDEX uniq_user_email")
+        try:
+            cur.execute("ALTER TABLE mail_contacts MODIFY COLUMN category VARCHAR(255) NOT NULL DEFAULT ''")
+            cur.execute("ALTER TABLE mail_contacts MODIFY COLUMN notes TEXT")
+            cur.execute("ALTER TABLE mail_contacts MODIFY COLUMN email VARCHAR(255) NOT NULL DEFAULT ''")
+        except Exception:
+            pass
+        cur.execute("UPDATE mail_contacts SET uid = CONCAT('isrbox-', id, '@local') WHERE uid = ''")
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS mail_carddav_accounts (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                username VARCHAR(64) NOT NULL,
+                label VARCHAR(120) NOT NULL,
+                color VARCHAR(16) NOT NULL DEFAULT '#38bdf8',
+                server_url VARCHAR(512) NOT NULL,
+                addressbook_url VARCHAR(512) NOT NULL DEFAULT '',
+                login_user VARCHAR(255) NOT NULL DEFAULT '',
+                password_enc TEXT NOT NULL,
+                sync_mode VARCHAR(16) NOT NULL DEFAULT 'both',
+                allow_self_signed TINYINT(1) NOT NULL DEFAULT 0,
+                last_sync_at DATETIME NULL,
+                last_status VARCHAR(32) NOT NULL DEFAULT '',
+                last_error TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_cdav_user (username)
+            ) ENGINE=InnoDB
+        """)
         cur.execute("""
             CREATE TABLE IF NOT EXISTS mail_events (
                 id INT AUTO_INCREMENT PRIMARY KEY,
@@ -4646,11 +4719,58 @@ def dispatch_command(argv, conn):
         elif cmd == "--api-mail-snooze-dismiss":
             return json.dumps(mh.mail_snooze_dismiss(conn, argv[2], argv[3]))
         elif cmd == "--api-mail-contacts":
-            return json.dumps(mh.mail_list_contacts(conn, argv[2]))
+            import contacts_manager as cm
+            return json.dumps(cm.contacts_list(conn, argv[2]))
         elif cmd == "--api-mail-contact-save":
-            return json.dumps(mh.mail_save_contact(conn, argv[2], argv[3]))
+            import contacts_manager as cm
+            return json.dumps(cm.contact_save(conn, argv[2], argv[3]))
         elif cmd == "--api-mail-contact-del":
             return json.dumps(mh.mail_delete_contact(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-contacts-bulk":
+            import contacts_manager as cm
+            return json.dumps(cm.contacts_bulk_action(conn, argv[2], argv[3], argv[4], argv[5] if len(argv) > 5 else ""))
+        elif cmd == "--api-mail-contacts-dups":
+            import contacts_manager as cm
+            return json.dumps(cm.contacts_find_duplicates(conn, argv[2]))
+        elif cmd == "--api-mail-contacts-merge":
+            import contacts_manager as cm
+            return json.dumps(cm.contacts_merge(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-contacts-sync-bdays":
+            import contacts_manager as cm
+            return json.dumps(cm.contacts_sync_birthdays(conn, argv[2]))
+        elif cmd == "--api-mail-contacts-discover":
+            import contacts_manager as cm
+            return json.dumps(cm.contacts_discover_from_mail(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-contacts-import-csv":
+            import contacts_manager as cm
+            return json.dumps(cm.contacts_import_csv(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-carddav-list":
+            import contacts_manager as cm
+            return json.dumps(cm.carddav_list_accounts(conn, argv[2]))
+        elif cmd == "--api-mail-carddav-save":
+            import contacts_manager as cm
+            return json.dumps(cm.carddav_save_account(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-carddav-del":
+            import contacts_manager as cm
+            return json.dumps(cm.carddav_delete_account(conn, argv[2], argv[3], delete_contacts=(len(argv) > 4 and str(argv[4]) == "1")))
+        elif cmd == "--api-mail-carddav-test":
+            import contacts_manager as cm
+            return json.dumps(cm.carddav_test_connection(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-carddav-sync":
+            import contacts_manager as cm
+            return json.dumps(cm.carddav_sync_account(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-carddav-srv-list":
+            import contacts_manager as cm
+            return json.dumps(cm.carddav_server_list(conn, argv[2]))
+        elif cmd == "--api-mail-carddav-srv-put":
+            import contacts_manager as cm
+            return json.dumps(cm.carddav_server_put(conn, argv[2], argv[3], argv[4]))
+        elif cmd == "--api-mail-carddav-srv-del":
+            import contacts_manager as cm
+            return json.dumps(cm.carddav_server_delete(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-contact-qr":
+            import contacts_manager as cm
+            return json.dumps(cm.contact_qr_svg(conn, argv[2], argv[3]))
         elif cmd == "--api-mail-events":
             return json.dumps(mh.mail_list_events(
                 conn, argv[2],

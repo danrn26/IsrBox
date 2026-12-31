@@ -275,6 +275,57 @@ if ($act === 'accounts_list') {
     $cid = (string)(int)($_POST['contact_id'] ?? 0);
     [$rc, $out] = call_mgr(['--api-mail-contact-del', $cur_user, $cid]);
     api_json($rc === 0 ? ['ok' => true] : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'contacts_bulk') {
+    $ids = preg_replace('/[^0-9,]/', '', (string)($_POST['ids'] ?? ''));
+    $op = mail_clean($_POST['op'] ?? '', 32);
+    $val = mail_clean($_POST['value'] ?? '', 255);
+    [$rc, $out] = call_mgr(['--api-mail-contacts-bulk', $cur_user, $ids, $op, $val]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'contacts_duplicates') {
+    [$rc, $out] = call_mgr(['--api-mail-contacts-dups', $cur_user]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'contacts_merge') {
+    $ids = preg_replace('/[^0-9,]/', '', (string)($_POST['ids'] ?? ''));
+    [$rc, $out] = call_mgr(['--api-mail-contacts-merge', $cur_user, $ids]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'contacts_sync_birthdays') {
+    [$rc, $out] = call_mgr(['--api-mail-contacts-sync-bdays', $cur_user]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'contacts_discover') {
+    $accId = (string)(int)($_POST['account_id'] ?? 0);
+    [$rc, $out] = call_mgr(['--api-mail-contacts-discover', $cur_user, $accId]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'contacts_import_csv') {
+    $csvText = (string)($_POST['csv'] ?? '');
+    if (strlen($csvText) > 5 * 1024 * 1024) {
+        api_json(['ok' => false, 'error' => 'CSV file too large (max 5 MB).'], 413);
+    }
+    [$rc, $out] = call_mgr(['--api-mail-contacts-import-csv', $cur_user, $csvText]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'carddav_accounts') {
+    [$rc, $out] = call_mgr(['--api-mail-carddav-list', $cur_user]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'carddav_save') {
+    $payload = (string)($_POST['payload'] ?? '{}');
+    [$rc, $out] = call_mgr(['--api-mail-carddav-save', $cur_user, $payload]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'carddav_delete') {
+    $aid = (string)(int)($_POST['account_id'] ?? 0);
+    $delCts = !empty($_POST['delete_contacts']) ? '1' : '0';
+    [$rc, $out] = call_mgr(['--api-mail-carddav-del', $cur_user, $aid, $delCts]);
+    api_json($rc === 0 ? ['ok' => true] : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'carddav_test') {
+    $payload = (string)($_POST['payload'] ?? '{}');
+    [$rc, $out] = call_mgr(['--api-mail-carddav-test', $cur_user, $payload]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'carddav_sync') {
+    $aid = (string)(int)($_POST['account_id'] ?? 0);
+    [$rc, $out] = call_mgr(['--api-mail-carddav-sync', $cur_user, $aid]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'contact_qr') {
+    $cid = (string)(int)($_POST['contact_id'] ?? 0);
+    [$rc, $out] = call_mgr(['--api-mail-contact-qr', $cur_user, $cid]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
 } elseif ($act === 'events_list') {
     $from = mail_clean($_POST['start_from'] ?? '', 32);
     $to = mail_clean($_POST['end_to'] ?? '', 32);

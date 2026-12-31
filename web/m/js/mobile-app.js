@@ -1067,13 +1067,38 @@
   }
 
   function openContactSheet(ct = null) {
+    const cleanPhone = String(ct?.phone || '').replace(/[^\d+]/g, '');
+    const waNum = cleanPhone.replace(/^\+/, '');
+    const quickBar = ct ? `
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
+        ${cleanPhone ? `<a href="tel:${esc(cleanPhone)}" class="m-btn ghost sm" style="text-decoration:none">📞 Appeler</a>` : ''}
+        ${waNum ? `<a href="https://wa.me/${esc(waNum)}" target="_blank" rel="noopener" class="m-btn ghost sm" style="text-decoration:none">💬 WhatsApp</a>` : ''}
+        ${ct.email ? `<button type="button" class="m-btn ghost sm" id="m-ct-email-go">✉️ Email</button>` : ''}
+      </div>` : '';
     openSheet(`
-      <div class="m-sheet-title">👤 ${esc(ct ? ct.name : t('contact_new'))}</div>
+      <div class="m-sheet-title">${ct?.favorite ? '⭐ ' : '👤 '}${esc(ct ? (ct.name || ct.email || ct.phone) : t('contact_new'))}</div>
+      ${quickBar}
       <form id="m-ct-form" class="m-form">
         <label class="m-field"><span>${esc(t('name'))}</span><input type="text" name="name" value="${esc(ct?.name || '')}" required></label>
-        <label class="m-field"><span>${esc(t('email'))}</span><input type="email" name="email" value="${esc(ct?.email || '')}" required></label>
+        <label class="m-field"><span>${esc(t('email'))}</span><input type="email" name="email" value="${esc(ct?.email || '')}"></label>
         <label class="m-field"><span>${esc(t('phone'))}</span><input type="tel" name="phone" value="${esc(ct?.phone || '')}"></label>
-        <label class="m-field"><span>${esc(t('company'))}</span><input type="text" name="company" value="${esc(ct?.company || '')}"></label>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <label class="m-field"><span>Poste</span><input type="text" name="job_title" value="${esc(ct?.job_title || '')}"></label>
+          <label class="m-field"><span>${esc(t('company'))}</span><input type="text" name="company" value="${esc(ct?.company || '')}"></label>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <label class="m-field"><span>Groupe</span><input type="text" name="category" value="${esc(ct?.category || '')}" placeholder="Personnel, Travail"></label>
+          <label class="m-field"><span>Anniversaire</span><input type="date" name="birthday" value="${esc(ct?.birthday || '')}"></label>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <label class="m-field"><span>Rue</span><input type="text" name="address_street" value="${esc(ct?.address_street || '')}"></label>
+          <label class="m-field"><span>Ville</span><input type="text" name="address_city" value="${esc(ct?.address_city || '')}"></label>
+        </div>
+        <label class="m-field"><span>Notes</span><textarea name="notes" rows="2">${esc(ct?.notes || '')}</textarea></label>
+        <div style="display:flex;gap:14px;align-items:center;font-size:.86rem">
+          <label style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" name="favorite" ${ct?.favorite ? 'checked' : ''}> ⭐ Favori</label>
+          <label style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" name="is_shared" ${ct?.is_shared ? 'checked' : ''}> 🤝 Partagé</label>
+        </div>
         <div style="display:flex;gap:8px">
           ${ct ? `<button type="button" class="m-btn danger" id="m-ct-del">🗑️</button>` : ''}
           <button type="button" class="m-btn ghost full" id="m-ct-cancel">${esc(t('cancel'))}</button>
@@ -1082,6 +1107,8 @@
       </form>
     `);
     document.getElementById('m-ct-cancel').onclick = closeSheet;
+    const emBtn = document.getElementById('m-ct-email-go');
+    if (emBtn && ct?.email) emBtn.onclick = () => { closeSheet(); openComposeSheet({ to: ct.email }); };
     if (ct) {
       document.getElementById('m-ct-del').onclick = async () => {
         if (!confirm(t('confirm_del'))) return;
@@ -1099,7 +1126,17 @@
           name: f.name.value.trim(),
           email: f.email.value.trim(),
           phone: f.phone.value.trim(),
+          job_title: f.job_title.value.trim(),
           company: f.company.value.trim(),
+          category: f.category.value.trim(),
+          birthday: f.birthday.value.trim(),
+          address_street: f.address_street.value.trim(),
+          address_city: f.address_city.value.trim(),
+          notes: f.notes.value.trim(),
+          favorite: f.favorite.checked,
+          is_shared: f.is_shared.checked,
+          photo_data: ct?.photo_data || '',
+          avatar_color: ct?.avatar_color || ''
         }),
       });
       if (r && r.ok) { closeSheet(); toast(t('saved'), 'ok'); loadContacts(); }
@@ -1238,20 +1275,48 @@
         el.onclick = () => { const m = state.mailMessages[Number(el.dataset.midx)]; if (m) openMailMessage(m); };
       });
     } else if (state.mailSub === 'contacts') {
-      const rows = state.contacts.length ? state.contacts.map((c, i) => `
-        <div class="m-row" data-cidx="${i}">
-          <div class="m-row-ico">👤</div>
+      const cq = (state.contactSearch || '').trim().toLowerCase();
+      const visContacts = state.contacts
+        .map((c, idx) => ({ c, idx }))
+        .filter(({ c }) => !cq || `${c.name || ''} ${c.email || ''} ${c.phone || ''} ${c.company || ''} ${c.category || ''}`.toLowerCase().includes(cq))
+        .sort((a, b) => (b.c.favorite ? 1 : 0) - (a.c.favorite ? 1 : 0) || (a.c.name || '').localeCompare(b.c.name || ''));
+      const rows = visContacts.length ? visContacts.map(({ c, idx }) => {
+        const av = c.photo_data
+          ? `<img src="${esc(c.photo_data)}" style="width:36px;height:36px;border-radius:50%;object-fit:cover;flex-shrink:0" alt="">`
+          : `<div class="m-mail-avatar" style="background:${esc(c.avatar_color || '#0d9488')};color:#fff">${esc((c.name || c.email || c.phone || '?')[0].toUpperCase())}</div>`;
+        const cleanPh = String(c.phone || '').replace(/[^\d+]/g, '');
+        const waNum = cleanPh.replace(/^\+/, '');
+        return `
+        <div class="m-row" data-cidx="${idx}">
+          ${av}
           <div class="m-row-info">
-            <div class="m-row-name">${esc(c.name || c.email)}</div>
-            <div class="m-row-meta">${esc(c.email)}${c.phone ? ' · ' + esc(c.phone) : ''}</div>
+            <div class="m-row-name">${c.favorite ? '⭐ ' : ''}${esc(c.name || c.email || c.phone)}</div>
+            <div class="m-row-meta">${esc(c.email || c.phone || '')}${c.company ? ' · ' + esc(c.company) : ''}</div>
           </div>
-          <button type="button" class="m-icon-btn" data-cmail="${i}">✉️</button>
-        </div>`).join('') : `<div class="m-empty"><div class="m-empty-ico">👥</div>—</div>`;
-      $content.innerHTML = subPills + `<div class="m-list">${rows}</div>`;
+          <div style="display:flex;gap:4px;flex-shrink:0">
+            ${cleanPh ? `<a class="m-icon-btn" href="tel:${esc(cleanPh)}" onclick="event.stopPropagation()" style="text-decoration:none">📞</a>` : ''}
+            ${waNum ? `<a class="m-icon-btn" href="https://wa.me/${esc(waNum)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="text-decoration:none">💬</a>` : ''}
+            ${c.email ? `<button type="button" class="m-icon-btn" data-cmail="${idx}">✉️</button>` : ''}
+          </div>
+        </div>`;
+      }).join('') : `<div class="m-empty"><div class="m-empty-ico">👥</div>—</div>`;
+      $content.innerHTML = `${subPills}
+        <input type="search" id="m-ct-search" class="m-input" placeholder="🔍 Rechercher un contact..." value="${esc(state.contactSearch || '')}" style="margin-bottom:8px">
+        <div class="m-list">${rows}</div>`;
       bindMailSubPills();
+      const sInp = document.getElementById('m-ct-search');
+      if (sInp) {
+        sInp.oninput = () => {
+          state.contactSearch = sInp.value;
+          const pos = sInp.selectionStart;
+          renderMailTab();
+          const next = document.getElementById('m-ct-search');
+          if (next) { next.focus(); try { next.setSelectionRange(pos, pos); } catch (_) {} }
+        };
+      }
       $content.querySelectorAll('[data-cidx]').forEach((el) => {
         el.onclick = (ev) => {
-          if (ev.target.closest('[data-cmail]')) return;
+          if (ev.target.closest('[data-cmail], a')) return;
           openContactSheet(state.contacts[Number(el.dataset.cidx)]);
         };
       });
@@ -1259,7 +1324,7 @@
         b.onclick = (ev) => {
           ev.stopPropagation();
           const c = state.contacts[Number(b.dataset.cmail)];
-          if (c) openComposeSheet({ to: c.email });
+          if (c && c.email) openComposeSheet({ to: c.email });
         };
       });
     } else {

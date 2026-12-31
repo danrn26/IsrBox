@@ -3,7 +3,7 @@
   const CORE_APP_IDS = new Set(['explorer', 'settings', 'store', 'admin', 'public']);
   const MANAGED_APP_IDS = new Set([
     'office', 'pdf', 'epub', 'notepad',
-    'photos', 'photo', 'archive', 'mail',
+    'photos', 'photo', 'archive', 'mail', 'contacts',
     'firefox', 'calculator', 'solitaire', 'mines', 'ai'
   ]);
 
@@ -111,6 +111,7 @@
       photo: () => typeof openPhotoEditorWindow === 'function' && openPhotoEditorWindow(),
       archive: () => typeof openArchiveWindow === 'function' && openArchiveWindow(),
       mail: () => typeof openMailWindow === 'function' && openMailWindow(),
+      contacts: () => typeof openContactsWindow === 'function' && openContactsWindow(),
       firefox: () => typeof openFirefoxWindow === 'function' && openFirefoxWindow(),
       calculator: () => typeof openCalculatorWindow === 'function' && openCalculatorWindow(),
       solitaire: () => typeof openSolitaireWindow === 'function' && openSolitaireWindow(),

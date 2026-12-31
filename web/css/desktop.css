@@ -4086,3 +4086,42 @@ body:not(.theme-light) .mon-svc-state.warn { color:#fbbf24; }
 .ml-att-chip.clickable { cursor:pointer; }
 .ml-att-chip.clickable:hover { border-color:var(--win-accent); background:var(--win-hover); }
 .ml-autosave-lbl { font-size:.73rem; color:var(--win-muted); margin-left:6px; }
+
+/* ==================== CONTACTS PRO SUITE (v0.43.0) ==================== */
+.ct-avatar-img {
+  border-radius:50%; object-fit:cover; flex-shrink:0;
+  border:1px solid var(--win-border-strong); background:var(--win-bg);
+}
+.ct-photo-wrap {
+  position:relative; display:inline-flex; align-items:center; justify-content:center;
+  cursor:pointer; border-radius:50%; flex-shrink:0;
+}
+.ct-photo-cam {
+  position:absolute; right:-3px; bottom:-3px; width:22px; height:22px;
+  border-radius:50%; display:flex; align-items:center; justify-content:center;
+  font-size:.7rem; background:var(--win-panel); border:1px solid var(--win-border-strong);
+  box-shadow:0 2px 6px rgba(0,0,0,0.35);
+}
+.ct-photo-wrap:hover .ct-photo-cam { background:var(--win-accent); color:#fff; border-color:var(--win-accent); }
+.ct-dyn-row { display:flex; align-items:center; gap:5px; margin-bottom:5px; }
+.ct-az-bar {
+  display:flex; flex-wrap:wrap; gap:2px; padding:4px 6px;
+  border-bottom:1px solid var(--win-border); background:var(--win-bg); flex-shrink:0;
+}
+.ct-az-btn {
+  min-width:19px; height:19px; padding:0 3px; border:1px solid transparent; border-radius:4px;
+  background:transparent; color:var(--win-muted); font-size:.66rem; font-weight:700;
+  cursor:pointer; display:inline-flex; align-items:center; justify-content:center;
+}
+.ct-az-btn:hover { background:var(--win-hover); color:var(--win-text); }
+.ct-az-btn.active { background:var(--win-accent); color:#fff; border-color:var(--win-accent); }
+.ct-cards-grid {
+  display:grid; grid-template-columns:repeat(auto-fill, minmax(245px, 1fr));
+  gap:10px; padding:12px; align-content:start;
+}
+.ct-card-tile {
+  padding:12px; border-radius:10px; border:1px solid var(--win-border-strong);
+  background:var(--win-surface); transition:border-color .15s, background .15s;
+}
+.ct-card-tile:hover { border-color:var(--win-accent); background:var(--win-hover); }
+
