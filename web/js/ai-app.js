@@ -72,6 +72,7 @@
     const reader = resp.body.getReader();
     const dec = new TextDecoder('utf-8');
     let buf = '';
+    let gotDone = false;
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
@@ -85,13 +86,21 @@
         try { evt = JSON.parse(line.slice(5).trim()); } catch (e) { continue; }
         if (!evt) continue;
         if (evt.error) {
+          gotDone = true;
           if (onError) onError(evt.error);
           return;
         }
         if (evt.status && onStatus) onStatus(evt.status, evt);
         if (evt.token && onToken) onToken(evt.token);
-        if (evt.done && onDone) onDone(evt);
+        if (evt.done) {
+          gotDone = true;
+          if (onDone) onDone(evt);
+          return;
+        }
       }
+    }
+    if (!gotDone) {
+      if (onError) onError(tr('Connection to local AI closed unexpectedly.', 'La connexion avec l\'IA locale s\'est interrompue.', 'La conexión con la IA local se cerró inesperadamente.'));
     }
   }
 

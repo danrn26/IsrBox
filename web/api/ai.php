@@ -34,6 +34,9 @@ function ai_stream_ollama(string $endpoint, array $ollamaPayload, ?callable $onD
     while (ob_get_level() > 0) {
         @ob_end_clean();
     }
+    if (function_exists('apache_setenv')) {
+        @apache_setenv('no-gzip', '1');
+    }
     header('Content-Type: text/event-stream; charset=utf-8');
     header('Cache-Control: no-cache, no-store, must-revalidate');
     header('Pragma: no-cache');
@@ -69,51 +72,154 @@ function ai_stream_ollama(string $endpoint, array $ollamaPayload, ?callable $onD
     $url = rtrim($endpoint, '/') . '/api/chat';
     $bodyJson = json_encode($ollamaPayload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     $fullReply = '';
-    $lineBuf = '';
     $errMsg = '';
+    $httpCode = 200;
+    $okExec = false;
+    $netErr = '';
 
-    $ch = curl_init($url);
-    curl_setopt_array($ch, [
-        CURLOPT_POST => true,
-        CURLOPT_POSTFIELDS => $bodyJson,
-        CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
-        CURLOPT_RETURNTRANSFER => false,
-        CURLOPT_CONNECTTIMEOUT => 10,
-        CURLOPT_TIMEOUT => 540,
-        CURLOPT_WRITEFUNCTION => function ($chHandle, string $chunk) use (&$lineBuf, &$fullReply, &$errMsg): int {
-            if (connection_aborted()) {
-                return 0;
-            }
-            $lineBuf .= $chunk;
-            while (($pos = strpos($lineBuf, "\n")) !== false) {
-                $line = trim(substr($lineBuf, 0, $pos));
-                $lineBuf = substr($lineBuf, $pos + 1);
-                if ($line === '') {
-                    continue;
-                }
-                $dec = json_decode($line, true);
-                if (!is_array($dec)) {
-                    continue;
-                }
-                if (!empty($dec['error'])) {
-                    $errMsg = (string)$dec['error'];
-                    ai_sse_emit(['error' => $errMsg]);
+    $processJsonLine = function (string $line) use (&$fullReply, &$errMsg): bool {
+        $line = trim($line);
+        if ($line === '' || $line[0] !== '{') {
+            return true;
+        }
+        $dec = json_decode($line, true);
+        if (!is_array($dec)) {
+            return true;
+        }
+        if (!empty($dec['error'])) {
+            $errMsg = (string)$dec['error'];
+            ai_sse_emit(['error' => $errMsg]);
+            return false;
+        }
+        $tok = (string)($dec['message']['content'] ?? '');
+        if ($tok !== '') {
+            $fullReply .= $tok;
+            ai_sse_emit(['token' => $tok]);
+        }
+        return true;
+    };
+
+    if (function_exists('curl_init')) {
+        $lineBuf = '';
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => $bodyJson,
+            CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+            CURLOPT_RETURNTRANSFER => false,
+            CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_TIMEOUT => 540,
+            CURLOPT_WRITEFUNCTION => function ($chHandle, string $chunk) use (&$lineBuf, $processJsonLine): int {
+                if (connection_aborted()) {
                     return 0;
                 }
-                $tok = (string)($dec['message']['content'] ?? '');
-                if ($tok !== '') {
-                    $fullReply .= $tok;
-                    ai_sse_emit(['token' => $tok]);
+                $lineBuf .= $chunk;
+                while (($pos = strpos($lineBuf, "\n")) !== false) {
+                    $line = substr($lineBuf, 0, $pos);
+                    $lineBuf = substr($lineBuf, $pos + 1);
+                    if (!$processJsonLine($line)) {
+                        return 0;
+                    }
+                }
+                return strlen($chunk);
+            },
+        ]);
+        $okExec = (bool)curl_exec($ch);
+        $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $netErr = curl_error($ch);
+        curl_close($ch);
+    } else {
+        // Pure-PHP streaming HTTP client (works without php-curl extension)
+        $parts = parse_url($url);
+        $scheme = strtolower((string)($parts['scheme'] ?? 'http'));
+        $host = (string)($parts['host'] ?? '127.0.0.1');
+        $port = (int)($parts['port'] ?? ($scheme === 'https' ? 443 : 80));
+        $path = (string)($parts['path'] ?? '/api/chat');
+        $transport = ($scheme === 'https') ? "ssl://{$host}:{$port}" : "tcp://{$host}:{$port}";
+        $ctxOpts = $scheme === 'https' ? ['ssl' => ['verify_peer' => false, 'verify_peer_name' => false]] : [];
+        $sock = @stream_socket_client($transport, $errno, $errstr, 10, STREAM_CLIENT_CONNECT, stream_context_create($ctxOpts));
+        if (!$sock) {
+            $netErr = "Cannot connect to {$host}:{$port} ({$errstr})";
+        } else {
+            stream_set_timeout($sock, 540);
+            $req = "POST {$path} HTTP/1.1\r\n"
+                . "Host: {$host}:{$port}\r\n"
+                . "Content-Type: application/json\r\n"
+                . "Content-Length: " . strlen($bodyJson) . "\r\n"
+                . "Connection: close\r\n\r\n"
+                . $bodyJson;
+            $written = @fwrite($sock, $req);
+            if ($written === false) {
+                $netErr = 'Failed to send request to Ollama.';
+            } else {
+                // Read HTTP response headers
+                $statusLine = fgets($sock);
+                if ($statusLine !== false && preg_match('/HTTP\/\S+\s+(\d{3})/', $statusLine, $sm)) {
+                    $httpCode = (int)$sm[1];
+                }
+                $isChunked = false;
+                while (!feof($sock)) {
+                    $h = fgets($sock);
+                    if ($h === false || $h === "\r\n" || $h === "\n") {
+                        break;
+                    }
+                    if (stripos($h, 'Transfer-Encoding:') === 0 && stripos($h, 'chunked') !== false) {
+                        $isChunked = true;
+                    }
+                }
+                $okExec = true;
+                $lineBuf = '';
+                if ($isChunked) {
+                    while (!feof($sock) && !connection_aborted()) {
+                        $lenLine = fgets($sock);
+                        if ($lenLine === false) {
+                            break;
+                        }
+                        $hexLen = trim(explode(';', $lenLine, 2)[0]);
+                        if ($hexLen === '' || !ctype_xdigit($hexLen)) {
+                            continue;
+                        }
+                        $chunkLen = hexdec($hexLen);
+                        if ($chunkLen === 0) {
+                            break;
+                        }
+                        $remaining = $chunkLen;
+                        while ($remaining > 0 && !feof($sock) && !connection_aborted()) {
+                            $data = fread($sock, min(8192, $remaining));
+                            if ($data === false || $data === '') {
+                                break;
+                            }
+                            $remaining -= strlen($data);
+                            $lineBuf .= $data;
+                            while (($pos = strpos($lineBuf, "\n")) !== false) {
+                                $line = substr($lineBuf, 0, $pos);
+                                $lineBuf = substr($lineBuf, $pos + 1);
+                                if (!$processJsonLine($line)) {
+                                    break 3;
+                                }
+                            }
+                        }
+                        // Consume trailing CRLF after chunk
+                        fgets($sock, 4);
+                    }
+                } else {
+                    while (!feof($sock) && !connection_aborted()) {
+                        $line = fgets($sock);
+                        if ($line === false) {
+                            break;
+                        }
+                        if (!$processJsonLine($line)) {
+                            break;
+                        }
+                    }
+                }
+                if (trim($lineBuf) !== '' && $errMsg === '') {
+                    $processJsonLine($lineBuf);
                 }
             }
-            return strlen($chunk);
-        },
-    ]);
-
-    $okExec = curl_exec($ch);
-    $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    $curlErr = curl_error($ch);
-    curl_close($ch);
+            @fclose($sock);
+        }
+    }
 
     if ($lockFp) {
         @flock($lockFp, LOCK_UN);
@@ -124,7 +230,7 @@ function ai_stream_ollama(string $endpoint, array $ollamaPayload, ?callable $onD
         exit;
     }
     if (!$okExec && !connection_aborted()) {
-        ai_sse_emit(['error' => $curlErr !== '' ? ("Ollama connection error: $curlErr") : 'AI generation interrupted.']);
+        ai_sse_emit(['error' => $netErr !== '' ? ("Ollama connection error: $netErr") : 'AI generation interrupted.']);
         exit;
     }
     if ($httpCode >= 400) {
