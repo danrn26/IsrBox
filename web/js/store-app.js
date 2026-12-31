@@ -157,7 +157,12 @@
       games:  () => tr('Game', 'Jeu', 'Juego'),
     };
 
-    meta.body.innerHTML = `
+    const body = meta.bodyEl;
+    if (!body) return meta;
+    body.style.padding = '0';
+    body.style.overflow = 'hidden';
+
+    body.innerHTML = `
       <div class="isr-store-shell">
         <div class="isr-store-hero">
           <div class="isr-store-hero-left">
@@ -196,13 +201,13 @@
       </div>
     `;
 
-    const shell = meta.body.querySelector('.isr-store-shell');
-    const catsEl = meta.body.querySelector(`#${meta.id}-cats`);
-    const gridEl = meta.body.querySelector(`#${meta.id}-grid`);
-    const kpiEl = meta.body.querySelector(`#${meta.id}-kpi`);
-    const searchEl = meta.body.querySelector('.isr-store-search');
-    const refreshBtn = meta.body.querySelector('.isr-store-refresh-btn');
-    const admBtn = meta.body.querySelector('.isr-store-adm-btn');
+    const shell = body.querySelector('.isr-store-shell');
+    const catsEl = body.querySelector(`#${meta.id}-cats`);
+    const gridEl = body.querySelector(`#${meta.id}-grid`);
+    const kpiEl = body.querySelector(`#${meta.id}-kpi`);
+    const searchEl = body.querySelector('.isr-store-search');
+    const refreshBtn = body.querySelector('.isr-store-refresh-btn');
+    const admBtn = body.querySelector('.isr-store-adm-btn');
 
     if (admBtn) {
       admBtn.onclick = () => {
