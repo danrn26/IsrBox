@@ -1,20 +1,20 @@
 /* IsrBox Mobile PWA — Native-feel mobile styles (Light / Mid / Dark themes + safe-area) */
 :root,
 html[data-theme="dark"] {
-  --m-bg: #0b1120;
-  --m-surface: #131c31;
-  --m-surface-2: #1c2842;
-  --m-glass: rgba(15, 23, 42, 0.86);
-  --m-border: rgba(148, 163, 184, 0.16);
-  --m-text: #f1f5f9;
-  --m-muted: #94a3b8;
+  --m-bg: #0c0c0e;
+  --m-surface: #17171a;
+  --m-surface-2: #242428;
+  --m-glass: rgba(18, 18, 21, 0.90);
+  --m-border: rgba(255, 255, 255, 0.13);
+  --m-text: #f4f4f5;
+  --m-muted: #a1a1aa;
   --m-accent: #38bdf8;
   --m-accent-strong: #0078d4;
   --m-accent-bg: rgba(56, 189, 248, 0.14);
   --m-ok: #22c55e;
   --m-warn: #f59e0b;
   --m-err: #ef4444;
-  --m-shadow: 0 10px 30px rgba(0, 0, 0, 0.42);
+  --m-shadow: 0 10px 30px rgba(0, 0, 0, 0.48);
 }
 
 html[data-theme="mid"] {
@@ -612,7 +612,7 @@ code { background: var(--m-surface-2); padding: 2px 6px; border-radius: 6px; fon
   height: 44px;
   border-radius: 50%;
   border: none;
-  background: rgba(15, 23, 42, 0.65);
+  background: rgba(18, 18, 21, 0.72);
   color: #fff;
   font-size: 1.3rem;
   cursor: pointer;
