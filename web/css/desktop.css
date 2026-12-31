@@ -3978,7 +3978,7 @@ body:not(.theme-light) .mon-svc-state.warn { color:#fbbf24; }
 }
 
 /* ==================== ISRMAIL PRO ENHANCEMENTS ==================== */
-.desktop-icon, .start-app-tile { position:relative; }
+.start-app-tile { position:relative; }
 .ml-desk-badge {
   position:absolute; top:3px; right:6px; min-width:18px; height:18px; padding:0 5px;
   border-radius:999px; background:#ef4444; color:#ffffff;
