@@ -689,10 +689,97 @@ def ensure_schema(conn, force=False):
         for col, ddl in (
             ("display_name", "ALTER TABLE mail_accounts ADD COLUMN display_name VARCHAR(120) NOT NULL DEFAULT '' AFTER label"),
             ("aliases", "ALTER TABLE mail_accounts ADD COLUMN aliases TEXT AFTER email_address"),
+            ("color", "ALTER TABLE mail_accounts ADD COLUMN color VARCHAR(16) NOT NULL DEFAULT '#38bdf8' AFTER label"),
+            ("signature_html", "ALTER TABLE mail_accounts ADD COLUMN signature_html MEDIUMTEXT AFTER signature"),
+            ("alias_signatures", "ALTER TABLE mail_accounts ADD COLUMN alias_signatures TEXT AFTER signature_html"),
         ):
             cur.execute(f"SHOW COLUMNS FROM mail_accounts LIKE '{col}'")
             if not cur.fetchone():
                 cur.execute(ddl)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS mail_templates (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                username VARCHAR(64) NOT NULL,
+                name VARCHAR(120) NOT NULL,
+                subject VARCHAR(255) NOT NULL DEFAULT '',
+                body_html MEDIUMTEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                INDEX idx_mt_user (username)
+            ) ENGINE=InnoDB
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS mail_tags (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                username VARCHAR(64) NOT NULL,
+                name VARCHAR(64) NOT NULL,
+                color VARCHAR(16) NOT NULL DEFAULT '#38bdf8',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE KEY uniq_mtag_user_name (username, name),
+                INDEX idx_mtag_user (username)
+            ) ENGINE=InnoDB
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS mail_msg_tags (
+                username VARCHAR(64) NOT NULL,
+                account_id INT NOT NULL,
+                folder VARCHAR(255) NOT NULL,
+                uid VARCHAR(64) NOT NULL,
+                tag_id INT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (username, account_id, folder(120), uid, tag_id),
+                INDEX idx_mmt_tag (username, tag_id)
+            ) ENGINE=InnoDB
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS mail_rules (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                username VARCHAR(64) NOT NULL,
+                account_id INT NOT NULL DEFAULT 0,
+                name VARCHAR(120) NOT NULL,
+                enabled TINYINT(1) NOT NULL DEFAULT 1,
+                priority INT NOT NULL DEFAULT 10,
+                match_field VARCHAR(32) NOT NULL DEFAULT 'from',
+                match_op VARCHAR(32) NOT NULL DEFAULT 'contains',
+                match_value VARCHAR(255) NOT NULL DEFAULT '',
+                action_type VARCHAR(32) NOT NULL DEFAULT 'move',
+                action_value VARCHAR(255) NOT NULL DEFAULT '',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_mr_user (username, enabled, priority)
+            ) ENGINE=InnoDB
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS mail_scheduled (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                username VARCHAR(64) NOT NULL,
+                account_id INT NOT NULL,
+                send_at DATETIME NOT NULL,
+                payload_json MEDIUMTEXT NOT NULL,
+                attachments_json TEXT,
+                status VARCHAR(16) NOT NULL DEFAULT 'pending',
+                last_error TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                sent_at DATETIME NULL,
+                INDEX idx_ms_due (status, send_at),
+                INDEX idx_ms_user (username, status)
+            ) ENGINE=InnoDB
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS mail_snoozes (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                username VARCHAR(64) NOT NULL,
+                account_id INT NOT NULL,
+                folder VARCHAR(255) NOT NULL,
+                uid VARCHAR(64) NOT NULL,
+                subject VARCHAR(255) NOT NULL DEFAULT '',
+                sender VARCHAR(255) NOT NULL DEFAULT '',
+                remind_at DATETIME NOT NULL,
+                status VARCHAR(16) NOT NULL DEFAULT 'pending',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_msn_due (status, remind_at),
+                INDEX idx_msn_user (username, status)
+            ) ENGINE=InnoDB
+        """)
         cur.execute("""
             CREATE TABLE IF NOT EXISTS mail_contacts (
                 id INT AUTO_INCREMENT PRIMARY KEY,
@@ -4432,12 +4519,22 @@ def dispatch_command(argv, conn):
         return json.dumps(api_epub_convert(conn, argv[2], argv[3], argv[4], argv[5], argv[6], argv[7]))
     elif cmd == "--api-epub-import":
         return json.dumps(api_epub_import(conn, argv[2], argv[3], argv[4]))
-    elif cmd.startswith("--api-mail-"):
+    elif cmd.startswith("--api-mail-") or cmd == "--run-mail-queue":
         script_dir = os.path.dirname(os.path.abspath(__file__))
         if script_dir not in sys.path:
             sys.path.insert(0, script_dir)
         import mail_helper as mh
-        if cmd == "--api-mail-accounts":
+
+        def _resolve_share_att(c, u, sh_k, sh_rel):
+            info, base_real, target_p = resolve_safe_path(c, u, sh_k, sh_rel)
+            if target_p == base_real or not os.path.isfile(target_p):
+                raise RuntimeError(f"Share attachment not found: {sh_rel}")
+            _assert_user_can_read(u, info["group"], target_p)
+            return target_p, os.path.basename(target_p)
+
+        if cmd == "--run-mail-queue":
+            return json.dumps(mh.mail_process_queue(conn, username=None, resolve_share_file_fn=_resolve_share_att))
+        elif cmd == "--api-mail-accounts":
             return json.dumps(mh.mail_list_accounts(conn, argv[2]))
         elif cmd == "--api-mail-account-save":
             return json.dumps(mh.mail_save_account(conn, argv[2], argv[3]))
@@ -4450,7 +4547,14 @@ def dispatch_command(argv, conn):
         elif cmd == "--api-mail-folders":
             return json.dumps(mh.mail_list_folders(conn, argv[2], argv[3]))
         elif cmd == "--api-mail-folder-create":
-            return json.dumps(mh.mail_create_folder(conn, argv[2], argv[3], argv[4]))
+            return json.dumps(mh.mail_create_folder(
+                conn, argv[2], argv[3], argv[4],
+                parent_folder=argv[5] if len(argv) > 5 else "",
+            ))
+        elif cmd == "--api-mail-folder-rename":
+            return json.dumps(mh.mail_rename_folder(conn, argv[2], argv[3], argv[4], argv[5]))
+        elif cmd == "--api-mail-folder-delete":
+            return json.dumps(mh.mail_delete_folder(conn, argv[2], argv[3], argv[4]))
         elif cmd == "--api-mail-folder-action":
             return json.dumps(mh.mail_folder_action(conn, argv[2], argv[3], argv[4], argv[5]))
         elif cmd == "--api-mail-messages":
@@ -4460,6 +4564,22 @@ def dispatch_command(argv, conn):
                 limit=argv[6] if len(argv) > 6 else 30,
                 query=argv[7] if len(argv) > 7 else "",
                 filter_mode=argv[8] if len(argv) > 8 else "all",
+                adv_json=argv[9] if len(argv) > 9 else "",
+            ))
+        elif cmd == "--api-mail-unified":
+            return json.dumps(mh.mail_list_unified(
+                conn, argv[2],
+                page=argv[3] if len(argv) > 3 else 1,
+                limit=argv[4] if len(argv) > 4 else 30,
+                query=argv[5] if len(argv) > 5 else "",
+                filter_mode=argv[6] if len(argv) > 6 else "all",
+                adv_json=argv[7] if len(argv) > 7 else "",
+            ))
+        elif cmd == "--api-mail-unread-summary":
+            return json.dumps(mh.mail_unread_summary(
+                conn, argv[2],
+                include_recent=(len(argv) > 3 and str(argv[3]) == "1"),
+                resolve_share_file_fn=_resolve_share_att,
             ))
         elif cmd == "--api-mail-read":
             return json.dumps(mh.mail_read_message(conn, argv[2], argv[3], argv[4], argv[5]))
@@ -4479,6 +4599,52 @@ def dispatch_command(argv, conn):
                 conn, argv[2], argv[3], argv[4], argv[5], argv[6], argv[7], argv[8],
                 resolve_safe_path, _write_staged_file_as_user
             ))
+        elif cmd == "--api-mail-export-pdf":
+            return json.dumps(mh.mail_export_pdf_to_share(
+                conn, argv[2], argv[3], argv[4], argv[5], argv[6], argv[7],
+                resolve_safe_path, _write_staged_file_as_user
+            ))
+        elif cmd == "--api-mail-unsubscribe-mailto":
+            return json.dumps(mh.mail_unsubscribe_mailto(conn, argv[2], argv[3], argv[4]))
+        elif cmd == "--api-mail-templates":
+            return json.dumps(mh.mail_list_templates(conn, argv[2]))
+        elif cmd == "--api-mail-template-save":
+            return json.dumps(mh.mail_save_template(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-template-del":
+            return json.dumps(mh.mail_delete_template(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-tags":
+            return json.dumps(mh.mail_list_tags(conn, argv[2]))
+        elif cmd == "--api-mail-tag-save":
+            return json.dumps(mh.mail_save_tag(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-tag-del":
+            return json.dumps(mh.mail_delete_tag(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-msg-tag":
+            return json.dumps(mh.mail_toggle_msg_tag(
+                conn, argv[2], argv[3], argv[4], argv[5], argv[6],
+                argv[7] if len(argv) > 7 else "toggle",
+            ))
+        elif cmd == "--api-mail-rules":
+            return json.dumps(mh.mail_list_rules(conn, argv[2]))
+        elif cmd == "--api-mail-rule-save":
+            return json.dumps(mh.mail_save_rule(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-rule-del":
+            return json.dumps(mh.mail_delete_rule(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-rules-apply":
+            return json.dumps(mh.mail_apply_rules(
+                conn, argv[2], argv[3], argv[4] if len(argv) > 4 else "INBOX"
+            ))
+        elif cmd == "--api-mail-scheduled":
+            return json.dumps(mh.mail_list_scheduled(conn, argv[2]))
+        elif cmd == "--api-mail-schedule-save":
+            return json.dumps(mh.mail_schedule_send(conn, argv[2], argv[3], argv[4], argv[5], argv[6]))
+        elif cmd == "--api-mail-schedule-cancel":
+            return json.dumps(mh.mail_cancel_scheduled(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-snoozes":
+            return json.dumps(mh.mail_snooze_list(conn, argv[2]))
+        elif cmd == "--api-mail-snooze-save":
+            return json.dumps(mh.mail_snooze_save(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-snooze-dismiss":
+            return json.dumps(mh.mail_snooze_dismiss(conn, argv[2], argv[3]))
         elif cmd == "--api-mail-contacts":
             return json.dumps(mh.mail_list_contacts(conn, argv[2]))
         elif cmd == "--api-mail-contact-save":
@@ -4496,12 +4662,6 @@ def dispatch_command(argv, conn):
         elif cmd == "--api-mail-event-del":
             return json.dumps(mh.mail_delete_event(conn, argv[2], argv[3]))
         elif cmd in ("--api-mail-send", "--api-mail-draft"):
-            def _resolve_share_att(c, u, sh_k, sh_rel):
-                info, base_real, target_p = resolve_safe_path(c, u, sh_k, sh_rel)
-                if target_p == base_real or not os.path.isfile(target_p):
-                    raise RuntimeError(f"Share attachment not found: {sh_rel}")
-                _assert_user_can_read(u, info["group"], target_p)
-                return target_p, os.path.basename(target_p)
             return json.dumps(mh.mail_send_or_draft(
                 conn, argv[2], argv[3], argv[4], argv[5],
                 is_draft=(cmd == "--api-mail-draft"),

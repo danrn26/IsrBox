@@ -211,6 +211,7 @@
     });
     if (meta.bodyEl.hasChildNodes()) return meta;
 
+    const EX = () => window.IsrMailExtras;
     const userKey = (typeof CUR_USER !== 'undefined' ? CUR_USER : 'user');
     const prefsKey = 'isrmail_prefs_' + userKey;
     const defaultPrefs = {
@@ -218,7 +219,13 @@
       pageSize: 30,
       allowRemoteByDefault: false,
       weekStart: 1, // 1 = Monday, 0 = Sunday
-      composeFontSize: 15
+      composeFontSize: 15,
+      undoSendSec: 7,
+      darkReadMode: true,
+      threadView: true,
+      autoSaveDraft: true,
+      soundNotif: true,
+      desktopNotif: false
     };
     let prefs = Object.assign({}, defaultPrefs);
     try {
@@ -235,6 +242,20 @@
       section: 'mail', // 'mail' | 'contacts' | 'calendar'
       accounts: [],
       accountId: null,
+      unifiedMode: false,
+      quota: null,
+      delimiter: '/',
+      templates: [],
+      tags: [],
+      rules: [],
+      scheduled: [],
+      snoozes: [],
+      activeTagId: null,
+      specialView: null, // null | 'scheduled' | 'snoozes'
+      advOpen: false,
+      advSearch: { from: '', to: '', subject: '', since: '', before: '', has_att: false, all_folders: false },
+      expandedThreads: new Set(),
+      darkReadOverride: null,
       contacts: [],
       contactCat: 'all',
       contactSearch: '',
@@ -266,17 +287,34 @@
         <div class="np-toolbar ml-topbar">
           <div class="win-cmd-group">
             <button type="button" class="cmd-btn primary ml-primary-cta">✉️ ${mT('New Message', 'Nouveau message')}</button>
-            <select class="ml-acc-sel" style="width:auto;min-width:190px;max-width:260px;padding:4px 8px;font-size:.8rem"></select>
+            <select class="ml-acc-sel" style="width:auto;min-width:185px;max-width:255px;padding:4px 8px;font-size:.8rem"></select>
             <button type="button" class="cmd-btn ml-refresh" title="${mT('Refresh', 'Actualiser')}">🔄</button>
+            <button type="button" class="cmd-btn ml-thread-toggle ${prefs.threadView ? 'primary' : ''}" title="${mT('Group by conversation threads', 'Grouper par conversations (fils)')}">🧵</button>
+            <button type="button" class="cmd-btn ml-ai-digest" title="${mT('AI Digest of unread emails', 'IA : Résumer mes mails non lus')}">✨ ${mT('Digest', 'Résumé')}</button>
+            <button type="button" class="cmd-btn ml-run-rules" title="${mT('Apply auto-filter rules now', 'Appliquer les règles de tri')}">⚡</button>
           </div>
           <div class="win-cmd-group" style="margin-left:auto">
-            <input type="text" class="ml-search-in" placeholder="🔍 ${mT('Search (/)...', 'Rechercher (/)...')}" style="width:210px;padding:4px 8px;font-size:.8rem">
+            <input type="text" class="ml-search-in" placeholder="🔍 ${mT('Search (/)...', 'Rechercher (/)...')}" style="width:190px;padding:4px 8px;font-size:.8rem">
+            <button type="button" class="cmd-btn ml-adv-toggle" title="${mT('Advanced search', 'Recherche avancée')}">🔍+</button>
             <button type="button" class="cmd-btn ml-search-go">${mT('Go', 'OK')}</button>
-            <button type="button" class="cmd-btn ml-config-btn" title="${mT('Accounts & Settings', 'Comptes & Paramètres')}">⚙️ ${mT('Configuration', 'Configuration')}</button>
+            <button type="button" class="cmd-btn ml-config-btn" title="${mT('Accounts, Rules, Templates & Settings', 'Comptes, Règles, Modèles & Paramètres')}">⚙️ ${mT('Config', 'Config')}</button>
             <span class="ml-sync-led-box" title="${mT('Sync status', 'État de synchronisation')}">
               <span class="ml-led ok"></span>
             </span>
           </div>
+        </div>
+
+        <!-- Collapsible Advanced Multi-Criteria Search Bar -->
+        <div class="ml-adv-bar">
+          <input type="text" class="ml-adv-from" placeholder="${mT('From...', 'De...')}">
+          <input type="text" class="ml-adv-to" placeholder="${mT('To...', 'À...')}">
+          <input type="text" class="ml-adv-subj" placeholder="${mT('Subject...', 'Objet...')}">
+          <label style="display:inline-flex;align-items:center;gap:3px">${mT('From:', 'Du')}<input type="date" class="ml-adv-since"></label>
+          <label style="display:inline-flex;align-items:center;gap:3px">${mT('To:', 'Au')}<input type="date" class="ml-adv-before"></label>
+          <label style="display:inline-flex;align-items:center;gap:3px"><input type="checkbox" class="ml-adv-att"> 📎 ${mT('Attachments', 'PJ')}</label>
+          <label style="display:inline-flex;align-items:center;gap:3px"><input type="checkbox" class="ml-adv-allf"> 📂 ${mT('All folders', 'Tous les dossiers')}</label>
+          <button type="button" class="cmd-btn primary ml-adv-apply">🔎 ${mT('Filter', 'Filtrer')}</button>
+          <button type="button" class="cmd-btn ml-adv-clear">✖ ${mT('Clear', 'Effacer')}</button>
         </div>
 
         <!-- Evolution-Style Workspace -->
@@ -343,7 +381,7 @@
                 <div class="ml-empty-reader">
                   <div style="font-size:2.6rem;margin-bottom:8px">📧</div>
                   <div style="font-weight:600">${mT('Select a message to read', 'Sélectionnez un message à lire')}</div>
-                  <small style="color:var(--win-muted)">${mT('Configure accounts & settings in ⚙️ Configuration', 'Configurez vos comptes et préférences dans ⚙️ Configuration')}</small>
+                  <small style="color:var(--win-muted)">${mT('Configure accounts, rules & templates in ⚙️ Config', 'Configurez vos comptes, règles et modèles dans ⚙️ Config')}</small>
                 </div>
               </div>
             </div>
@@ -372,6 +410,7 @@
     const msgListEl = b.querySelector('.ml-msg-list');
     const readerCol = b.querySelector('.ml-reader-col');
     const searchIn = b.querySelector('.ml-search-in');
+    const advBar = b.querySelector('.ml-adv-bar');
     const selAllCb = b.querySelector('.ml-sel-all');
     const bulkStrip = b.querySelector('.ml-bulk-strip');
     const bulkCntEl = b.querySelector('.ml-bulk-cnt');
@@ -411,6 +450,7 @@
       } else {
         evoMailBadge.style.display = 'none';
       }
+      if (EX()) EX().updateDesktopMailBadge(unseen);
       evoCtBadge.textContent = String(state.contacts.length);
       evoEvBadge.textContent = String(state.events.length);
       if (meta.titleEl) {
@@ -430,7 +470,7 @@
 
     function updateFolderRoleButtons() {
       const curF = state.folders.find(f => f.name === state.folder);
-      emptyFolderBtn.style.display = Boolean(curF && (curF.role === 'trash' || curF.role === 'junk')) ? 'inline-flex' : 'none';
+      emptyFolderBtn.style.display = Boolean(!state.unifiedMode && !state.specialView && curF && (curF.role === 'trash' || curF.role === 'junk')) ? 'inline-flex' : 'none';
     }
 
     function renderAccountsSelect() {
@@ -438,8 +478,11 @@
         accSel.innerHTML = `<option value="">${mT('No account configured', 'Aucun compte configuré')}</option>`;
         return;
       }
-      accSel.innerHTML = state.accounts.map(a =>
-        `<option value="${a.id}" ${String(a.id) === String(state.accountId) ? 'selected' : ''}>${escHtml(a.label || a.email_address)} (${escHtml(a.email_address)})</option>`
+      const unifiedOpt = state.accounts.length > 1
+        ? `<option value="__UNIFIED__" ${state.unifiedMode ? 'selected' : ''}>🌐 ${mT('Unified Inbox (All accounts)', 'Boîte unifiée (Tous les comptes)')}</option>`
+        : '';
+      accSel.innerHTML = unifiedOpt + state.accounts.map(a =>
+        `<option value="${a.id}" ${!state.unifiedMode && String(a.id) === String(state.accountId) ? 'selected' : ''}>${escHtml(a.label || a.email_address)} (${escHtml(a.email_address)})</option>`
       ).join('');
     }
 
@@ -450,6 +493,11 @@
       secContacts.style.display = sec === 'contacts' ? 'flex' : 'none';
       secCalendar.style.display = sec === 'calendar' ? 'flex' : 'none';
       accSel.style.display = sec === 'mail' ? 'inline-block' : 'none';
+      b.querySelector('.ml-thread-toggle').style.display = sec === 'mail' ? 'inline-flex' : 'none';
+      b.querySelector('.ml-ai-digest').style.display = sec === 'mail' ? 'inline-flex' : 'none';
+      b.querySelector('.ml-run-rules').style.display = sec === 'mail' ? 'inline-flex' : 'none';
+      b.querySelector('.ml-adv-toggle').style.display = sec === 'mail' ? 'inline-flex' : 'none';
+      if (sec !== 'mail') advBar.classList.remove('open');
 
       if (sec === 'mail') {
         primaryCta.textContent = '✉️ ' + mT('New Message', 'Nouveau message');
@@ -471,30 +519,177 @@
       updateEvoBadges();
     }
 
+    async function moveDraggedUidsToFolder(targetFolder, dragInfo) {
+      if (!targetFolder || !dragInfo || !dragInfo.uids || !dragInfo.uids.length) return;
+      const srcAcc = dragInfo.accountId || state.accountId;
+      const srcFolder = dragInfo.folder || state.folder;
+      if (targetFolder === srcFolder && String(srcAcc) === String(state.accountId)) return;
+      setSyncState('syncing');
+      const res = await mailApi('message_action', {
+        account_id: srcAcc, folder: srcFolder, uids: dragInfo.uids.join(','), op: 'move', target_folder: targetFolder
+      });
+      if (res.ok) {
+        if (state.currentMsg && dragInfo.uids.includes(state.currentMsg.uid)) { state.currentMsg = null; renderReader(); }
+        state.selectedUids.clear();
+        await loadFolders(true);
+        await loadMessages(true);
+        showToast(mT(`Moved ${dragInfo.uids.length} message(s)`, `${dragInfo.uids.length} message(s) déplacé(s)`), 'ok');
+      } else {
+        setSyncState('err', res.error);
+        showToast(res.error || 'Error', 'err');
+      }
+    }
+
     function renderLeftSidebar() {
       if (state.section === 'mail') {
         updateFolderRoleButtons();
+        const unifiedRow = state.accounts.length > 1 ? `
+          <div class="ml-folder-row ml-uni-row ${state.unifiedMode && !state.specialView && !state.activeTagId ? 'active' : ''}">
+            <span class="ml-folder-lbl">🌐 ${mT('Unified Inbox', 'Boîte unifiée')}</span>
+          </div>` : '';
         const rows = state.folders.length
-          ? state.folders.map(f => `
-              <div class="ml-folder-row ${f.name === state.folder ? 'active' : ''}" data-fn="${escHtml(f.name)}">
-                <span class="ml-folder-lbl">${folderIcon(f.role)} ${escHtml(f.display)}</span>
-                ${f.unseen > 0 ? `<span class="ml-badge">${f.unseen}</span>` : ''}
-              </div>`).join('')
+          ? state.folders.map(f => {
+              const depth = (f.display.match(/\//g) || []).length;
+              const pad = depth > 0 ? `padding-left:${10 + Math.min(depth, 3) * 12}px` : '';
+              const isActive = !state.unifiedMode && !state.specialView && !state.activeTagId && f.name === state.folder;
+              return `
+                <div class="ml-folder-row ${isActive ? 'active' : ''}" data-fn="${escHtml(f.name)}" data-role="${escHtml(f.role)}" style="${pad}">
+                  <span class="ml-folder-lbl" title="${escHtml(f.display)}">${folderIcon(f.role)} ${escHtml(f.display)}</span>
+                  ${f.unseen > 0 ? `<span class="ml-badge">${f.unseen}</span>` : ''}
+                </div>`;
+            }).join('')
           : `<div style="padding:10px;color:var(--win-muted);font-size:.78rem">${mT('No folders', 'Aucun dossier')}</div>`;
+
+        const pendSched = state.scheduled.filter(s => s.status === 'pending').length;
+        const pendSnooze = state.snoozes.length;
+        const quotaHtml = state.quota ? (() => {
+          const usedMb = (state.quota.used_kb / 1024).toFixed(1);
+          const limMb = (state.quota.limit_kb / 1024).toFixed(0);
+          const cls = state.quota.pct >= 90 ? 'crit' : (state.quota.pct >= 75 ? 'warn' : '');
+          return `
+            <div class="ml-quota-box" title="${usedMb} Mo / ${limMb} Mo (${state.quota.pct}%)">
+              <div style="display:flex;justify-content:space-between"><span>💾 Quota</span><span>${state.quota.pct}%</span></div>
+              <div class="ml-quota-bar"><div class="ml-quota-fill ${cls}" style="width:${state.quota.pct}%"></div></div>
+            </div>`;
+        })() : '';
+
+        const tagsRows = state.tags.map(t => `
+          <div class="ml-folder-row ml-tag-row ${String(state.activeTagId) === String(t.id) ? 'active' : ''}" data-tid="${t.id}">
+            <span class="ml-folder-lbl" style="display:flex;align-items:center;gap:6px"><span class="ml-tag-dot" style="background:${escHtml(t.color)}"></span>${escHtml(t.name)}</span>
+            ${t.msg_count > 0 ? `<span class="ml-count-pill">${t.msg_count}</span>` : ''}
+          </div>`).join('');
+
         sideDynamic.innerHTML = `
-          <div class="ml-folders-list">${rows}</div>
+          <div class="ml-folders-list">
+            ${unifiedRow}
+            ${rows}
+            <div class="ml-side-section-hdr"><span>${mT('Follow-up', 'Suivi')}</span></div>
+            <div class="ml-folder-row ml-sp-row ${state.specialView === 'scheduled' ? 'active' : ''}" data-sp="scheduled">
+              <span class="ml-folder-lbl">⏰ ${mT('Scheduled', 'Programmés')}</span>
+              ${pendSched > 0 ? `<span class="ml-count-pill">${pendSched}</span>` : ''}
+            </div>
+            <div class="ml-folder-row ml-sp-row ${state.specialView === 'snoozes' ? 'active' : ''}" data-sp="snoozes">
+              <span class="ml-folder-lbl">🔔 ${mT('Reminders', 'Rappels')}</span>
+              ${pendSnooze > 0 ? `<span class="ml-badge">${pendSnooze}</span>` : ''}
+            </div>
+            <div class="ml-side-section-hdr">
+              <span>🏷️ ${mT('Tags', 'Étiquettes')}</span>
+              <button type="button" class="cmd-btn ml-quick-add-tag" style="padding:0 5px;font-size:.68rem" title="${mT('New tag', 'Nouvelle étiquette')}">+</button>
+            </div>
+            ${tagsRows || `<div style="padding:4px 8px;font-size:.72rem;color:var(--win-muted)">${mT('No tags yet', 'Aucune étiquette')}</div>`}
+          </div>
+          ${quotaHtml}
           <div style="padding:6px 8px;border-top:1px solid var(--win-border)">
             <button type="button" class="btn-win sec ml-new-folder" style="width:100%;font-size:.74rem">➕ ${mT('New Folder', 'Nouveau dossier')}</button>
           </div>`;
-        sideDynamic.querySelectorAll('.ml-folder-row').forEach(row => {
+
+        const uniEl = sideDynamic.querySelector('.ml-uni-row');
+        if (uniEl) {
+          uniEl.onclick = () => {
+            state.unifiedMode = true; state.specialView = null; state.activeTagId = null;
+            state.page = 1; state.selectedUids.clear();
+            renderAccountsSelect(); renderLeftSidebar(); loadMessages(false);
+          };
+        }
+        sideDynamic.querySelectorAll('.ml-folder-row[data-fn]').forEach(row => {
           row.onclick = () => {
-            state.folder = row.dataset.fn;
-            state.page = 1;
-            state.selectedUids.clear();
-            renderLeftSidebar();
-            loadMessages(false);
+            state.unifiedMode = false; state.specialView = null; state.activeTagId = null;
+            state.folder = row.dataset.fn; state.page = 1; state.selectedUids.clear();
+            renderAccountsSelect(); renderLeftSidebar(); loadMessages(false);
+          };
+          // Drag & Drop target to move emails into folder
+          row.addEventListener('dragover', (e) => { e.preventDefault(); row.classList.add('drag-target'); });
+          row.addEventListener('dragleave', () => row.classList.remove('drag-target'));
+          row.addEventListener('drop', (e) => {
+            e.preventDefault(); row.classList.remove('drag-target');
+            try {
+              const info = JSON.parse(e.dataTransfer.getData('application/x-isrmail-uids') || '{}');
+              moveDraggedUidsToFolder(row.dataset.fn, info);
+            } catch (_) {}
+          });
+          // Right-click folder management menu
+          row.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            if (!EX() || !state.accountId) return;
+            const fn = row.dataset.fn;
+            const role = row.dataset.role;
+            const items = [
+              { ico: '✓✓', label: mT('Mark all as read', 'Tout marquer comme lu'), onClick: async () => {
+                const r = await mailApi('folder_action', { account_id: state.accountId, folder: fn, op: 'mark_all_read' });
+                if (r.ok) { await loadFolders(true); if (state.folder === fn) await loadMessages(true); showToast(mT('Marked as read', 'Marqué comme lu'), 'ok'); }
+              }},
+              { ico: '📂', label: mT('New subfolder...', 'Nouveau sous-dossier...'), onClick: async () => {
+                const sub = (prompt(mT(`Subfolder inside "${fn}":`, `Sous-dossier dans « ${fn} » :`)) || '').trim();
+                if (!sub) return;
+                const r = await mailApi('folder_create', { account_id: state.accountId, folder_name: sub, parent_folder: fn });
+                if (r.ok) { state.folders = r.folders || state.folders; renderLeftSidebar(); showToast(mT('Subfolder created!', 'Sous-dossier créé !'), 'ok'); }
+                else showToast(r.error || 'Error', 'err');
+              }}
+            ];
+            if (role !== 'inbox') {
+              items.push({ ico: '✏️', label: mT('Rename folder...', 'Renommer le dossier...'), onClick: async () => {
+                const nn = (prompt(mT('New folder name:', 'Nouveau nom du dossier :'), fn) || '').trim();
+                if (!nn || nn === fn) return;
+                const r = await mailApi('folder_rename', { account_id: state.accountId, old_folder: fn, new_folder: nn });
+                if (r.ok) { state.folders = r.folders || state.folders; if (state.folder === fn) state.folder = nn; renderLeftSidebar(); showToast(mT('Folder renamed!', 'Dossier renommé !'), 'ok'); }
+                else showToast(r.error || 'Error', 'err');
+              }});
+            }
+            if (role === 'trash' || role === 'junk') {
+              items.push({ ico: '🧹', label: mT('Empty folder', 'Vider le dossier'), danger: true, onClick: async () => {
+                if (!confirm(mT(`Empty "${fn}" permanently?`, `Vider définitivement « ${fn} » ?`))) return;
+                const r = await mailApi('folder_action', { account_id: state.accountId, folder: fn, op: 'empty_folder' });
+                if (r.ok) { await loadFolders(true); if (state.folder === fn) await loadMessages(true); showToast(mT('Folder emptied!', 'Dossier vidé !'), 'ok'); }
+              }});
+            }
+            if (role === 'custom') {
+              items.push('sep');
+              items.push({ ico: '🗑️', label: mT('Delete folder', 'Supprimer le dossier'), danger: true, onClick: async () => {
+                if (!confirm(mT(`Delete folder "${fn}"?`, `Supprimer le dossier « ${fn} » ?`))) return;
+                const r = await mailApi('folder_delete', { account_id: state.accountId, folder: fn });
+                if (r.ok) { state.folders = r.folders || state.folders; if (state.folder === fn) state.folder = 'INBOX'; renderLeftSidebar(); loadMessages(true); showToast(mT('Folder deleted', 'Dossier supprimé'), 'ok'); }
+                else showToast(r.error || 'Error', 'err');
+              }});
+            }
+            EX().showMailContextMenu(e.clientX, e.clientY, items);
+          });
+        });
+
+        sideDynamic.querySelectorAll('.ml-sp-row').forEach(row => {
+          row.onclick = () => {
+            state.specialView = row.dataset.sp; state.activeTagId = null; state.unifiedMode = false;
+            renderLeftSidebar(); renderSpecialListView();
           };
         });
+        sideDynamic.querySelectorAll('.ml-tag-row').forEach(row => {
+          row.onclick = () => {
+            state.activeTagId = parseInt(row.dataset.tid, 10); state.specialView = null; state.unifiedMode = false;
+            state.page = 1; renderLeftSidebar(); loadMessages(false);
+          };
+        });
+        const addTagBtn = sideDynamic.querySelector('.ml-quick-add-tag');
+        if (addTagBtn) addTagBtn.onclick = () => openConfigModal('tags');
+
         sideDynamic.querySelector('.ml-new-folder').onclick = async () => {
           if (!state.accountId) return;
           const fname = (prompt(mT('New folder name:', 'Nom du nouveau dossier :')) || '').trim();
@@ -942,8 +1137,225 @@
       });
     }
 
+    /* ==================== SPECIAL VIEWS (SCHEDULED / SNOOZES), SNOOZE & TAG MODALS ==================== */
+    function renderSpecialListView() {
+      bulkStrip.style.display = 'none';
+      if (state.specialView === 'scheduled') {
+        pageLbl.textContent = `${state.scheduled.length} ${mT('scheduled', 'programmé(s)')}`;
+        if (!state.scheduled.length) {
+          msgListEl.innerHTML = `<div style="padding:20px;text-align:center;color:var(--win-muted);font-size:.82rem">⏰ ${mT('No scheduled emails.', 'Aucun email programmé.')}</div>`;
+          return;
+        }
+        msgListEl.innerHTML = state.scheduled.map(s => `
+          <div class="ml-msg-row" style="cursor:default">
+            <div class="ml-msg-meta">
+              <div class="ml-msg-top">
+                <span class="ml-msg-from">⏰ ${escHtml(s.to)}</span>
+                <span class="ml-msg-date">${escHtml(s.send_at)}</span>
+              </div>
+              <div class="ml-msg-subj">${escHtml(s.subject)}</div>
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px;font-size:.72rem">
+                <span style="color:${s.status === 'sent' ? '#4ade80' : (s.status === 'error' ? '#f87171' : 'var(--win-accent)')}">${escHtml(s.status)}${s.last_error ? ' — ' + escHtml(s.last_error) : ''}</span>
+                <button type="button" class="cmd-btn ml-sched-cancel" data-sid="${s.id}" style="padding:2px 6px;font-size:.7rem">🗑️ ${mT('Cancel', 'Annuler')}</button>
+              </div>
+            </div>
+          </div>`).join('');
+        msgListEl.querySelectorAll('.ml-sched-cancel').forEach(btn => {
+          btn.onclick = async () => {
+            const r = await mailApi('scheduled_cancel', { scheduled_id: btn.dataset.sid });
+            if (r.ok) { await loadMetaCollections(); renderLeftSidebar(); renderSpecialListView(); showToast(mT('Scheduled send cancelled', 'Envoi programmé annulé'), 'ok'); }
+          };
+        });
+      } else if (state.specialView === 'snoozes') {
+        pageLbl.textContent = `${state.snoozes.length} ${mT('reminders', 'rappel(s)')}`;
+        if (!state.snoozes.length) {
+          msgListEl.innerHTML = `<div style="padding:20px;text-align:center;color:var(--win-muted);font-size:.82rem">🔔 ${mT('No reminders.', 'Aucun rappel en attente.')}</div>`;
+          return;
+        }
+        msgListEl.innerHTML = state.snoozes.map(sn => `
+          <div class="ml-msg-row ${sn.status === 'due' ? 'unread' : ''}" data-sn-id="${sn.id}" data-sn-acc="${sn.account_id}" data-sn-fld="${escHtml(sn.folder)}" data-sn-uid="${escHtml(sn.uid)}">
+            <div class="ml-msg-meta">
+              <div class="ml-msg-top">
+                <span class="ml-msg-from">${sn.status === 'due' ? '🔔 ' : '⏰ '}${escHtml(senderNameOnly(sn.sender))}</span>
+                <span class="ml-msg-date">${escHtml(sn.remind_at)}</span>
+              </div>
+              <div class="ml-msg-subj">${escHtml(sn.subject)}</div>
+              <div style="display:flex;justify-content:flex-end;margin-top:4px">
+                <button type="button" class="cmd-btn ml-sn-dismiss" data-snid="${sn.id}" style="padding:2px 6px;font-size:.7rem">✓ ${mT('Dismiss', 'Terminé')}</button>
+              </div>
+            </div>
+          </div>`).join('');
+        msgListEl.querySelectorAll('.ml-sn-dismiss').forEach(btn => {
+          btn.onclick = async (e) => {
+            e.stopPropagation();
+            const r = await mailApi('snooze_dismiss', { snooze_id: btn.dataset.snid });
+            if (r.ok) { await loadMetaCollections(); renderLeftSidebar(); renderSpecialListView(); showToast(mT('Reminder dismissed', 'Rappel retiré'), 'ok'); }
+          };
+        });
+        msgListEl.querySelectorAll('[data-sn-uid]').forEach(row => {
+          row.onclick = (e) => {
+            if (e.target.closest('button')) return;
+            openMessage(row.dataset.snUid, row.dataset.snAcc, row.dataset.snFld);
+          };
+        });
+      }
+    }
+
+    function openSnoozeModal(m) {
+      const old = document.getElementById('ml-snooze-modal');
+      if (old) old.remove();
+      const nowD = new Date();
+      const mkIso = (d) => `${toIsoDate(d)}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+      const tonight = new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate(), 18, 0);
+      if (tonight <= nowD) tonight.setDate(tonight.getDate() + 1);
+      const tomorrow = new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() + 1, 9, 0);
+      const in3d = new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() + 3, 9, 0);
+      const nextMon = new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() + ((8 - nowD.getDay()) % 7 || 7), 9, 0);
+
+      const modal = document.createElement('div');
+      modal.id = 'ml-snooze-modal';
+      modal.className = 'win-modal-bg open';
+      modal.innerHTML = `
+        <div class="win-modal" style="max-width:420px;width:92vw">
+          <h3 style="margin:0 0 8px">🔔 ${mT('Remind me about this email', 'Me rappeler ce mail')}</h3>
+          <div style="font-size:.78rem;color:var(--win-muted);margin-bottom:10px">${escHtml(m.subject)}</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:10px">
+            <button type="button" class="btn-win sec ml-sn-pre" data-dt="${mkIso(tonight)}">🌆 ${mT('This evening 18:00', 'Ce soir 18h00')}</button>
+            <button type="button" class="btn-win sec ml-sn-pre" data-dt="${mkIso(tomorrow)}">🌅 ${mT('Tomorrow 09:00', 'Demain 09h00')}</button>
+            <button type="button" class="btn-win sec ml-sn-pre" data-dt="${mkIso(in3d)}">📆 ${mT('In 3 days 09:00', 'Dans 3 jours 09h00')}</button>
+            <button type="button" class="btn-win sec ml-sn-pre" data-dt="${mkIso(nextMon)}">🗓️ ${mT('Next Monday 09:00', 'Lundi prochain 09h')}</button>
+          </div>
+          <label class="ep-fld" style="margin-bottom:12px">${mT('Custom date & time', 'Date et heure personnalisées')}
+            <input type="datetime-local" id="ml-sn-dt" value="${mkIso(tomorrow)}">
+          </label>
+          <div class="act-row" style="justify-content:flex-end">
+            <button type="button" class="btn-win sec" id="ml-sn-x">${mT('Cancel', 'Annuler')}</button>
+            <button type="button" class="btn-win" id="ml-sn-ok">🔔 ${mT('Set Reminder', 'Planifier')}</button>
+          </div>
+        </div>`;
+      modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+      modal.querySelector('#ml-sn-x').onclick = () => modal.remove();
+      const saveSnooze = async (dtVal) => {
+        const res = await mailApi('snooze_save', {
+          payload: JSON.stringify({
+            account_id: m.account_id || state.accountId,
+            folder: m.folder || state.folder,
+            uid: m.uid,
+            subject: m.subject,
+            sender: m.from,
+            remind_at: dtVal
+          })
+        });
+        if (res.ok) {
+          modal.remove();
+          await loadMetaCollections();
+          renderLeftSidebar();
+          showToast(mT(`Reminder set for ${res.remind_at}`, `Rappel planifié pour le ${res.remind_at}`), 'ok');
+        } else showToast(res.error || 'Error', 'err');
+      };
+      modal.querySelectorAll('.ml-sn-pre').forEach(btn => btn.onclick = () => saveSnooze(btn.dataset.dt));
+      modal.querySelector('#ml-sn-ok').onclick = () => saveSnooze(modal.querySelector('#ml-sn-dt').value);
+      document.body.appendChild(modal);
+    }
+
+    function openTagPickerModal(m) {
+      const old = document.getElementById('ml-tag-modal');
+      if (old) old.remove();
+      const curIds = new Set((m.tags || []).map(t => String(t.id)));
+      const modal = document.createElement('div');
+      modal.id = 'ml-tag-modal';
+      modal.className = 'win-modal-bg open';
+      modal.innerHTML = `
+        <div class="win-modal" style="max-width:380px;width:92vw">
+          <h3 style="margin:0 0 8px">🏷️ ${mT('Tags for email', 'Étiquettes du message')}</h3>
+          <div style="display:flex;flex-direction:column;gap:5px;max-height:240px;overflow-y:auto;margin-bottom:10px" id="ml-tp-list">
+            ${state.tags.length
+              ? state.tags.map(t => `
+                  <label style="display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--win-border);border-radius:6px;cursor:pointer">
+                    <input type="checkbox" class="ml-tp-chk" data-tid="${t.id}" ${curIds.has(String(t.id)) ? 'checked' : ''}>
+                    <span class="ml-tag-dot" style="background:${escHtml(t.color)}"></span>
+                    <span style="font-size:.83rem;font-weight:600">${escHtml(t.name)}</span>
+                  </label>`).join('')
+              : `<div style="font-size:.8rem;color:var(--win-muted)">${mT('No tags created yet. Create one below:', 'Aucune étiquette. Créez-en une ci-dessous :')}</div>`}
+          </div>
+          <div style="display:flex;gap:5px;margin-bottom:12px">
+            <input type="color" id="ml-tp-col" value="#f59e0b" style="width:36px;height:30px;padding:2px">
+            <input type="text" id="ml-tp-new" placeholder="${mT('New tag name...', 'Nouvelle étiquette...')}" style="flex:1">
+            <button type="button" class="btn-win sec" id="ml-tp-add">+</button>
+          </div>
+          <div class="act-row" style="justify-content:flex-end">
+            <button type="button" class="btn-win" id="ml-tp-close">${mT('Done', 'Fermer')}</button>
+          </div>
+        </div>`;
+      modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+      modal.querySelector('#ml-tp-close').onclick = () => modal.remove();
+      modal.querySelectorAll('.ml-tp-chk').forEach(chk => {
+        chk.onchange = async () => {
+          const r = await mailApi('msg_tag_toggle', {
+            account_id: m.account_id || state.accountId,
+            folder: m.folder || state.folder,
+            uid: m.uid,
+            tag_id: chk.dataset.tid,
+            mode: chk.checked ? 'add' : 'remove'
+          });
+          if (r.ok) {
+            m.tags = r.tags || [];
+            const lm = state.messages.find(x => x.uid === m.uid && String(x.account_id || state.accountId) === String(m.account_id || state.accountId));
+            if (lm) lm.tags = m.tags;
+            if (state.currentMsg && state.currentMsg.uid === m.uid) state.currentMsg.tags = m.tags;
+            await loadMetaCollections();
+            renderLeftSidebar(); renderMessages(); if (state.currentMsg && state.currentMsg.uid === m.uid) renderReader();
+          }
+        };
+      });
+      modal.querySelector('#ml-tp-add').onclick = async () => {
+        const nm = modal.querySelector('#ml-tp-new').value.trim();
+        const col = modal.querySelector('#ml-tp-col').value;
+        if (!nm) return;
+        const r = await mailApi('tag_save', { payload: JSON.stringify({ name: nm, color: col }) });
+        if (r.ok) {
+          if (r.id) {
+            const tr = await mailApi('msg_tag_toggle', { account_id: m.account_id || state.accountId, folder: m.folder || state.folder, uid: m.uid, tag_id: r.id, mode: 'add' });
+            if (tr.ok) m.tags = tr.tags || [];
+          }
+          await loadMetaCollections();
+          renderLeftSidebar(); renderMessages(); if (state.currentMsg && state.currentMsg.uid === m.uid) renderReader();
+          modal.remove(); openTagPickerModal(m);
+        }
+      };
+      document.body.appendChild(modal);
+    }
+
+    function openPdfArchiveDialog(m) {
+      const defName = (m.subject || 'email').replace(/[<>:"/\\|?*]+/g, '_').slice(0, 60) + '.pdf';
+      U().openServerFileModal({
+        mode: 'save',
+        title: '📄 ' + mT('Archive email as PDF in IsrBox', 'Archiver ce mail en PDF dans IsrBox'),
+        initialShare: 'home',
+        initialRel: defName,
+        placeholder: defName,
+        onConfirm: async (sh, fullRel) => {
+          const slash = fullRel.lastIndexOf('/');
+          const relDir = slash >= 0 ? fullRel.slice(0, slash) : '';
+          setSyncState('syncing');
+          const res = await mailApi('export_pdf_share', {
+            account_id: m.account_id || state.accountId,
+            folder: m.folder || state.folder,
+            uid: m.uid,
+            share: sh,
+            rel_dir: relDir
+          });
+          if (!res.ok) { setSyncState('err', res.error); showToast(res.error || 'Error', 'err'); return; }
+          setSyncState('ok');
+          showToast(mT(`PDF saved to ${sh}/${res.rel}`, `PDF enregistré dans ${sh}/${res.rel}`), 'ok');
+          if (typeof reloadAllExplorerWindows === 'function') reloadAllExplorerWindows();
+        }
+      });
+    }
+
     /* ==================== MAIL LIST & READER ==================== */
     function renderMessages() {
+      if (state.specialView) { renderSpecialListView(); return; }
       updateBulkBar();
       const totalPages = Math.max(1, Math.ceil(state.total / prefs.pageSize));
       pageLbl.textContent = `${state.page} / ${totalPages} (${state.total})`;
@@ -951,24 +1363,72 @@
         msgListEl.innerHTML = `<div style="padding:18px;text-align:center;color:var(--win-muted);font-size:.82rem">${mT('No messages in this folder.', 'Aucun message dans ce dossier.')}</div>`;
         return;
       }
-      msgListEl.innerHTML = state.messages.map(m => {
-        const isActive = state.currentMsg && state.currentMsg.uid === m.uid && state.currentMsg.folder === state.folder;
+
+      // Build display items (grouped by conversation thread if prefs.threadView is enabled)
+      const displayRows = [];
+      if (prefs.threadView) {
+        const groups = new Map();
+        state.messages.forEach(m => {
+          const tk = `${m.account_id || state.accountId}:${m.thread_key || m.uid}`;
+          if (!groups.has(tk)) groups.set(tk, []);
+          groups.get(tk).push(m);
+        });
+        groups.forEach((arr, tk) => {
+          displayRows.push({ msg: arr[0], threadKey: tk, threadCount: arr.length, isChild: false });
+          if (arr.length > 1 && state.expandedThreads.has(tk)) {
+            arr.slice(1).forEach(child => displayRows.push({ msg: child, threadKey: tk, threadCount: 0, isChild: true }));
+          }
+        });
+      } else {
+        state.messages.forEach(m => displayRows.push({ msg: m, threadKey: '', threadCount: 1, isChild: false }));
+      }
+
+      const curFolderObj = state.folders.find(f => f.name === state.folder);
+      const isDraftsFolder = Boolean(!state.unifiedMode && curFolderObj && curFolderObj.role === 'drafts');
+
+      msgListEl.innerHTML = displayRows.map(({ msg: m, threadKey, threadCount, isChild }) => {
+        const mAccId = m.account_id || state.accountId;
+        const mFld = m.folder || state.folder;
+        const isActive = state.currentMsg && state.currentMsg.uid === m.uid && state.currentMsg.folder === mFld && String(state.currentMsg.account_id || state.accountId) === String(mAccId);
         const sender = senderNameOnly(m.from);
         const init = (sender[0] || '?').toUpperCase();
+        const accPill = state.unifiedMode
+          ? `<span class="ml-acc-pill" style="background:${escHtml(m.account_color || '#38bdf8')}">${escHtml((m.account_label || '').slice(0, 12))}</span>`
+          : '';
+        const folderPill = (state.advSearch.all_folders || state.activeTagId) && m.folder
+          ? `<span class="ml-count-pill" style="font-size:.62rem;margin-right:4px">${escHtml(m.folder)}</span>`
+          : '';
+        const tagHtml = (m.tags && m.tags.length)
+          ? `<div style="display:flex;gap:3px;flex-wrap:wrap;margin-top:2px">${m.tags.map(t => `<span class="ml-tag-chip" style="background:${escHtml(t.color)}">${escHtml(t.name)}</span>`).join('')}</div>`
+          : '';
+        const threadBtn = threadCount > 1
+          ? `<button type="button" class="ml-thread-badge ml-th-exp" data-tk="${escHtml(threadKey)}" title="${mT('Expand conversation', 'Déplier la conversation')}">${state.expandedThreads.has(threadKey) ? '▾' : '▸'} ${threadCount}</button>`
+          : '';
         return `
-          <div class="ml-msg-row ${m.seen ? '' : 'unread'} ${isActive ? 'active' : ''}" data-uid="${escHtml(m.uid)}">
+          <div class="ml-msg-row ${m.seen ? '' : 'unread'} ${isActive ? 'active' : ''} ${isChild ? 'ml-thread-child' : ''}" draggable="true" data-uid="${escHtml(m.uid)}" data-acc="${escHtml(mAccId)}" data-fld="${escHtml(mFld)}">
             <input type="checkbox" class="ml-msg-chk" data-uid="${escHtml(m.uid)}" ${state.selectedUids.has(m.uid) ? 'checked' : ''}>
-            <button type="button" class="ml-star-btn ${m.starred ? 'on' : ''}" data-uid="${escHtml(m.uid)}" title="${mT('Star', 'Favori')}">${m.starred ? '★' : '☆'}</button>
-            <div class="ml-avatar">${escHtml(init)}</div>
+            <button type="button" class="ml-star-btn ${m.starred ? 'on' : ''}" data-uid="${escHtml(m.uid)}" data-acc="${escHtml(mAccId)}" data-fld="${escHtml(mFld)}" title="${mT('Star', 'Favori')}">${m.starred ? '★' : '☆'}</button>
+            <div class="ml-avatar" style="${state.unifiedMode ? `border:2px solid ${escHtml(m.account_color || '#38bdf8')}` : ''}">${escHtml(init)}</div>
             <div class="ml-msg-meta">
               <div class="ml-msg-top">
-                <span class="ml-msg-from">${m.high_priority ? '<span style="color:#ef4444" title="High priority">❗</span> ' : ''}${escHtml(sender)}</span>
-                <span class="ml-msg-date">${m.has_attachments ? '📎 ' : ''}${escHtml(m.date)}</span>
+                <span class="ml-msg-from">${accPill}${m.high_priority ? '<span style="color:#ef4444" title="High priority">❗</span> ' : ''}${escHtml(sender)}</span>
+                <span class="ml-msg-date">${m.snooze ? '🔔 ' : ''}${m.has_attachments ? '📎 ' : ''}${escHtml(m.date)}</span>
               </div>
-              <div class="ml-msg-subj">${m.answered ? '↩ ' : ''}${escHtml(m.subject)}</div>
+              <div class="ml-msg-subj" style="display:flex;align-items:center">${folderPill}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">${m.answered ? '↩ ' : ''}${escHtml(m.subject)}</span>${threadBtn}</div>
+              ${tagHtml}
             </div>
           </div>`;
       }).join('');
+
+      msgListEl.querySelectorAll('.ml-th-exp').forEach(btn => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          const tk = btn.dataset.tk;
+          if (state.expandedThreads.has(tk)) state.expandedThreads.delete(tk);
+          else state.expandedThreads.add(tk);
+          renderMessages();
+        };
+      });
 
       msgListEl.querySelectorAll('.ml-msg-chk').forEach(chk => {
         chk.onclick = (e) => {
@@ -982,9 +1442,11 @@
         btn.onclick = async (e) => {
           e.stopPropagation();
           const uid = btn.dataset.uid;
-          const m = state.messages.find(x => x.uid === uid);
+          const accId = btn.dataset.acc || state.accountId;
+          const fld = btn.dataset.fld || state.folder;
+          const m = state.messages.find(x => x.uid === uid && String(x.account_id || state.accountId) === String(accId));
           if (!m) return;
-          const res = await mailApi('message_action', { account_id: state.accountId, folder: state.folder, uids: uid, op: m.starred ? 'unstar' : 'star' });
+          const res = await mailApi('message_action', { account_id: accId, folder: fld, uids: uid, op: m.starred ? 'unstar' : 'star' });
           if (res.ok) {
             m.starred = !m.starred;
             if (state.currentMsg && state.currentMsg.uid === uid) state.currentMsg.starred = m.starred;
@@ -994,16 +1456,69 @@
         };
       });
       msgListEl.querySelectorAll('.ml-msg-row').forEach(row => {
+        const uid = row.dataset.uid;
+        const accId = row.dataset.acc || state.accountId;
+        const fld = row.dataset.fld || state.folder;
+        const mObj = state.messages.find(x => x.uid === uid && String(x.account_id || state.accountId) === String(accId));
+
         row.onclick = (e) => {
           if (e.target.closest('input,button')) return;
-          openMessage(row.dataset.uid);
+          openMessage(uid, accId, fld);
         };
+        if (isDraftsFolder) {
+          row.ondblclick = async () => {
+            await openMessage(uid, accId, fld);
+            if (state.currentMsg && state.currentMsg.uid === uid) openComposeWindow({ mode: 'draft', msg: state.currentMsg });
+          };
+        }
+        // Drag emails onto sidebar folders
+        row.addEventListener('dragstart', (e) => {
+          const uids = state.selectedUids.has(uid) && state.selectedUids.size > 0 ? Array.from(state.selectedUids) : [uid];
+          e.dataTransfer.setData('application/x-isrmail-uids', JSON.stringify({ accountId: accId, folder: fld, uids }));
+          e.dataTransfer.effectAllowed = 'move';
+        });
+        // Rich right-click context menu
+        row.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          if (!EX() || !mObj) return;
+          const items = [
+            { ico: '↩️', label: mT('Reply', 'Répondre'), onClick: async () => { await openMessage(uid, accId, fld); if (state.currentMsg) openComposeWindow({ mode: 'reply', msg: state.currentMsg }); } },
+            { ico: '↪️', label: mT('Forward', 'Transférer'), onClick: async () => { await openMessage(uid, accId, fld); if (state.currentMsg) openComposeWindow({ mode: 'forward', msg: state.currentMsg }); } },
+            'sep',
+            { ico: mObj.seen ? '✉️' : '✓', label: mObj.seen ? mT('Mark as unread', 'Marquer non lu') : mT('Mark as read', 'Marquer lu'), onClick: async () => {
+              const r = await mailApi('message_action', { account_id: accId, folder: fld, uids: uid, op: mObj.seen ? 'mark_unread' : 'mark_read' });
+              if (r.ok) { mObj.seen = !mObj.seen; renderMessages(); loadFolders(true); }
+            }},
+            { ico: mObj.starred ? '☆' : '⭐', label: mObj.starred ? mT('Unstar', 'Retirer des favoris') : mT('Star', 'Ajouter aux favoris'), onClick: async () => {
+              const r = await mailApi('message_action', { account_id: accId, folder: fld, uids: uid, op: mObj.starred ? 'unstar' : 'star' });
+              if (r.ok) { mObj.starred = !mObj.starred; renderMessages(); }
+            }},
+            { ico: '🏷️', label: mT('Tags...', 'Étiquettes...'), onClick: () => openTagPickerModal(mObj) },
+            { ico: '🔔', label: mT('Snooze / Remind...', 'Mettre en rappel (Snooze)...'), onClick: () => openSnoozeModal(mObj) },
+            { ico: '⚡', label: mT('Create filter rule from sender', 'Créer une règle depuis l\'expéditeur'), onClick: () => {
+              openConfigModal('rules', null, {
+                name: 'Règle ' + senderNameOnly(mObj.from),
+                match_field: 'from',
+                match_op: 'contains',
+                match_value: extractEmailOnly(mObj.from)
+              });
+            }},
+            { ico: '📄', label: mT('Archive as PDF in IsrBox', 'Archiver en PDF dans IsrBox'), onClick: () => openPdfArchiveDialog(mObj) },
+            'sep',
+            { ico: '🗑️', label: mT('Delete', 'Supprimer'), danger: true, onClick: async () => {
+              const r = await mailApi('message_action', { account_id: accId, folder: fld, uids: uid, op: 'delete' });
+              if (r.ok) { if (state.currentMsg && state.currentMsg.uid === uid) { state.currentMsg = null; renderReader(); } await loadFolders(true); await loadMessages(true); }
+            }}
+          ];
+          EX().showMailContextMenu(e.clientX, e.clientY, items);
+        });
       });
     }
 
     function openRawSourceModal(m) {
       setSyncState('syncing');
-      mailApi('message_raw', { account_id: state.accountId, folder: m.folder, uid: m.uid }).then(res => {
+      const mAccId = m.account_id || state.accountId;
+      mailApi('message_raw', { account_id: mAccId, folder: m.folder, uid: m.uid }).then(res => {
         if (!res.ok) { setSyncState('err', res.error); showToast(res.error || 'Error', 'err'); return; }
         setSyncState('ok');
         const old = document.getElementById('ml-raw-modal');
@@ -1016,7 +1531,7 @@
             <div style="display:flex;justify-content:space-between;align-items:center">
               <h3 style="margin:0">&lt;/&gt; ${mT('Raw Source (.eml)', 'Source brute (.eml)')}</h3>
               <div class="win-cmd-group">
-                <a class="btn-win" href="/api/mail.php?download_eml=1&account_id=${encodeURIComponent(state.accountId)}&folder=${encodeURIComponent(m.folder)}&uid=${encodeURIComponent(m.uid)}">⬇️ .eml</a>
+                <a class="btn-win" href="/api/mail.php?download_eml=1&account_id=${encodeURIComponent(mAccId)}&folder=${encodeURIComponent(m.folder)}&uid=${encodeURIComponent(m.uid)}">⬇️ .eml</a>
                 <button type="button" class="btn-win sec" id="mr-close">✖</button>
               </div>
             </div>
@@ -1035,27 +1550,62 @@
         return;
       }
 
+      const mAccId = m.account_id || state.accountId;
       const hasHtml = Boolean(m.body_html && m.body_html.trim());
       const usePlain = state.showPlainText || !hasHtml;
       let cleanRes = { html: '', blockedRemote: 0 };
       if (!usePlain) cleanRes = sanitizeMailHtml(m.body_html, state.allowRemoteImgs);
 
+      const isSiteDark = document.documentElement.getAttribute('data-theme') !== 'light';
+      const useDarkRead = state.darkReadOverride !== null ? state.darkReadOverride : (prefs.darkReadMode && isSiteDark);
+
+      const sec = m.auth_security || { level: 'unknown', spf: 'n/a', dkim: 'n/a', dmarc: 'n/a', warnings: [] };
+      const secIcon = sec.level === 'ok' ? '🛡️' : (sec.level === 'danger' ? '🚨' : (sec.level === 'warn' ? '⚠️' : '❔'));
+      const secLbl = sec.level === 'ok' ? mT('Verified', 'Vérifié') : (sec.level === 'danger' ? mT('Suspicious', 'Suspect') : (sec.level === 'warn' ? mT('Caution', 'Prudence') : 'SPF/DKIM'));
+
       const attHtml = (m.attachments && m.attachments.length) ? `
         <div class="ml-att-bar">
-          <div style="font-size:.76rem;font-weight:600;color:var(--win-muted)">📎 ${mT('Attachments', 'Pièces jointes')} (${m.attachments.length})</div>
+          <div style="font-size:.76rem;font-weight:600;color:var(--win-muted)">📎 ${mT('Attachments', 'Pièces jointes')} (${m.attachments.length}) <small style="font-weight:400">(${mT('click to preview', 'cliquer pour prévisualiser')})</small></div>
           <div class="ml-att-chips">
             ${m.attachments.map(a => `
-              <div class="ml-att-chip">
-                <span title="${escHtml(a.filename)}">${typeof getFileIcon === 'function' ? getFileIcon(a.filename, false) : '📄'} ${escHtml(a.filename)} <small>(${typeof formatBytes === 'function' ? formatBytes(a.size) : (a.size + ' B')})</small></span>
-                <a class="cmd-btn" href="/api/mail.php?download_att=1&account_id=${encodeURIComponent(state.accountId)}&folder=${encodeURIComponent(m.folder)}&uid=${encodeURIComponent(m.uid)}&part_id=${encodeURIComponent(a.part_id)}" title="${mT('Download', 'Télécharger')}">⬇️</a>
+              <div class="ml-att-chip clickable ml-att-prev" data-pid="${escHtml(a.part_id)}" title="${mT('Click to preview', 'Cliquer pour prévisualiser')}">
+                <span>${typeof getFileIcon === 'function' ? getFileIcon(a.filename, false) : '📄'} ${escHtml(a.filename)} <small>(${typeof formatBytes === 'function' ? formatBytes(a.size) : (a.size + ' B')})</small></span>
+                <a class="cmd-btn" href="/api/mail.php?download_att=1&account_id=${encodeURIComponent(mAccId)}&folder=${encodeURIComponent(m.folder)}&uid=${encodeURIComponent(m.uid)}&part_id=${encodeURIComponent(a.part_id)}" title="${mT('Download', 'Télécharger')}" onclick="event.stopPropagation()">⬇️</a>
                 <button type="button" class="cmd-btn ml-att-save" data-pid="${escHtml(a.part_id)}" data-fn="${escHtml(a.filename)}" title="${mT('Save to IsrBox share', 'Enregistrer sur IsrBox')}">💾</button>
               </div>`).join('')}
           </div>
         </div>` : '';
 
+      const curFolderObj = state.folders.find(f => f.name === m.folder);
+      const isDraftMsg = Boolean(curFolderObj && curFolderObj.role === 'drafts');
       const folderOpts = state.folders.filter(f => f.name !== m.folder).map(f => `<option value="${escHtml(f.name)}">${escHtml(f.display)}</option>`).join('');
       const fromEmail = extractEmailOnly(m.from);
       const alreadyContact = state.contacts.some(c => c.email.toLowerCase() === fromEmail.toLowerCase());
+      const tagChips = (m.tags || []).map(t => `<span class="ml-tag-chip" style="background:${escHtml(t.color)}">${escHtml(t.name)}</span>`).join(' ');
+
+      const secWarnBanner = (sec.warnings && sec.warnings.length) ? `
+        <div class="ml-banner-bar danger">
+          <span>🚨 <strong>${mT('Security warning:', 'Alerte sécurité :')}</strong> ${escHtml(sec.warnings.join(' · '))}</span>
+          <small style="opacity:.85">SPF: ${escHtml(sec.spf)} · DKIM: ${escHtml(sec.dkim)} · DMARC: ${escHtml(sec.dmarc)}</small>
+        </div>` : '';
+
+      const unsubBanner = m.unsubscribe ? `
+        <div class="ml-banner-bar info">
+          <span>📰 ${mT('Newsletter / mailing list detected', 'Newsletter / liste de diffusion détectée')}</span>
+          <button type="button" class="cmd-btn ml-r-unsub">🚫 ${mT('Unsubscribe', 'Se désabonner')}</button>
+        </div>` : '';
+
+      const icsBanner = (m.ics_texts && m.ics_texts.length) ? `
+        <div class="ml-banner-bar ics">
+          <span>📅 ${mT('Calendar invitation (.ics) detected in this email', 'Invitation calendrier (.ics) détectée dans cet email')}</span>
+          <button type="button" class="cmd-btn primary ml-r-imp-ics">➕ ${mT('Import into Calendar', 'Importer dans le Calendrier')}</button>
+        </div>` : '';
+
+      const draftBanner = isDraftMsg ? `
+        <div class="ml-banner-bar info">
+          <span>📝 ${mT('This message is a draft.', 'Ce message est un brouillon.')}</span>
+          <button type="button" class="cmd-btn primary ml-r-edit-draft">✏️ ${mT('Continue editing draft', 'Continuer ce brouillon')}</button>
+        </div>` : '';
 
       readerCol.innerHTML = `
         <div class="ml-reader-head">
@@ -1067,16 +1617,24 @@
             <div class="cmd-sep"></div>
             <button type="button" class="cmd-btn ml-r-star" title="S">${m.starred ? '★' : '☆'}</button>
             <button type="button" class="cmd-btn ml-r-unread" title="${mT('Mark unread (U)', 'Marquer non lu (U)')}">✉️</button>
+            <button type="button" class="cmd-btn ml-r-tags" title="${mT('Tags', 'Étiquettes')}">🏷️</button>
+            <button type="button" class="cmd-btn ml-r-snooze" title="${mT('Snooze / Reminder', 'Rappel (Snooze)')}">🔔</button>
             ${folderOpts ? `<select class="ml-r-move" style="width:auto;padding:3px 6px;font-size:.76rem"><option value="">📁 ${mT('Move...', 'Déplacer...')}</option>${folderOpts}</select>` : ''}
             <button type="button" class="cmd-btn ml-r-del" title="${mT('Delete (Del)', 'Supprimer (Suppr)')}">🗑️</button>
             <div class="cmd-sep"></div>
-            <button type="button" class="cmd-btn ml-r-to-cal" title="${mT('Create calendar event from email', 'Créer un événement calendrier')}">📅+</button>
+            <button type="button" class="cmd-btn ml-r-to-cal" title="${mT('Smart calendar event from email', 'Créer un événement calendrier (auto-détection)')}">📅+</button>
+            <button type="button" class="cmd-btn ml-r-pdf" title="${mT('Archive email as PDF in IsrBox', 'Archiver le mail en PDF sur IsrBox')}">📄 PDF</button>
+            ${hasHtml ? `<button type="button" class="cmd-btn ml-r-dark" title="${mT('Toggle Dark/Light reading mode', 'Basculer lecture sombre / claire')}">${useDarkRead ? '☀️' : '🌙'}</button>` : ''}
             ${hasHtml ? `<button type="button" class="cmd-btn ml-r-plain">${usePlain ? '🌐 HTML' : '📄 Text'}</button>` : ''}
             <button type="button" class="cmd-btn ml-r-raw" title="${mT('Raw source (.eml)', 'Source brute (.eml)')}">&lt;/&gt;</button>
-            <a class="cmd-btn" href="/api/mail.php?download_eml=1&account_id=${encodeURIComponent(state.accountId)}&folder=${encodeURIComponent(m.folder)}&uid=${encodeURIComponent(m.uid)}" title="${mT('Download .eml', 'Télécharger .eml')}">⬇️ .eml</a>
+            <a class="cmd-btn" href="/api/mail.php?download_eml=1&account_id=${encodeURIComponent(mAccId)}&folder=${encodeURIComponent(m.folder)}&uid=${encodeURIComponent(m.uid)}" title="${mT('Download .eml', 'Télécharger .eml')}">⬇️ .eml</a>
             <button type="button" class="cmd-btn ml-r-print" title="${mT('Print', 'Imprimer')}">🖨️</button>
           </div>
-          <h3 class="ml-reader-subj">${escHtml(m.subject)}</h3>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px">
+            <h3 class="ml-reader-subj" style="margin:0">${escHtml(m.subject)}</h3>
+            <span class="ml-sec-badge ${sec.level}" title="SPF: ${escHtml(sec.spf)} | DKIM: ${escHtml(sec.dkim)} | DMARC: ${escHtml(sec.dmarc)}">${secIcon} ${escHtml(secLbl)}</span>
+            ${tagChips}
+          </div>
           <div class="ml-reader-meta">
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
               <span><strong>${mT('From:', 'De :')}</strong> ${escHtml(m.from)}</span>
@@ -1084,9 +1642,13 @@
             </div>
             <div><strong>${mT('To:', 'À :')}</strong> ${escHtml(m.to)}</div>
             ${m.cc ? `<div><strong>Cc :</strong> ${escHtml(m.cc)}</div>` : ''}
-            <div><strong>${mT('Date:', 'Date :')}</strong> ${escHtml(m.date)}</div>
+            <div><strong>${mT('Date:', 'Date :')}</strong> ${escHtml(m.date)}${m.snooze ? ` · <span style="color:var(--win-accent)">🔔 ${escHtml(m.snooze.remind_at)}</span>` : ''}</div>
           </div>
         </div>
+        ${secWarnBanner}
+        ${draftBanner}
+        ${icsBanner}
+        ${unsubBanner}
         ${cleanRes.blockedRemote > 0 ? `
           <div class="ml-img-shield">
             <span>🛡️ ${mT(`${cleanRes.blockedRemote} remote image(s) blocked for privacy.`, `${cleanRes.blockedRemote} image(s) distante(s) bloquée(s) par sécurité.`, `${cleanRes.blockedRemote} imagen(es) remota(s) bloqueada(s) por privacidad.`)}</span>
@@ -1096,18 +1658,74 @@
         <div class="ml-reader-body">
           ${usePlain
             ? `<pre class="ml-plain-body">${escHtml(m.body_text || U().stripHtmlToText(m.body_html))}</pre>`
-            : `<iframe class="ml-html-frame" sandbox="allow-popups allow-popups-to-escape-sandbox"></iframe>`}
+            : `<iframe class="ml-html-frame ${useDarkRead ? 'dark-read' : ''}" sandbox="allow-popups allow-popups-to-escape-sandbox"></iframe>`}
         </div>`;
 
       if (!usePlain) {
         const iframe = readerCol.querySelector('.ml-html-frame');
-        iframe.srcdoc = `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:${state.allowRemoteImgs ? ' https: http:' : ''}; style-src 'unsafe-inline';"><style>body{font-family:'Segoe UI',Arial,sans-serif;font-size:14px;line-height:1.6;color:#1f2937;margin:16px;word-wrap:break-word}img{max-width:100%;height:auto}blockquote{border-left:3px solid #cbd5e1;margin:8px 0;padding-left:12px;color:#475569}a{color:#2563eb}</style></head><body>${cleanRes.html}</body></html>`;
+        const darkStyle = useDarkRead
+          ? 'html,body{background:#111113 !important;color:#e4e4e7 !important}a{color:#38bdf8 !important}blockquote{border-left:3px solid #52525b;color:#a1a1aa}table,td,th,div,p,span{background-color:transparent !important;color:inherit !important;border-color:#3f3f46 !important}img{border-radius:4px}'
+          : 'body{background:#ffffff;color:#1f2937}blockquote{border-left:3px solid #cbd5e1;color:#475569}a{color:#2563eb}';
+        iframe.srcdoc = `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:${state.allowRemoteImgs ? ' https: http:' : ''}; style-src 'unsafe-inline';"><style>body{font-family:'Segoe UI',Arial,sans-serif;font-size:14px;line-height:1.6;margin:16px;word-wrap:break-word}img{max-width:100%;height:auto}blockquote{margin:8px 0;padding-left:12px}${darkStyle}</style></head><body>${cleanRes.html}</body></html>`;
+      }
+
+      const secBadge = readerCol.querySelector('.ml-sec-badge');
+      if (secBadge) {
+        secBadge.onclick = () => {
+          const lines = [
+            `SPF : ${sec.spf}`,
+            `DKIM : ${sec.dkim}`,
+            `DMARC : ${sec.dmarc}`,
+            sec.return_path ? `Return-Path : ${sec.return_path}` : '',
+            sec.warnings && sec.warnings.length ? `\n⚠️ ${sec.warnings.join('\n⚠️ ')}` : '\n✅ Aucune anomalie détectée.'
+          ].filter(Boolean).join('\n');
+          alert(`🛡️ ${mT('Email Security Analysis', 'Analyse de sécurité de l\'email')}\n\n${lines}`);
+        };
       }
 
       const loadImgBtn = readerCol.querySelector('.ml-load-imgs');
       if (loadImgBtn) loadImgBtn.onclick = () => { state.allowRemoteImgs = true; renderReader(); };
+      const darkBtn = readerCol.querySelector('.ml-r-dark');
+      if (darkBtn) darkBtn.onclick = () => { state.darkReadOverride = !useDarkRead; renderReader(); };
       const plainBtn = readerCol.querySelector('.ml-r-plain');
       if (plainBtn) plainBtn.onclick = () => { state.showPlainText = !state.showPlainText; renderReader(); };
+
+      const editDraftBtn = readerCol.querySelector('.ml-r-edit-draft');
+      if (editDraftBtn) editDraftBtn.onclick = () => openComposeWindow({ mode: 'draft', msg: m });
+
+      const unsubBtn = readerCol.querySelector('.ml-r-unsub');
+      if (unsubBtn && m.unsubscribe) {
+        unsubBtn.onclick = async () => {
+          if (m.unsubscribe.http_url) {
+            if (confirm(mT(`Open unsubscribe link?\n${m.unsubscribe.http_url}`, `Ouvrir le lien de désabonnement ?\n${m.unsubscribe.http_url}`))) {
+              window.open(m.unsubscribe.http_url, '_blank', 'noopener,noreferrer');
+            }
+          } else if (m.unsubscribe.mailto) {
+            if (!confirm(mT(`Send automatic unsubscribe email to ${m.unsubscribe.mailto}?`, `Envoyer un email de désabonnement automatique à ${m.unsubscribe.mailto} ?`))) return;
+            const r = await mailApi('unsubscribe_mailto', { account_id: mAccId, mailto: m.unsubscribe.mailto });
+            if (r.ok) showToast(mT(`Unsubscribe sent to ${r.sent_to}`, `Désabonnement envoyé à ${r.sent_to}`), 'ok');
+            else showToast(r.error || 'Error', 'err');
+          }
+        };
+      }
+
+      const importIcsTextToCal = async (rawIcs) => {
+        const parsed = parseIcsText(rawIcs);
+        if (!parsed.length) { showToast(mT('No valid event found in .ics', 'Aucun événement valide trouvé dans le .ics'), 'err'); return; }
+        let okCnt = 0;
+        for (const ev of parsed) {
+          const r = await mailApi('event_save', { payload: JSON.stringify(ev) });
+          if (r.ok) okCnt++;
+        }
+        await loadEvents();
+        showToast(mT(`Imported ${okCnt} calendar event(s)!`, `${okCnt} événement(s) ajouté(s) au Calendrier !`), 'ok');
+      };
+
+      const icsBtn = readerCol.querySelector('.ml-r-imp-ics');
+      if (icsBtn && m.ics_texts) {
+        icsBtn.onclick = () => importIcsTextToCal(m.ics_texts.join('\n'));
+      }
+
       const addContactBtn = readerCol.querySelector('.ml-add-sender-contact');
       if (addContactBtn) {
         addContactBtn.onclick = async () => {
@@ -1120,6 +1738,10 @@
       readerCol.querySelector('.ml-reply').onclick = () => openComposeWindow({ mode: 'reply', msg: m });
       readerCol.querySelector('.ml-replyall').onclick = () => openComposeWindow({ mode: 'replyall', msg: m });
       readerCol.querySelector('.ml-fwd').onclick = () => openComposeWindow({ mode: 'forward', msg: m });
+      readerCol.querySelector('.ml-r-tags').onclick = () => openTagPickerModal(m);
+      readerCol.querySelector('.ml-r-snooze').onclick = () => openSnoozeModal(m);
+      readerCol.querySelector('.ml-r-pdf').onclick = () => openPdfArchiveDialog(m);
+
       const aiReadBtn = readerCol.querySelector('.ml-r-ai');
       if (aiReadBtn) {
         aiReadBtn.onclick = () => {
@@ -1130,14 +1752,32 @@
             sourceText: plainMail,
             defaultTask: 'mail_summarize',
             tasks: [
-              { id: 'mail_summarize', ico: '📝', lbl: mT('Summarize email', 'Résumer l\'email') },
-              { id: 'mail_reply',     ico: '✍️', lbl: mT('Draft reply', 'Rédiger une réponse') },
-              { id: 'translate_fr',   ico: '🇫🇷', lbl: '→ FR' },
-              { id: 'translate_en',   ico: '🇬🇧', lbl: '→ EN' },
-              { id: 'translate_es',   ico: '🇪🇸', lbl: '→ ES' },
+              { id: 'mail_summarize',     ico: '📝', lbl: mT('Summarize', 'Résumer') },
+              { id: 'mail_reply',         ico: '✍️', lbl: mT('Draft reply', 'Rédiger réponse') },
+              { id: 'mail_extract_event', ico: '📅', lbl: mT('Extract event', 'Extraire RDV') },
+              { id: 'translate_fr',       ico: '🇫🇷', lbl: '→ FR' },
+              { id: 'translate_en',       ico: '🇬🇧', lbl: '→ EN' },
+              { id: 'translate_es',       ico: '🇪🇸', lbl: '→ ES' },
             ],
-            applyLabel: mT('Use as reply draft', 'Utiliser comme réponse'),
+            applyLabel: mT('Use result', 'Utiliser le résultat'),
             onApply: (aiText) => {
+              const trimmed = String(aiText || '').trim();
+              if (trimmed.startsWith('{') && trimmed.includes('start_dt')) {
+                try {
+                  const evObj = JSON.parse(trimmed.replace(/^```json\s*|\s*```$/g, ''));
+                  openEventModal({
+                    id: null,
+                    title: evObj.title || m.subject,
+                    start_dt: evObj.start_dt || (toIsoDate(new Date()) + 'T10:00'),
+                    end_dt: evObj.end_dt || evObj.start_dt || (toIsoDate(new Date()) + 'T11:00'),
+                    all_day: 0,
+                    location: evObj.location || '',
+                    category: 'blue',
+                    description: evObj.description || `From: ${m.from}`
+                  });
+                  return;
+                } catch (_) {}
+              }
               const htmlReply = escHtml(aiText).replace(/\n/g, '<br>');
               openComposeWindow({ mode: 'reply', msg: m, bodyHtml: htmlReply });
             }
@@ -1146,10 +1786,12 @@
       }
       readerCol.querySelector('.ml-r-raw').onclick = () => openRawSourceModal(m);
       readerCol.querySelector('.ml-r-to-cal').onclick = () => {
-        openEventModal({ id: null, title: m.subject, start_dt: toIsoDate(new Date()) + 'T10:00', end_dt: toIsoDate(new Date()) + 'T11:00', all_day: 0, location: '', category: 'blue', description: `From: ${m.from}\n\n${(m.body_text || U().stripHtmlToText(m.body_html)).slice(0, 600)}` });
+        const plainTxt = m.body_text || U().stripHtmlToText(m.body_html) || '';
+        const guess = EX() ? EX().extractEventHeuristic(m.subject, plainTxt) : { title: m.subject, start_dt: toIsoDate(new Date()) + 'T10:00', end_dt: toIsoDate(new Date()) + 'T11:00', location: '' };
+        openEventModal({ id: null, title: guess.title, start_dt: guess.start_dt, end_dt: guess.end_dt, all_day: 0, location: guess.location, category: 'blue', description: `From: ${m.from}\n\n${plainTxt.slice(0, 600)}` });
       };
       readerCol.querySelector('.ml-r-star').onclick = async () => {
-        const res = await mailApi('message_action', { account_id: state.accountId, folder: m.folder, uids: m.uid, op: m.starred ? 'unstar' : 'star' });
+        const res = await mailApi('message_action', { account_id: mAccId, folder: m.folder, uids: m.uid, op: m.starred ? 'unstar' : 'star' });
         if (res.ok) {
           m.starred = !m.starred;
           const lm = state.messages.find(x => x.uid === m.uid);
@@ -1158,7 +1800,7 @@
         }
       };
       readerCol.querySelector('.ml-r-unread').onclick = async () => {
-        const res = await mailApi('message_action', { account_id: state.accountId, folder: m.folder, uids: m.uid, op: 'mark_unread' });
+        const res = await mailApi('message_action', { account_id: mAccId, folder: m.folder, uids: m.uid, op: 'mark_unread' });
         if (res.ok) {
           const lm = state.messages.find(x => x.uid === m.uid);
           if (lm) lm.seen = false;
@@ -1171,13 +1813,13 @@
         moveSel.onchange = async () => {
           const target = moveSel.value;
           if (!target) return;
-          const res = await mailApi('message_action', { account_id: state.accountId, folder: m.folder, uids: m.uid, op: 'move', target_folder: target });
+          const res = await mailApi('message_action', { account_id: mAccId, folder: m.folder, uids: m.uid, op: 'move', target_folder: target });
           if (res.ok) { state.currentMsg = null; renderReader(); await loadFolders(true); await loadMessages(true); showToast(mT('Message moved!', 'Message déplacé !'), 'ok'); }
           else showToast(res.error || 'Error', 'err');
         };
       }
       readerCol.querySelector('.ml-r-del').onclick = async () => {
-        const res = await mailApi('message_action', { account_id: state.accountId, folder: m.folder, uids: m.uid, op: 'delete' });
+        const res = await mailApi('message_action', { account_id: mAccId, folder: m.folder, uids: m.uid, op: 'delete' });
         if (res.ok) { state.currentMsg = null; renderReader(); await loadFolders(true); await loadMessages(true); showToast(mT('Message deleted', 'Message supprimé'), 'ok'); }
         else showToast(res.error || 'Error', 'err');
       };
@@ -1192,8 +1834,21 @@
           setTimeout(() => pFrame.remove(), 60000);
         };
       };
+      readerCol.querySelectorAll('.ml-att-prev').forEach(chip => {
+        chip.onclick = (e) => {
+          if (e.target.closest('a,button')) return;
+          const att = (m.attachments || []).find(a => String(a.part_id) === String(chip.dataset.pid));
+          if (att && EX()) {
+            EX().openAttachmentPreviewModal({
+              accountId: mAccId, folder: m.folder, uid: m.uid, att, mailApi,
+              onImportIcs: importIcsTextToCal
+            });
+          }
+        };
+      });
       readerCol.querySelectorAll('.ml-att-save').forEach(btn => {
-        btn.onclick = () => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
           const partId = btn.dataset.pid;
           const fname = btn.dataset.fn;
           U().openServerFileModal({
@@ -1205,7 +1860,7 @@
             onConfirm: async (sh, fullRel) => {
               const slash = fullRel.lastIndexOf('/');
               const relDir = slash >= 0 ? fullRel.slice(0, slash) : '';
-              const res = await mailApi('attachment_save_share', { account_id: state.accountId, folder: m.folder, uid: m.uid, part_id: partId, share: sh, rel_dir: relDir });
+              const res = await mailApi('attachment_save_share', { account_id: mAccId, folder: m.folder, uid: m.uid, part_id: partId, share: sh, rel_dir: relDir });
               if (!res.ok) { showToast(res.error || 'Error', 'err'); return; }
               showToast(mT(`Saved to ${sh}/${res.rel}`, `Enregistré dans ${sh}/${res.rel}`, `Guardado en ${sh}/${res.rel}`), 'ok');
               if (typeof reloadAllExplorerWindows === 'function') reloadAllExplorerWindows();
@@ -1217,16 +1872,30 @@
 
     /* ==================== FLOATING MOVABLE & RESIZABLE RICH COMPOSE WINDOW ==================== */
     function openComposeWindow(opts = {}) {
-      if (!state.accountId) {
+      const targetAccId = (opts.msg && opts.msg.account_id) || opts.accountId || state.accountId;
+      if (!targetAccId) {
         showToast(mT('Configure a mail account first.', 'Configurez d\'abord un compte mail.'), 'err');
         openConfigModal('accounts');
         return;
       }
-      const acc = state.accounts.find(a => String(a.id) === String(state.accountId));
+      const acc = state.accounts.find(a => String(a.id) === String(targetAccId)) || state.accounts[0];
       const identities = getAccountIdentities(acc);
 
-      let toVal = opts.to || '', ccVal = '', subjVal = opts.subject || '', initHtml = opts.bodyHtml || '', inReplyTo = '';
-      if (opts.msg) {
+      let toVal = opts.to || '', ccVal = opts.cc || '', bccVal = opts.bcc || '', subjVal = opts.subject || '', initHtml = opts.bodyHtml || '', inReplyTo = opts.inReplyTo || '';
+      let draftUid = opts.draftUid || '';
+      let draftFolder = opts.draftFolder || '';
+
+      if (opts.msg && opts.mode === 'draft') {
+        const orig = opts.msg;
+        toVal = orig.to || '';
+        ccVal = orig.cc || '';
+        subjVal = orig.subject === '(Sans objet)' ? '' : (orig.subject || '');
+        initHtml = orig.body_html
+          ? sanitizeMailHtml(orig.body_html, state.allowRemoteImgs).html
+          : escHtml(orig.body_text || '').replace(/\n/g, '<br>');
+        draftUid = orig.uid || '';
+        draftFolder = orig.folder || '';
+      } else if (opts.msg) {
         const orig = opts.msg;
         const safeQuoteBody = orig.body_html
           ? sanitizeMailHtml(orig.body_html, state.allowRemoteImgs).html
@@ -1242,32 +1911,39 @@
           }
           subjVal = /^re:/i.test(orig.subject) ? orig.subject : ('Re: ' + orig.subject);
           inReplyTo = orig.message_id || '';
-          initHtml = `<p></p>${quote}`;
+          initHtml = `${opts.bodyHtml ? opts.bodyHtml : '<p></p>'}${quote}`;
         } else if (opts.mode === 'forward') {
           subjVal = /^(fwd|tr):/i.test(orig.subject) ? orig.subject : ('Fwd: ' + orig.subject);
           initHtml = `<p></p>${quote}`;
         }
       }
-      if (acc && acc.signature && acc.signature.trim()) {
-        initHtml = `<p></p><p style="color:#64748b">--<br>${escHtml(acc.signature).replace(/\n/g, '<br>')}</p>` + initHtml;
+
+      if (!opts.skipAutoSig && opts.mode !== 'draft') {
+        const sigHtml = EX() ? EX().getSignatureHtmlForIdentity(acc, identities[0]?.email) : (acc && acc.signature ? `<p style="color:#64748b">--<br>${escHtml(acc.signature).replace(/\n/g, '<br>')}</p>` : '');
+        if (sigHtml) {
+          initHtml = `<p></p><div class="mc-sig-block">${sigHtml}</div>` + initHtml;
+        }
       }
 
-      const winTitle = opts.mode === 'reply'
-        ? mT('Reply', 'Répondre')
-        : (opts.mode === 'replyall' ? mT('Reply All', 'Répondre à tous') : (opts.mode === 'forward' ? mT('Forward', 'Transférer') : mT('New Message', 'Nouveau message')));
+      const winTitle = opts.mode === 'draft'
+        ? mT('Edit Draft', 'Modifier brouillon')
+        : (opts.mode === 'reply'
+          ? mT('Reply', 'Répondre')
+          : (opts.mode === 'replyall' ? mT('Reply All', 'Répondre à tous') : (opts.mode === 'forward' ? mT('Forward', 'Transférer') : mT('New Message', 'Nouveau message'))));
 
       const cWin = createOSWindow({
         title: subjVal ? `${winTitle} — ${subjVal}` : winTitle,
         icon: '✉️',
-        width: 860,
-        height: 660,
+        width: 880,
+        height: 675,
         resizable: true,
         type: 'mail_compose'
       });
 
-      const pcFiles = [];
-      const shareFiles = [];
+      const pcFiles = Array.isArray(opts.pcFiles) ? opts.pcFiles.slice() : [];
+      const shareFiles = Array.isArray(opts.shareFiles) ? opts.shareFiles.slice() : [];
       const contactOpts = state.contacts.map(c => `<option value="${escHtml(c.email)}">${escHtml(c.name)} (${escHtml(c.email)})</option>`).join('');
+      const tplOpts = state.templates.map(t => `<option value="${t.id}">${escHtml(t.name)}</option>`).join('');
       const dlId = 'mc-dl-' + Date.now();
 
       cWin.bodyEl.innerHTML = `
@@ -1279,21 +1955,24 @@
               <select class="mc-from-sel" style="flex:1;padding:4px 8px;font-size:.82rem">
                 ${identities.map(id => `<option value="${escHtml(id.email)}" data-name="${escHtml(id.name)}">${id.name ? escHtml(`"${id.name}" <${id.email}>`) : escHtml(id.email)}${!id.primary ? ' (alias)' : ''}</option>`).join('')}
               </select>
-              <select class="mc-prio" title="${mT('Priority', 'Priorité')}" style="width:120px;padding:4px 6px;font-size:.78rem">
+              <select class="mc-prio" title="${mT('Priority', 'Priorité')}" style="width:112px;padding:4px 6px;font-size:.78rem">
                 <option value="normal">${mT('Normal', 'Normale')}</option>
                 <option value="high">🔴 ${mT('High', 'Haute')}</option>
                 <option value="low">🔵 ${mT('Low', 'Basse')}</option>
               </select>
+              <label style="display:inline-flex;align-items:center;gap:4px;font-size:.74rem;color:var(--win-muted);white-space:nowrap" title="${mT('Request read receipt', 'Demander un accusé de lecture')}">
+                <input type="checkbox" class="mc-receipt" ${opts.readReceipt ? 'checked' : ''}> ✓ ${mT('Receipt', 'Accusé')}
+              </label>
             </div>
             <div class="mc-row">
               <label class="mc-lbl">${mT('To:', 'À :')}</label>
               <input type="text" class="mc-to" list="${dlId}" value="${escHtml(toVal)}" placeholder="${mT('Recipients (comma-separated)...', 'Destinataires (séparés par des virgules)...')}" style="flex:1">
-              ${state.contacts.length ? `<select class="mc-pick-ct" style="width:150px;font-size:.76rem;padding:4px 6px"><option value="">📇 ${mT('+ Contact', '+ Contact')}</option>${contactOpts}</select>` : ''}
+              ${state.contacts.length ? `<select class="mc-pick-ct" style="width:140px;font-size:.76rem;padding:4px 6px"><option value="">📇 ${mT('+ Contact', '+ Contact')}</option>${contactOpts}</select>` : ''}
             </div>
             <div class="mc-row">
               <label class="mc-lbl">Cc / Bcc :</label>
               <input type="text" class="mc-cc" list="${dlId}" value="${escHtml(ccVal)}" placeholder="Cc" style="flex:1">
-              <input type="text" class="mc-bcc" list="${dlId}" placeholder="Bcc / Cci" style="flex:1">
+              <input type="text" class="mc-bcc" list="${dlId}" value="${escHtml(bccVal)}" placeholder="Bcc / Cci" style="flex:1">
             </div>
             <div class="mc-row">
               <label class="mc-lbl">${mT('Subject:', 'Objet :')}</label>
@@ -1305,6 +1984,12 @@
           <div class="np-subbar mc-rich-bar">
             <button type="button" class="cmd-btn" data-mc="undo" title="${mT('Undo', 'Annuler')}">↶</button>
             <button type="button" class="cmd-btn" data-mc="redo" title="${mT('Redo', 'Rétablir')}">↷</button>
+            <div class="cmd-sep"></div>
+            <select class="mc-tpl-sel" title="${mT('Insert template', 'Insérer un modèle')}" style="width:auto;max-width:140px;padding:2px 5px;font-size:.75rem">
+              <option value="">📋 ${mT('Templates', 'Modèles')}</option>
+              ${tplOpts}
+            </select>
+            <button type="button" class="cmd-btn mc-tpl-save" title="${mT('Save current email as template', 'Enregistrer comme modèle')}">📋+</button>
             <div class="cmd-sep"></div>
             <select class="mc-font-fam" title="${mT('Font family', 'Police')}" style="width:auto;padding:2px 5px;font-size:.75rem">
               <option value="'Segoe UI', Arial, sans-serif">Segoe UI</option>
@@ -1326,12 +2011,9 @@
             <button type="button" class="cmd-btn" data-mc="italic" title="${mT('Italic', 'Italique')}"><i>I</i></button>
             <button type="button" class="cmd-btn" data-mc="underline" title="${mT('Underline', 'Souligné')}"><u>U</u></button>
             <button type="button" class="cmd-btn" data-mc="strikeThrough" title="${mT('Strikethrough', 'Barré')}"><s>S</s></button>
-            <button type="button" class="cmd-btn" data-mc="superscript" title="${mT('Superscript', 'Exposant')}">x²</button>
-            <button type="button" class="cmd-btn" data-mc="subscript" title="${mT('Subscript', 'Indice')}">x₂</button>
             <label class="cmd-btn" title="${mT('Text color', 'Couleur du texte')}" style="gap:2px;padding:2px 5px">🎨<input type="color" class="mc-fore" value="#1a1a1a" style="width:16px;height:16px;padding:0;border:none;background:none;cursor:pointer"></label>
             <label class="cmd-btn" title="${mT('Highlight color', 'Surlignage')}" style="gap:2px;padding:2px 5px">🖍️<input type="color" class="mc-hilite" value="#fef08a" style="width:16px;height:16px;padding:0;border:none;background:none;cursor:pointer"></label>
             <div class="cmd-sep"></div>
-            <button type="button" class="cmd-btn" data-mblk="H1" title="H1">H1</button>
             <button type="button" class="cmd-btn" data-mblk="H2" title="H2">H2</button>
             <button type="button" class="cmd-btn" data-mblk="P" title="P">P</button>
             <button type="button" class="cmd-btn" data-mblk="BLOCKQUOTE" title="${mT('Quote', 'Citation')}">❝</button>
@@ -1340,11 +2022,8 @@
             <button type="button" class="cmd-btn" data-mc="justifyLeft" title="${mT('Align left', 'Gauche')}">⬅</button>
             <button type="button" class="cmd-btn" data-mc="justifyCenter" title="${mT('Center', 'Centrer')}">⬌</button>
             <button type="button" class="cmd-btn" data-mc="justifyRight" title="${mT('Align right', 'Droite')}">➡</button>
-            <button type="button" class="cmd-btn" data-mc="justifyFull" title="${mT('Justify', 'Justifier')}">☰</button>
             <button type="button" class="cmd-btn" data-mc="insertUnorderedList" title="${mT('Bullets', 'Puces')}">•</button>
             <button type="button" class="cmd-btn" data-mc="insertOrderedList" title="${mT('Numbered', 'Numérotée')}">1.</button>
-            <button type="button" class="cmd-btn" data-mc="outdent" title="${mT('Outdent', 'Diminuer retrait')}">⇤</button>
-            <button type="button" class="cmd-btn" data-mc="indent" title="${mT('Indent', 'Augmenter retrait')}">⇥</button>
             <div class="cmd-sep"></div>
             <button type="button" class="cmd-btn mc-ins-img" title="${mT('Insert inline image', 'Insérer une image')}">🖼️</button>
             <input type="file" class="mc-img-inp" accept="image/*" style="display:none">
@@ -1373,10 +2052,12 @@
           <div class="mc-footer">
             <div class="win-cmd-group">
               <button type="button" class="btn-win sec mc-draft">💾 ${mT('Save Draft', 'Brouillon')}</button>
-              <button type="button" class="btn-win sec mc-ai-btn" title="${mT('IsrBox AI: Polish, fix or draft email', 'IsrBox AI : Peaufiner, corriger ou rédiger cet email')}">✨ IA</button>
+              <button type="button" class="btn-win sec mc-ai-btn" title="${mT('IsrBox AI: Polish, fix, tone or draft email', 'IsrBox AI : Peaufiner, corriger, changer le ton ou rédiger')}">✨ IA</button>
+              <span class="ml-autosave-lbl"></span>
             </div>
             <div class="win-cmd-group">
               <button type="button" class="btn-win sec mc-cancel">${mT('Discard', 'Fermer')}</button>
+              <button type="button" class="btn-win sec mc-sched-btn" title="${mT('Schedule send for later', 'Envoyer plus tard (programmé)')}">⏰ ${mT('Later', 'Plus tard')}</button>
               <button type="button" class="btn-win mc-send">📤 ${mT('Send', 'Envoyer')}</button>
             </div>
           </div>
@@ -1388,6 +2069,50 @@
       const subjInp = cw.querySelector('.mc-subj');
       const attListEl = cw.querySelector('.mc-att-list');
       const fromSel = cw.querySelector('.mc-from-sel');
+      const autosaveLbl = cw.querySelector('.ml-autosave-lbl');
+
+      let dirty = false;
+      const markDirty = () => { dirty = true; };
+      bodyEl.addEventListener('input', markDirty);
+      toInp.addEventListener('input', markDirty);
+      subjInp.addEventListener('input', markDirty);
+
+      // Update per-alias HTML signature dynamically when switching From identity
+      fromSel.onchange = () => {
+        if (!EX()) return;
+        const sigHtml = EX().getSignatureHtmlForIdentity(acc, fromSel.value);
+        const existingSig = bodyEl.querySelector('.mc-sig-block');
+        if (existingSig) {
+          existingSig.innerHTML = sigHtml || '';
+        } else if (sigHtml) {
+          bodyEl.insertAdjacentHTML('beforeend', `<div class="mc-sig-block">${sigHtml}</div>`);
+        }
+      };
+
+      // Templates insert & quick save
+      const tplSel = cw.querySelector('.mc-tpl-sel');
+      tplSel.onchange = () => {
+        const tid = tplSel.value; tplSel.value = '';
+        if (!tid) return;
+        const tpl = state.templates.find(x => String(x.id) === String(tid));
+        if (!tpl) return;
+        if (tpl.subject && !subjInp.value.trim()) subjInp.value = tpl.subject;
+        restoreSel();
+        document.execCommand('insertHTML', false, U().sanitizeHtml(tpl.body_html || ''));
+        markDirty();
+      };
+      cw.querySelector('.mc-tpl-save').onclick = async () => {
+        const name = (prompt(mT('Template name:', 'Nom du modèle :'), subjInp.value.trim() || '') || '').trim();
+        if (!name) return;
+        const r = await mailApi('template_save', {
+          payload: JSON.stringify({ name, subject: subjInp.value.trim(), body_html: U().sanitizeHtml(bodyEl.innerHTML) })
+        });
+        if (r.ok) {
+          await loadMetaCollections();
+          tplSel.innerHTML = `<option value="">📋 ${mT('Templates', 'Modèles')}</option>` + state.templates.map(t => `<option value="${t.id}">${escHtml(t.name)}</option>`).join('');
+          showToast(mT('Template saved!', 'Modèle enregistré !'), 'ok');
+        } else showToast(r.error || 'Error', 'err');
+      };
 
       let savedRange = null;
       const saveSel = () => {
@@ -1411,6 +2136,7 @@
           const em = pickCt.value; pickCt.value = '';
           if (!em) return;
           toInp.value = toInp.value.trim() ? (toInp.value.trim().replace(/,\s*$/, '') + ', ' + em) : em;
+          markDirty();
         };
       }
 
@@ -1422,25 +2148,26 @@
         attListEl.querySelectorAll('.mc-rm-pc').forEach(btn => btn.onclick = () => { pcFiles.splice(parseInt(btn.dataset.i, 10), 1); renderComposeAtts(); });
         attListEl.querySelectorAll('.mc-rm-sh').forEach(btn => btn.onclick = () => { shareFiles.splice(parseInt(btn.dataset.i, 10), 1); renderComposeAtts(); });
       }
+      renderComposeAtts();
 
       // Rich bar bindings
-      cw.querySelectorAll('[data-mc]').forEach(btn => btn.onclick = () => { restoreSel(); document.execCommand(btn.dataset.mc, false, null); });
-      cw.querySelectorAll('[data-mblk]').forEach(btn => btn.onclick = () => { restoreSel(); document.execCommand('formatBlock', false, btn.dataset.mblk); });
-      cw.querySelector('.mc-font-fam').onchange = (e) => { restoreSel(); document.execCommand('fontName', false, e.target.value); };
-      cw.querySelector('.mc-font-sz').onchange = (e) => { restoreSel(); document.execCommand('fontSize', false, e.target.value); };
-      cw.querySelector('.mc-fore').oninput = (e) => { restoreSel(); document.execCommand('foreColor', false, e.target.value); };
-      cw.querySelector('.mc-hilite').oninput = (e) => { restoreSel(); if (!document.execCommand('hiliteColor', false, e.target.value)) document.execCommand('backColor', false, e.target.value); };
+      cw.querySelectorAll('[data-mc]').forEach(btn => btn.onclick = () => { restoreSel(); document.execCommand(btn.dataset.mc, false, null); markDirty(); });
+      cw.querySelectorAll('[data-mblk]').forEach(btn => btn.onclick = () => { restoreSel(); document.execCommand('formatBlock', false, btn.dataset.mblk); markDirty(); });
+      cw.querySelector('.mc-font-fam').onchange = (e) => { restoreSel(); document.execCommand('fontName', false, e.target.value); markDirty(); };
+      cw.querySelector('.mc-font-sz').onchange = (e) => { restoreSel(); document.execCommand('fontSize', false, e.target.value); markDirty(); };
+      cw.querySelector('.mc-fore').oninput = (e) => { restoreSel(); document.execCommand('foreColor', false, e.target.value); markDirty(); };
+      cw.querySelector('.mc-hilite').oninput = (e) => { restoreSel(); if (!document.execCommand('hiliteColor', false, e.target.value)) document.execCommand('backColor', false, e.target.value); markDirty(); };
       cw.querySelector('.mc-emoji-sel').onchange = (e) => {
         const em = e.target.value; e.target.value = '';
         if (!em) return;
-        restoreSel(); document.execCommand('insertText', false, em);
+        restoreSel(); document.execCommand('insertText', false, em); markDirty();
       };
       const imgInp = cw.querySelector('.mc-img-inp');
       cw.querySelector('.mc-ins-img').onclick = () => { saveSel(); imgInp.click(); };
       imgInp.onchange = (e) => {
         const f = e.target.files[0]; if (!f) return;
         const rd = new FileReader();
-        rd.onload = () => { restoreSel(); document.execCommand('insertHTML', false, `<img src="${rd.result}" style="max-width:100%;height:auto;border-radius:4px;margin:4px 0"/>`); };
+        rd.onload = () => { restoreSel(); document.execCommand('insertHTML', false, `<img src="${rd.result}" style="max-width:100%;height:auto;border-radius:4px;margin:4px 0"/>`); markDirty(); };
         rd.readAsDataURL(f);
         imgInp.value = '';
       };
@@ -1461,7 +2188,7 @@
           html += '</tr>';
         }
         html += '</tbody></table><p></p>';
-        restoreSel(); document.execCommand('insertHTML', false, html);
+        restoreSel(); document.execCommand('insertHTML', false, html); markDirty();
       };
       cw.querySelector('.mc-ins-link').onclick = () => {
         saveSel();
@@ -1474,29 +2201,31 @@
           const lbl = prompt(mT('Link text:', 'Texte du lien :'), u) || u;
           document.execCommand('insertHTML', false, `<a href="${escHtml(u)}" target="_blank" rel="noopener">${escHtml(lbl)}</a>`);
         }
+        markDirty();
       };
 
       const attInp = cw.querySelector('.mc-att-inp');
       cw.querySelector('.mc-att-pc').onclick = () => attInp.click();
-      attInp.onchange = (e) => { for (const f of e.target.files) pcFiles.push(f); attInp.value = ''; renderComposeAtts(); };
+      attInp.onchange = (e) => { for (const f of e.target.files) pcFiles.push(f); attInp.value = ''; renderComposeAtts(); markDirty(); };
       cw.querySelector('.mc-att-share').onclick = () => {
         U().openServerFileModal({
           mode: 'open',
           title: '📁 ' + mT('Attach file from IsrBox', 'Joindre un fichier depuis IsrBox'),
           initialShare: 'home',
-          onConfirm: (sh, rel, name) => { shareFiles.push({ share: sh, rel, name }); renderComposeAtts(); }
+          onConfirm: (sh, rel, name) => { shareFiles.push({ share: sh, rel, name }); renderComposeAtts(); markDirty(); }
         });
       };
 
-      const closeCompose = () => { cWin.el.querySelector('.act-close')?.click(); };
+      let autoSaveTimer = null;
+      const closeCompose = () => {
+        if (autoSaveTimer) { clearInterval(autoSaveTimer); autoSaveTimer = null; }
+        cWin.el.querySelector('.act-close')?.click();
+      };
+      cWin.cleanups.push(() => { if (autoSaveTimer) clearInterval(autoSaveTimer); });
 
-      async function submitCompose(isDraft) {
-        const sendBtn = cw.querySelector('.mc-send');
-        const draftBtn = cw.querySelector('.mc-draft');
-        sendBtn.disabled = draftBtn.disabled = true;
-        setSyncState('syncing');
+      const buildPayload = () => {
         const selOpt = fromSel.options[fromSel.selectedIndex];
-        const payload = {
+        return {
           from_email: fromSel.value,
           from_name: selOpt ? (selOpt.dataset.name || '') : '',
           to: toInp.value.trim(),
@@ -1504,22 +2233,96 @@
           bcc: cw.querySelector('.mc-bcc').value.trim(),
           subject: subjInp.value.trim(),
           priority: cw.querySelector('.mc-prio').value,
+          read_receipt: cw.querySelector('.mc-receipt').checked,
           body_html: U().sanitizeHtml(bodyEl.innerHTML),
           body_text: bodyEl.innerText || '',
           in_reply_to: inReplyTo,
-          share_attachments: shareFiles
+          share_attachments: shareFiles,
+          replace_draft_uid: draftUid,
+          replace_draft_folder: draftFolder
         };
+      };
+
+      async function transmitMail(actionName, payloadObj, filesList, extraFields = {}, silent = false) {
         const fd = new FormData();
         fd.append('csrf', CSRF_TOKEN);
-        fd.append('action', isDraft ? 'save_draft' : 'send');
-        fd.append('account_id', String(state.accountId));
-        fd.append('payload', JSON.stringify(payload));
-        pcFiles.forEach(f => fd.append('attachments[]', f));
+        fd.append('action', actionName);
+        fd.append('account_id', String(acc.id));
+        fd.append('payload', JSON.stringify(payloadObj));
+        for (const [k, v] of Object.entries(extraFields)) fd.append(k, v);
+        (filesList || []).forEach(f => fd.append('attachments[]', f));
+        const r = await fetch('/api/mail.php', { method: 'POST', body: fd });
+        const res = await r.json();
+        if (!res.ok) {
+          if (!silent) { setSyncState('err', res.error); showToast(res.error || 'Error', 'err'); }
+          return res;
+        }
+        if (!silent) setSyncState('ok');
+        return res;
+      }
+
+      // Auto-save draft every 30s when dirty
+      if (prefs.autoSaveDraft) {
+        autoSaveTimer = setInterval(async () => {
+          if (!dirty || !cWin.el.isConnected) return;
+          if (!toInp.value.trim() && !subjInp.value.trim() && !(bodyEl.innerText || '').trim()) return;
+          dirty = false;
+          try {
+            const res = await transmitMail('save_draft', buildPayload(), [], {}, true);
+            if (res && res.ok) {
+              if (res.draft_uid) draftUid = res.draft_uid;
+              if (res.draft_folder) draftFolder = res.draft_folder;
+              const hhmm = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+              autosaveLbl.textContent = `💾 ${mT('Auto-saved', 'Brouillon')} ${hhmm}`;
+            }
+          } catch (_) {}
+        }, 30000);
+      }
+
+      async function submitCompose(isDraft) {
+        const payload = buildPayload();
+        if (!isDraft) {
+          if (!payload.to) { showToast(mT('Recipient (To) is required.', 'Destinataire (À) requis.'), 'err'); return; }
+          // Forgotten attachment detector
+          if (pcFiles.length === 0 && shareFiles.length === 0 && EX() && EX().detectForgottenAttachment(payload.subject, payload.body_text)) {
+            if (!confirm(mT('You mentioned an attachment in your email, but none is attached.\nSend anyway?', 'Vous avez mentionné une pièce jointe dans votre message, mais aucun fichier n\'est attaché.\nEnvoyer quand même ?'))) {
+              return;
+            }
+          }
+          const delay = parseInt(prefs.undoSendSec, 10) || 0;
+          const snapPc = pcFiles.slice();
+          const snapSh = shareFiles.slice();
+          if (delay > 0 && EX()) {
+            closeCompose();
+            EX().scheduleUndoSend({
+              delaySec: delay,
+              label: mT(`Sending to ${payload.to}...`, `Envoi vers ${payload.to}...`),
+              onCommit: async () => {
+                setSyncState('syncing');
+                const res = await transmitMail('send', payload, snapPc);
+                if (res.ok) { showToast(mT('Message sent!', 'Message envoyé !'), 'ok'); loadFolders(true); }
+              },
+              onUndo: () => {
+                showToast(mT('Send cancelled — draft restored', 'Envoi annulé — message rouvert'), 'ok');
+                openComposeWindow({
+                  accountId: acc.id, to: payload.to, cc: payload.cc, bcc: payload.bcc,
+                  subject: payload.subject, bodyHtml: payload.body_html, inReplyTo: payload.in_reply_to,
+                  readReceipt: payload.read_receipt, draftUid, draftFolder,
+                  pcFiles: snapPc, shareFiles: snapSh, skipAutoSig: true
+                });
+              }
+            });
+            return;
+          }
+        }
+
+        const sendBtn = cw.querySelector('.mc-send');
+        const draftBtn = cw.querySelector('.mc-draft');
+        sendBtn.disabled = draftBtn.disabled = true;
+        setSyncState('syncing');
         try {
-          const r = await fetch('/api/mail.php', { method: 'POST', body: fd });
-          const res = await r.json();
-          if (!res.ok) { setSyncState('err', res.error); showToast(res.error || 'Error', 'err'); return; }
-          setSyncState('ok');
+          const res = await transmitMail(isDraft ? 'save_draft' : 'send', payload, pcFiles);
+          if (!res.ok) return;
           closeCompose();
           showToast(isDraft ? mT('Draft saved!', 'Brouillon enregistré !') : mT('Message sent!', 'Message envoyé !'), 'ok');
           loadFolders(true);
@@ -1530,6 +2333,52 @@
           sendBtn.disabled = draftBtn.disabled = false;
         }
       }
+
+      // Schedule Send Modal
+      cw.querySelector('.mc-sched-btn').onclick = () => {
+        const payload = buildPayload();
+        if (!payload.to) { showToast(mT('Recipient (To) is required.', 'Destinataire (À) requis.'), 'err'); return; }
+        const old = document.getElementById('ml-sched-modal');
+        if (old) old.remove();
+        const nowD = new Date();
+        const mkIso = (d) => `${toIsoDate(d)}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+        const in1h = new Date(nowD.getTime() + 3600000);
+        const tom8 = new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() + 1, 8, 0);
+        const mon9 = new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() + ((8 - nowD.getDay()) % 7 || 7), 9, 0);
+
+        const sm = document.createElement('div');
+        sm.id = 'ml-sched-modal';
+        sm.className = 'win-modal-bg open';
+        sm.innerHTML = `
+          <div class="win-modal" style="max-width:420px;width:92vw">
+            <h3 style="margin:0 0 8px">⏰ ${mT('Schedule Send', 'Programmer l\'envoi')}</h3>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:10px">
+              <button type="button" class="btn-win sec ml-sc-pre" data-dt="${mkIso(in1h)}">🕐 ${mT('In 1 hour', 'Dans 1 heure')}</button>
+              <button type="button" class="btn-win sec ml-sc-pre" data-dt="${mkIso(tom8)}">🌅 ${mT('Tomorrow 08:00', 'Demain 08h00')}</button>
+              <button type="button" class="btn-win sec ml-sc-pre" data-dt="${mkIso(mon9)}">🗓️ ${mT('Monday 09:00', 'Lundi 09h00')}</button>
+            </div>
+            <label class="ep-fld" style="margin-bottom:12px">${mT('Custom date & time', 'Date et heure d\'envoi')}
+              <input type="datetime-local" id="ml-sc-dt" value="${mkIso(tom8)}">
+            </label>
+            <div class="act-row" style="justify-content:flex-end">
+              <button type="button" class="btn-win sec" id="ml-sc-x">${mT('Cancel', 'Annuler')}</button>
+              <button type="button" class="btn-win" id="ml-sc-ok">⏰ ${mT('Schedule', 'Programmer')}</button>
+            </div>
+          </div>`;
+        sm.onclick = (e) => { if (e.target === sm) sm.remove(); };
+        sm.querySelector('#ml-sc-x').onclick = () => sm.remove();
+        const doSched = async (dtVal) => {
+          const res = await transmitMail('scheduled_save', payload, pcFiles, { send_at: dtVal });
+          if (res.ok) {
+            sm.remove(); closeCompose();
+            await loadMetaCollections(); renderLeftSidebar();
+            showToast(mT(`Email scheduled for ${res.send_at}`, `Mail programmé pour le ${res.send_at}`), 'ok');
+          }
+        };
+        sm.querySelectorAll('.ml-sc-pre').forEach(btn => btn.onclick = () => doSched(btn.dataset.dt));
+        sm.querySelector('#ml-sc-ok').onclick = () => doSched(sm.querySelector('#ml-sc-dt').value);
+        document.body.appendChild(sm);
+      };
 
       cw.querySelector('.mc-send').onclick = () => submitCompose(false);
       cw.querySelector('.mc-draft').onclick = () => submitCompose(true);
@@ -1544,17 +2393,23 @@
             sourceText: draftText,
             defaultTask: draftText ? 'mail_polish' : 'custom',
             tasks: [
-              { id: 'mail_polish',  ico: '✨', lbl: mT('Polish email', 'Peaufiner l\'email') },
-              { id: 'fix',          ico: '✅', lbl: mT('Fix spelling', 'Corriger') },
-              { id: 'translate_fr', ico: '🇫🇷', lbl: '→ FR' },
-              { id: 'translate_en', ico: '🇬🇧', lbl: '→ EN' },
-              { id: 'translate_es', ico: '🇪🇸', lbl: '→ ES' },
-              { id: 'custom',       ico: '✍️', lbl: mT('Draft from prompt', 'Rédiger sur consigne') },
+              { id: 'mail_polish',   ico: '✨', lbl: mT('Polish', 'Peaufiner') },
+              { id: 'fix',           ico: '✅', lbl: mT('Fix spelling', 'Corriger') },
+              { id: 'mail_formal',   ico: '👔', lbl: mT('Formal tone', 'Ton formel') },
+              { id: 'mail_friendly', ico: '😊', lbl: mT('Friendly', 'Amical') },
+              { id: 'mail_short',    ico: '⚡', lbl: mT('Shorter', 'Plus court') },
+              { id: 'translate_fr',  ico: '🇫🇷', lbl: '→ FR' },
+              { id: 'translate_en',  ico: '🇬🇧', lbl: '→ EN' },
+              { id: 'translate_es',  ico: '🇪🇸', lbl: '→ ES' },
+              { id: 'custom',        ico: '✍️', lbl: mT('Prompt', 'Consigne') },
             ],
             applyLabel: mT('Insert into email', 'Insérer dans l\'email'),
             onApply: (aiText) => {
-              bodyEl.innerHTML = escHtml(aiText).replace(/\n/g, '<br>');
+              const existingSig = bodyEl.querySelector('.mc-sig-block');
+              const sigClone = existingSig ? existingSig.outerHTML : '';
+              bodyEl.innerHTML = escHtml(aiText).replace(/\n/g, '<br>') + (sigClone ? '<br>' + sigClone : '');
               bodyEl.focus();
+              markDirty();
             }
           });
         };
@@ -1562,26 +2417,31 @@
       return cWin;
     }
 
-    /* ==================== UNIFIED CONFIGURATION MODAL (ACCOUNTS + GENERAL + SHORTCUTS) ==================== */
-    function openConfigModal(initialTab = 'accounts', editAcc = null) {
+    /* ==================== UNIFIED CONFIGURATION MODAL (ACCOUNTS + RULES + TEMPLATES + TAGS + GENERAL + SHORTCUTS) ==================== */
+    function openConfigModal(initialTab = 'accounts', editAcc = null, prefillRule = null) {
       const old = document.getElementById('ml-cfg-modal');
       if (old) old.remove();
 
       let activeTab = initialTab;
       let curEdit = editAcc;
+      let curRule = prefillRule;
+      let curTpl = null;
 
       const modal = document.createElement('div');
       modal.id = 'ml-cfg-modal';
       modal.className = 'win-modal-bg open';
       modal.innerHTML = `
-        <div class="win-modal" style="max-width:720px;width:95vw;max-height:88vh;display:flex;flex-direction:column;gap:10px">
+        <div class="win-modal" style="max-width:780px;width:95vw;max-height:89vh;display:flex;flex-direction:column;gap:10px">
           <div style="display:flex;align-items:center;justify-content:space-between">
-            <h3 style="margin:0">⚙️ ${mT('Configuration', 'Configuration')}</h3>
+            <h3 style="margin:0">⚙️ ${mT('Mail Configuration', 'Configuration Messagerie')}</h3>
             <button type="button" class="btn-win sec" id="cfg-x">✖</button>
           </div>
-          <div style="display:flex;gap:6px;border-bottom:1px solid var(--win-border);padding-bottom:8px">
-            <button type="button" class="cmd-btn cfg-tab" data-ct="accounts">📬 ${mT('Mail Accounts & Aliases', 'Comptes Mail & Alias')}</button>
-            <button type="button" class="cmd-btn cfg-tab" data-ct="general">⚙️ ${mT('General & Sync', 'Général & Synchro')}</button>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;border-bottom:1px solid var(--win-border);padding-bottom:8px">
+            <button type="button" class="cmd-btn cfg-tab" data-ct="accounts">📬 ${mT('Accounts', 'Comptes')}</button>
+            <button type="button" class="cmd-btn cfg-tab" data-ct="rules">⚡ ${mT('Rules', 'Règles')}</button>
+            <button type="button" class="cmd-btn cfg-tab" data-ct="templates">📋 ${mT('Templates', 'Modèles')}</button>
+            <button type="button" class="cmd-btn cfg-tab" data-ct="tags">🏷️ ${mT('Tags', 'Étiquettes')}</button>
+            <button type="button" class="cmd-btn cfg-tab" data-ct="general">⚙️ ${mT('General', 'Général')}</button>
             <button type="button" class="cmd-btn cfg-tab" data-ct="shortcuts">⌨️ ${mT('Shortcuts', 'Raccourcis')}</button>
           </div>
           <div id="cfg-body" style="flex:1;overflow-y:auto;padding-right:2px"></div>
@@ -1596,17 +2456,23 @@
         modal.querySelectorAll('.cfg-tab').forEach(btn => btn.classList.toggle('primary', btn.dataset.ct === activeTab));
 
         if (activeTab === 'accounts') {
-          const a = curEdit || { label: '', display_name: '', email_address: '', aliases: '', imap_host: '', imap_port: 993, imap_security: 'ssl', smtp_host: '', smtp_port: 465, smtp_security: 'ssl', login_user: '', signature: '', allow_self_signed: 0 };
+          const a = curEdit || { label: '', color: '#38bdf8', display_name: '', email_address: '', aliases: '', imap_host: '', imap_port: 993, imap_security: 'ssl', smtp_host: '', smtp_port: 465, smtp_security: 'ssl', login_user: '', signature: '', signature_html: '', alias_signatures: '', allow_self_signed: 0 };
           let customMode = !curEdit;
+          const sigInitHtml = a.signature_html && a.signature_html.trim()
+            ? U().sanitizeHtml(a.signature_html)
+            : (a.signature ? escHtml(a.signature).replace(/\n/g, '<br>') : '');
 
           cfgBody.innerHTML = `
             ${state.accounts.length ? `
               <div style="display:flex;flex-direction:column;gap:4px;margin-bottom:12px">
                 ${state.accounts.map(x => `
                   <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 10px;border:1px solid var(--win-border);border-radius:6px;background:var(--win-bg);font-size:.82rem">
-                    <div>
-                      <strong>${escHtml(x.label)}</strong> — ${escHtml(x.display_name ? `${x.display_name} <${x.email_address}>` : x.email_address)}
-                      ${x.aliases ? `<div style="font-size:.72rem;color:var(--win-muted)">Alias : ${escHtml(x.aliases)}</div>` : ''}
+                    <div style="display:flex;align-items:center;gap:8px">
+                      <span class="ml-tag-dot" style="width:12px;height:12px;background:${escHtml(x.color || '#38bdf8')}"></span>
+                      <div>
+                        <strong>${escHtml(x.label)}</strong> — ${escHtml(x.display_name ? `${x.display_name} <${x.email_address}>` : x.email_address)}
+                        ${x.aliases ? `<div style="font-size:.72rem;color:var(--win-muted)">Alias : ${escHtml(x.aliases)}</div>` : ''}
+                      </div>
                     </div>
                     <div class="win-cmd-group">
                       <button type="button" class="cmd-btn ma-edit" data-id="${x.id}">✏️</button>
@@ -1624,7 +2490,13 @@
             <div id="ma-hint" style="display:none;font-size:.76rem;color:#fcd34d;margin-bottom:8px;padding:6px 8px;border-radius:5px;background:rgba(245,158,11,0.16);border:1px solid #f59e0b"></div>
             <div id="ma-autoconf-msg" style="display:none;font-size:.76rem;margin-bottom:8px;padding:6px 8px;border-radius:5px"></div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
-              <label class="ep-fld">${mT('Account Label', 'Libellé du compte')}<input type="text" id="ma-lbl" value="${escHtml(a.label)}" placeholder="${mT('Work, Personal...', 'Pro, Perso...')}"></label>
+              <label class="ep-fld">
+                <span>${mT('Account Label & Color', 'Libellé & Couleur du compte')}</span>
+                <div style="display:flex;gap:5px">
+                  <input type="color" id="ma-color" value="${escHtml(a.color || '#38bdf8')}" style="width:36px;height:30px;padding:2px">
+                  <input type="text" id="ma-lbl" value="${escHtml(a.label)}" placeholder="${mT('Work, Personal...', 'Pro, Perso...')}" style="flex:1">
+                </div>
+              </label>
               <label class="ep-fld">${mT('User / Sender Display Name', 'Nom de l\'utilisateur (affiché dans De :)')}<input type="text" id="ma-dname" value="${escHtml(a.display_name || '')}" placeholder="${mT('John Doe', 'Jean Dupont')}"></label>
               <label class="ep-fld">
                 <span>${mT('Primary Email Address', 'Adresse email principale')}</span>
@@ -1647,12 +2519,47 @@
                 <label class="ep-fld" style="flex:1">SMTP TLS<select id="ma-ssec"><option value="ssl" ${a.smtp_security === 'ssl' ? 'selected' : ''}>SSL/TLS</option><option value="starttls" ${a.smtp_security === 'starttls' ? 'selected' : ''}>STARTTLS</option><option value="none" ${a.smtp_security === 'none' ? 'selected' : ''}>None</option></select></label>
               </div>
             </div>
-            <label class="ep-fld" style="margin-bottom:8px">${mT('Signature', 'Signature')}<textarea id="ma-sig" rows="2">${escHtml(a.signature || '')}</textarea></label>
+            <div style="margin-bottom:8px">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px">
+                <span style="font-size:.76rem;font-weight:600">${mT('Rich HTML Signature', 'Signature HTML riche')}</span>
+                <div class="win-cmd-group">
+                  <button type="button" class="cmd-btn ma-sig-cmd" data-sc="bold"><b>B</b></button>
+                  <button type="button" class="cmd-btn ma-sig-cmd" data-sc="italic"><i>I</i></button>
+                  <button type="button" class="cmd-btn ma-sig-cmd" data-sc="underline"><u>U</u></button>
+                  <button type="button" class="cmd-btn" id="ma-sig-link">🔗</button>
+                  <button type="button" class="cmd-btn" id="ma-sig-img">🖼️</button>
+                  <input type="file" id="ma-sig-img-in" accept="image/*" style="display:none">
+                </div>
+              </div>
+              <div id="ma-sig-html" class="ml-sig-editor" contenteditable="true">${sigInitHtml}</div>
+            </div>
+            <details style="margin-bottom:8px;font-size:.76rem">
+              <summary style="cursor:pointer;color:var(--win-muted)">${mT('Per-alias custom signatures (optional JSON)', 'Signatures personnalisées par alias (JSON optionnel)')}</summary>
+              <textarea id="ma-alias-sigs" rows="2" style="width:100%;margin-top:4px;font-family:monospace;font-size:.74rem" placeholder='{"support@domaine.fr": "<b>Support Technique</b>"}'>${escHtml(a.alias_signatures || '')}</textarea>
+            </details>
             <label style="display:flex;align-items:center;gap:6px;font-size:.78rem;margin-bottom:10px"><input type="checkbox" id="ma-ss" ${a.allow_self_signed ? 'checked' : ''}> ${mT('Allow self-signed SSL certificate', 'Autoriser les certificats SSL auto-signés')}</label>
             <div class="act-row" style="justify-content:space-between">
               <button type="button" class="btn-win sec" id="ma-test">🔌 ${mT('Test connection', 'Tester la connexion')}</button>
               <button type="button" class="btn-win" id="ma-save">💾 ${mT('Save account', 'Enregistrer le compte')}</button>
             </div>`;
+
+          const sigEd = cfgBody.querySelector('#ma-sig-html');
+          cfgBody.querySelectorAll('.ma-sig-cmd').forEach(btn => btn.onclick = () => { sigEd.focus(); document.execCommand(btn.dataset.sc, false, null); });
+          cfgBody.querySelector('#ma-sig-link').onclick = () => {
+            const u = (prompt('URL (https://...):', 'https://') || '').trim();
+            if (!/^https?:\/\//i.test(u)) return;
+            sigEd.focus();
+            document.execCommand('insertHTML', false, `<a href="${escHtml(u)}" target="_blank">${escHtml(u)}</a>`);
+          };
+          const sigImgIn = cfgBody.querySelector('#ma-sig-img-in');
+          cfgBody.querySelector('#ma-sig-img').onclick = () => sigImgIn.click();
+          sigImgIn.onchange = (e) => {
+            const f = e.target.files[0]; if (!f) return;
+            const rd = new FileReader();
+            rd.onload = () => { sigEd.focus(); document.execCommand('insertHTML', false, `<img src="${rd.result}" style="max-height:64px;width:auto;vertical-align:middle"/>`); };
+            rd.readAsDataURL(f);
+            sigImgIn.value = '';
+          };
 
           const emailInp = cfgBody.querySelector('#ma-email');
           const discoverBtn = cfgBody.querySelector('#ma-discover');
@@ -1698,6 +2605,7 @@
           const collectPayload = () => ({
             id: a.id || null,
             label: cfgBody.querySelector('#ma-lbl').value.trim(),
+            color: cfgBody.querySelector('#ma-color').value,
             display_name: cfgBody.querySelector('#ma-dname').value.trim(),
             email_address: emailInp.value.trim(),
             aliases: cfgBody.querySelector('#ma-aliases').value.trim(),
@@ -1709,7 +2617,9 @@
             smtp_host: cfgBody.querySelector('#ma-shost').value.trim(),
             smtp_port: parseInt(cfgBody.querySelector('#ma-sport').value, 10) || 465,
             smtp_security: cfgBody.querySelector('#ma-ssec').value,
-            signature: cfgBody.querySelector('#ma-sig').value,
+            signature: sigEd.innerText || '',
+            signature_html: U().sanitizeHtml(sigEd.innerHTML),
+            alias_signatures: cfgBody.querySelector('#ma-alias-sigs').value.trim(),
             allow_self_signed: cfgBody.querySelector('#ma-ss').checked
           });
 
@@ -1756,9 +2666,196 @@
             await loadAccounts();
             renderConfigTab();
           };
+        } else if (activeTab === 'rules') {
+          const r = curRule || { name: '', account_id: 0, enabled: 1, priority: 10, match_field: 'from', match_op: 'contains', match_value: '', action_type: 'move', action_value: '' };
+          const fldOpts = state.folders.map(f => `<option value="${escHtml(f.name)}" ${r.action_value === f.name ? 'selected' : ''}>${escHtml(f.display)}</option>`).join('');
+          const tagOpts = state.tags.map(t => `<option value="${t.id}" ${String(r.action_value) === String(t.id) ? 'selected' : ''}>${escHtml(t.name)}</option>`).join('');
+          cfgBody.innerHTML = `
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+              <strong style="font-size:.84rem">⚡ ${mT('Auto-Filter Rules', 'Règles de tri automatique')}</strong>
+              <button type="button" class="cmd-btn primary" id="mr-run-now">⚡ ${mT('Run rules on INBOX now', 'Appliquer sur INBOX maintenant')}</button>
+            </div>
+            ${state.rules.length ? `
+              <div style="display:flex;flex-direction:column;gap:5px;margin-bottom:12px">
+                ${state.rules.map(x => `
+                  <div style="display:flex;align-items:center;justify-content:space-between;padding:7px 10px;border:1px solid var(--win-border);border-radius:6px;background:var(--win-bg);font-size:.8rem">
+                    <div>
+                      <strong>${x.enabled ? '🟢' : '⚪'} ${escHtml(x.name)}</strong>
+                      <div style="font-size:.73rem;color:var(--win-muted)">Si <code>${escHtml(x.match_field)}</code> ${escHtml(x.match_op)} <code>${escHtml(x.match_value)}</code> → <strong>${escHtml(x.action_type)}</strong> ${escHtml(x.action_value || '')}</div>
+                    </div>
+                    <div class="win-cmd-group">
+                      <button type="button" class="cmd-btn mr-edit" data-id="${x.id}">✏️</button>
+                      <button type="button" class="cmd-btn mr-del" data-id="${x.id}">🗑️</button>
+                    </div>
+                  </div>`).join('')}
+              </div>` : `<div style="font-size:.8rem;color:var(--win-muted);margin-bottom:10px">${mT('No filter rules yet.', 'Aucune règle configurée.')}</div>`}
+            <div style="padding:10px;border:1px solid var(--win-border);border-radius:8px;background:var(--win-layer)">
+              <strong style="font-size:.82rem;display:block;margin-bottom:8px">${r.id ? mT('Edit rule', 'Modifier la règle') : mT('New rule', 'Nouvelle règle')}</strong>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
+                <label class="ep-fld">${mT('Rule Name', 'Nom de la règle')}<input type="text" id="mr-name" value="${escHtml(r.name)}" placeholder="Ex: Factures Amazon"></label>
+                <label class="ep-fld">${mT('Account', 'Compte')}
+                  <select id="mr-acc">
+                    <option value="0">${mT('All accounts', 'Tous les comptes')}</option>
+                    ${state.accounts.map(a => `<option value="${a.id}" ${String(r.account_id) === String(a.id) ? 'selected' : ''}>${escHtml(a.label || a.email_address)}</option>`).join('')}
+                  </select>
+                </label>
+                <label class="ep-fld">${mT('If field', 'Si le champ')}
+                  <select id="mr-fld">
+                    <option value="from" ${r.match_field === 'from' ? 'selected' : ''}>De (From)</option>
+                    <option value="to" ${r.match_field === 'to' ? 'selected' : ''}>À (To)</option>
+                    <option value="subject" ${r.match_field === 'subject' ? 'selected' : ''}>Objet (Subject)</option>
+                    <option value="any" ${r.match_field === 'any' ? 'selected' : ''}>N'importe lequel</option>
+                  </select>
+                </label>
+                <label class="ep-fld">${mT('Condition', 'Condition')}
+                  <select id="mr-op">
+                    <option value="contains" ${r.match_op === 'contains' ? 'selected' : ''}>Contient</option>
+                    <option value="equals" ${r.match_op === 'equals' ? 'selected' : ''}>Est égal à</option>
+                    <option value="starts_with" ${r.match_op === 'starts_with' ? 'selected' : ''}>Commence par</option>
+                    <option value="ends_with" ${r.match_op === 'ends_with' ? 'selected' : ''}>Se termine par</option>
+                  </select>
+                </label>
+                <label class="ep-fld" style="grid-column:1 / -1">${mT('Value to match', 'Valeur recherchée')}<input type="text" id="mr-val" value="${escHtml(r.match_value)}" placeholder="Ex: @amazon.fr, facture..."></label>
+                <label class="ep-fld">${mT('Then action', 'Action à exécuter')}
+                  <select id="mr-act">
+                    <option value="move" ${r.action_type === 'move' ? 'selected' : ''}>📁 Déplacer dans dossier</option>
+                    <option value="tag" ${r.action_type === 'tag' ? 'selected' : ''}>🏷️ Appliquer étiquette</option>
+                    <option value="star" ${r.action_type === 'star' ? 'selected' : ''}>⭐ Mettre en favori</option>
+                    <option value="mark_read" ${r.action_type === 'mark_read' ? 'selected' : ''}>✓ Marquer comme lu</option>
+                    <option value="spam" ${r.action_type === 'spam' ? 'selected' : ''}>🚫 Déplacer vers Spam</option>
+                    <option value="delete" ${r.action_type === 'delete' ? 'selected' : ''}>🗑️ Supprimer</option>
+                  </select>
+                </label>
+                <label class="ep-fld" id="mr-aval-wrap">${mT('Target (Folder / Tag)', 'Cible (Dossier / Étiquette)')}
+                  <input type="text" id="mr-aval-txt" value="${escHtml(r.action_value || '')}" placeholder="Nom du dossier">
+                  <select id="mr-aval-fld" style="display:none"><option value="">-- Dossier --</option>${fldOpts}</select>
+                  <select id="mr-aval-tag" style="display:none"><option value="">-- Étiquette --</option>${tagOpts}</select>
+                </label>
+              </div>
+              <div class="act-row" style="justify-content:space-between">
+                <label style="display:flex;align-items:center;gap:6px;font-size:.78rem"><input type="checkbox" id="mr-en" ${r.enabled ? 'checked' : ''}> ${mT('Rule enabled', 'Règle active')}</label>
+                <button type="button" class="btn-win" id="mr-save">💾 ${mT('Save rule', 'Enregistrer la règle')}</button>
+              </div>
+            </div>`;
+          const actSel = cfgBody.querySelector('#mr-act');
+          const txtIn = cfgBody.querySelector('#mr-aval-txt');
+          const fldSel = cfgBody.querySelector('#mr-aval-fld');
+          const tagSel = cfgBody.querySelector('#mr-aval-tag');
+          const syncTargetInput = () => {
+            const at = actSel.value;
+            fldSel.style.display = at === 'move' && state.folders.length ? 'block' : 'none';
+            tagSel.style.display = at === 'tag' ? 'block' : 'none';
+            txtIn.style.display = (at === 'move' && !state.folders.length) ? 'block' : 'none';
+          };
+          actSel.onchange = syncTargetInput;
+          syncTargetInput();
+          cfgBody.querySelector('#mr-run-now').onclick = async () => {
+            if (!state.accountId) return;
+            const res = await mailApi('rules_apply', { account_id: state.accountId, folder: 'INBOX' });
+            if (res.ok) { showToast(mT(`Applied ${res.actions} action(s) on ${res.matched} match(es)`, `${res.actions} action(s) appliquée(s) sur ${res.matched} correspondance(s)`), 'ok'); loadFolders(true); loadMessages(true); }
+            else showToast(res.error || 'Error', 'err');
+          };
+          cfgBody.querySelectorAll('.mr-edit').forEach(btn => btn.onclick = () => { curRule = state.rules.find(x => String(x.id) === btn.dataset.id) || null; renderConfigTab(); });
+          cfgBody.querySelectorAll('.mr-del').forEach(btn => btn.onclick = async () => {
+            const res = await mailApi('rule_delete', { rule_id: btn.dataset.id });
+            if (res.ok) { curRule = null; await loadMetaCollections(); renderConfigTab(); }
+          });
+          cfgBody.querySelector('#mr-save').onclick = async () => {
+            const at = actSel.value;
+            const aval = at === 'tag' ? tagSel.value : (at === 'move' ? (state.folders.length ? fldSel.value : txtIn.value.trim()) : '');
+            const res = await mailApi('rule_save', {
+              payload: JSON.stringify({
+                id: r.id || null,
+                name: cfgBody.querySelector('#mr-name').value.trim(),
+                account_id: parseInt(cfgBody.querySelector('#mr-acc').value, 10) || 0,
+                enabled: cfgBody.querySelector('#mr-en').checked,
+                match_field: cfgBody.querySelector('#mr-fld').value,
+                match_op: cfgBody.querySelector('#mr-op').value,
+                match_value: cfgBody.querySelector('#mr-val').value.trim(),
+                action_type: at,
+                action_value: aval
+              })
+            });
+            if (res.ok) { curRule = null; await loadMetaCollections(); renderConfigTab(); showToast(mT('Rule saved!', 'Règle enregistrée !'), 'ok'); }
+            else showToast(res.error || 'Error', 'err');
+          };
+        } else if (activeTab === 'templates') {
+          const t = curTpl || { name: '', subject: '', body_html: '' };
+          cfgBody.innerHTML = `
+            ${state.templates.length ? `
+              <div style="display:flex;flex-direction:column;gap:5px;margin-bottom:12px">
+                ${state.templates.map(x => `
+                  <div style="display:flex;align-items:center;justify-content:space-between;padding:7px 10px;border:1px solid var(--win-border);border-radius:6px;background:var(--win-bg);font-size:.8rem">
+                    <div><strong>📋 ${escHtml(x.name)}</strong>${x.subject ? ` — <span style="color:var(--win-muted)">${escHtml(x.subject)}</span>` : ''}</div>
+                    <div class="win-cmd-group">
+                      <button type="button" class="cmd-btn mt-edit" data-id="${x.id}">✏️</button>
+                      <button type="button" class="cmd-btn mt-del" data-id="${x.id}">🗑️</button>
+                    </div>
+                  </div>`).join('')}
+              </div>` : `<div style="font-size:.8rem;color:var(--win-muted);margin-bottom:10px">${mT('No templates saved yet.', 'Aucun modèle enregistré.')}</div>`}
+            <div style="padding:10px;border:1px solid var(--win-border);border-radius:8px;background:var(--win-layer)">
+              <strong style="font-size:.82rem;display:block;margin-bottom:8px">${t.id ? mT('Edit template', 'Modifier le modèle') : mT('New template', 'Nouveau modèle')}</strong>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
+                <label class="ep-fld">${mT('Template Name', 'Nom du modèle')}<input type="text" id="mt-name" value="${escHtml(t.name)}" placeholder="Ex: Relance facture"></label>
+                <label class="ep-fld">${mT('Default Subject', 'Objet par défaut')}<input type="text" id="mt-subj" value="${escHtml(t.subject || '')}" placeholder="Ex: Rappel de facture"></label>
+              </div>
+              <div style="font-size:.76rem;font-weight:600;margin-bottom:4px">${mT('Template Body (HTML)', 'Corps du modèle (HTML)')}</div>
+              <div id="mt-body" class="ml-sig-editor" contenteditable="true" style="min-height:110px;margin-bottom:10px">${U().sanitizeHtml(t.body_html || '')}</div>
+              <div class="act-row" style="justify-content:flex-end">
+                ${t.id ? `<button type="button" class="btn-win sec" id="mt-new">+ ${mT('New', 'Nouveau')}</button>` : ''}
+                <button type="button" class="btn-win" id="mt-save">💾 ${mT('Save template', 'Enregistrer le modèle')}</button>
+              </div>
+            </div>`;
+          const newBtn = cfgBody.querySelector('#mt-new');
+          if (newBtn) newBtn.onclick = () => { curTpl = null; renderConfigTab(); };
+          cfgBody.querySelectorAll('.mt-edit').forEach(btn => btn.onclick = () => { curTpl = state.templates.find(x => String(x.id) === btn.dataset.id) || null; renderConfigTab(); });
+          cfgBody.querySelectorAll('.mt-del').forEach(btn => btn.onclick = async () => {
+            const res = await mailApi('template_delete', { template_id: btn.dataset.id });
+            if (res.ok) { curTpl = null; await loadMetaCollections(); renderConfigTab(); }
+          });
+          cfgBody.querySelector('#mt-save').onclick = async () => {
+            const res = await mailApi('template_save', {
+              payload: JSON.stringify({
+                id: t.id || null,
+                name: cfgBody.querySelector('#mt-name').value.trim(),
+                subject: cfgBody.querySelector('#mt-subj').value.trim(),
+                body_html: U().sanitizeHtml(cfgBody.querySelector('#mt-body').innerHTML)
+              })
+            });
+            if (res.ok) { curTpl = null; await loadMetaCollections(); renderConfigTab(); showToast(mT('Template saved!', 'Modèle enregistré !'), 'ok'); }
+            else showToast(res.error || 'Error', 'err');
+          };
+        } else if (activeTab === 'tags') {
+          cfgBody.innerHTML = `
+            <div style="display:flex;gap:6px;margin-bottom:12px">
+              <input type="color" id="mtag-col" value="#ef4444" style="width:40px;height:32px;padding:2px">
+              <input type="text" id="mtag-name" placeholder="${mT('Tag name (e.g. Urgent, Invoices, Personal)...', 'Nom d\'étiquette (ex: Urgent, Factures, Perso)...')}" style="flex:1">
+              <button type="button" class="btn-win" id="mtag-add">➕ ${mT('Add', 'Ajouter')}</button>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:5px">
+              ${state.tags.length
+                ? state.tags.map(t => `
+                    <div style="display:flex;align-items:center;justify-content:space-between;padding:7px 10px;border:1px solid var(--win-border);border-radius:6px;background:var(--win-bg);font-size:.82rem">
+                      <span style="display:flex;align-items:center;gap:8px"><span class="ml-tag-chip" style="background:${escHtml(t.color)}">${escHtml(t.name)}</span><small style="color:var(--win-muted)">${t.msg_count || 0} mail(s)</small></span>
+                      <button type="button" class="cmd-btn mtag-del" data-id="${t.id}">🗑️</button>
+                    </div>`).join('')
+                : `<div style="font-size:.8rem;color:var(--win-muted)">${mT('No tags yet.', 'Aucune étiquette créée.')}</div>`}
+            </div>`;
+          cfgBody.querySelector('#mtag-add').onclick = async () => {
+            const nm = cfgBody.querySelector('#mtag-name').value.trim();
+            const col = cfgBody.querySelector('#mtag-col').value;
+            if (!nm) return;
+            const res = await mailApi('tag_save', { payload: JSON.stringify({ name: nm, color: col }) });
+            if (res.ok) { await loadMetaCollections(); renderLeftSidebar(); renderConfigTab(); showToast(mT('Tag saved!', 'Étiquette créée !'), 'ok'); }
+            else showToast(res.error || 'Error', 'err');
+          };
+          cfgBody.querySelectorAll('.mtag-del').forEach(btn => btn.onclick = async () => {
+            const res = await mailApi('tag_delete', { tag_id: btn.dataset.id });
+            if (res.ok) { await loadMetaCollections(); renderLeftSidebar(); renderConfigTab(); }
+          });
         } else if (activeTab === 'general') {
           cfgBody.innerHTML = `
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px">
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
               <label class="ep-fld">
                 ${mT('Auto-refresh interval', 'Intervalle d\'actualisation automatique')}
                 <select id="cfg-ref">
@@ -1769,6 +2866,15 @@
                   <option value="120" ${prefs.refreshSec === 120 ? 'selected' : ''}>2 minutes</option>
                   <option value="300" ${prefs.refreshSec === 300 ? 'selected' : ''}>5 minutes</option>
                   <option value="600" ${prefs.refreshSec === 600 ? 'selected' : ''}>10 minutes</option>
+                </select>
+              </label>
+              <label class="ep-fld">
+                ${mT('Undo Send delay', 'Délai « Annuler l\'envoi »')}
+                <select id="cfg-undo">
+                  <option value="0" ${prefs.undoSendSec === 0 ? 'selected' : ''}>${mT('Immediate (0s)', 'Immédiat (0 s)')}</option>
+                  <option value="5" ${prefs.undoSendSec === 5 ? 'selected' : ''}>5 ${mT('seconds', 'secondes')}</option>
+                  <option value="7" ${prefs.undoSendSec === 7 ? 'selected' : ''}>7 ${mT('seconds', 'secondes')}</option>
+                  <option value="10" ${prefs.undoSendSec === 10 ? 'selected' : ''}>10 ${mT('seconds', 'secondes')}</option>
                 </select>
               </label>
               <label class="ep-fld">
@@ -1793,19 +2899,35 @@
                 </select>
               </label>
             </div>
-            <label style="display:flex;align-items:center;gap:8px;font-size:.82rem;margin-bottom:14px">
-              <input type="checkbox" id="cfg-rimg" ${prefs.allowRemoteByDefault ? 'checked' : ''}>
-              ${mT('Automatically load remote images in emails (less private)', 'Charger automatiquement les images distantes (moins confidentiel)')}
-            </label>
+            <div style="display:flex;flex-direction:column;gap:7px;margin-bottom:14px;font-size:.82rem">
+              <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="cfg-thr" ${prefs.threadView ? 'checked' : ''}> 🧵 ${mT('Group emails into conversation threads', 'Regrouper les emails par conversations (fils)')}</label>
+              <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="cfg-darkr" ${prefs.darkReadMode ? 'checked' : ''}> 🌙 ${mT('Dark reading mode for HTML emails when dark theme is active', 'Adapter la lecture des emails HTML au thème sombre')}</label>
+              <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="cfg-autosave" ${prefs.autoSaveDraft ? 'checked' : ''}> 💾 ${mT('Auto-save drafts every 30 seconds', 'Sauvegarde automatique des brouillons toutes les 30 s')}</label>
+              <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="cfg-snd" ${prefs.soundNotif ? 'checked' : ''}> 🔔 ${mT('Play subtle sound on new mail / reminder', 'Son discret à la réception d\'un nouveau mail ou rappel')}</label>
+              <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="cfg-dnot" ${prefs.desktopNotif ? 'checked' : ''}> 🖥️ ${mT('Browser desktop notifications', 'Notifications bureau du navigateur')}</label>
+              <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="cfg-rimg" ${prefs.allowRemoteByDefault ? 'checked' : ''}> 🖼️ ${mT('Automatically load remote images (less private)', 'Charger automatiquement les images distantes (moins confidentiel)')}</label>
+            </div>
             <button type="button" class="btn-win" id="cfg-gen-save">💾 ${mT('Save settings', 'Enregistrer les paramètres')}</button>`;
           cfgBody.querySelector('#cfg-gen-save').onclick = () => {
             prefs.refreshSec = parseInt(cfgBody.querySelector('#cfg-ref').value, 10) || 0;
+            prefs.undoSendSec = parseInt(cfgBody.querySelector('#cfg-undo').value, 10) || 0;
             prefs.pageSize = parseInt(cfgBody.querySelector('#cfg-ps').value, 10) || 30;
             prefs.composeFontSize = parseInt(cfgBody.querySelector('#cfg-fs').value, 10) || 15;
             prefs.weekStart = parseInt(cfgBody.querySelector('#cfg-ws').value, 10);
+            prefs.threadView = cfgBody.querySelector('#cfg-thr').checked;
+            prefs.darkReadMode = cfgBody.querySelector('#cfg-darkr').checked;
+            prefs.autoSaveDraft = cfgBody.querySelector('#cfg-autosave').checked;
+            prefs.soundNotif = cfgBody.querySelector('#cfg-snd').checked;
+            prefs.desktopNotif = cfgBody.querySelector('#cfg-dnot').checked;
             prefs.allowRemoteByDefault = cfgBody.querySelector('#cfg-rimg').checked;
+            if (prefs.desktopNotif && 'Notification' in window && Notification.permission === 'default') {
+              Notification.requestPermission().catch(() => {});
+            }
             savePrefs();
+            b.querySelector('.ml-thread-toggle').classList.toggle('primary', prefs.threadView);
             scheduleAutoRefresh();
+            renderMessages();
+            if (state.currentMsg) renderReader();
             if (state.section === 'calendar') renderCalendarWorkspace();
             showToast(mT('Settings saved!', 'Paramètres enregistrés !'), 'ok');
           };
@@ -1849,10 +2971,27 @@
       } catch (e) {}
     }
 
+    async function loadMetaCollections() {
+      try {
+        const [tRes, gRes, rRes, scRes, snRes] = await Promise.all([
+          mailApi('templates_list'),
+          mailApi('tags_list'),
+          mailApi('rules_list'),
+          mailApi('scheduled_list'),
+          mailApi('snooze_list')
+        ]);
+        if (tRes.ok) state.templates = tRes.templates || [];
+        if (gRes.ok) state.tags = gRes.tags || [];
+        if (rRes.ok) state.rules = rRes.rules || [];
+        if (scRes.ok) state.scheduled = scRes.scheduled || [];
+        if (snRes.ok) state.snoozes = snRes.snoozes || [];
+      } catch (_) {}
+    }
+
     async function loadAccounts() {
       setSyncState('syncing');
       try {
-        const [res] = await Promise.all([mailApi('accounts_list'), loadContacts(), loadEvents()]);
+        const [res] = await Promise.all([mailApi('accounts_list'), loadContacts(), loadEvents(), loadMetaCollections()]);
         if (!res.ok) { setSyncState('err', res.error); showToast(res.error || 'Error', 'err'); return; }
         state.accounts = res.accounts || [];
         if (!state.accountId || !state.accounts.some(a => String(a.id) === String(state.accountId))) {
@@ -1879,6 +3018,8 @@
         const res = await mailApi('folders', { account_id: state.accountId });
         if (!res.ok) { setSyncState('err', res.error); if (!silent) showToast(res.error || 'IMAP error', 'err'); return; }
         state.folders = res.folders || [];
+        state.quota = res.quota || null;
+        state.delimiter = res.delimiter || '/';
         if (!state.folders.some(f => f.name === state.folder)) {
           const inbox = state.folders.find(f => f.role === 'inbox');
           state.folder = inbox ? inbox.name : (state.folders[0]?.name || 'INBOX');
@@ -1888,6 +3029,7 @@
         if (silent && state.lastInboxUnseen !== null && curUnseen > state.lastInboxUnseen) {
           const diff = curUnseen - state.lastInboxUnseen;
           showToast(mT(`📧 ${diff} new email(s) received!`, `📧 ${diff} nouveau(x) mail(s) reçu(s) !`, `📧 ¡${diff} nuevo(s) correo(s) recibido(s)!`), 'ok');
+          if (prefs.soundNotif && EX()) EX().playMailChime();
         }
         state.lastInboxUnseen = curUnseen;
         if (state.section === 'mail') renderLeftSidebar();
@@ -1899,17 +3041,23 @@
     }
 
     async function loadMessages(silent = false) {
-      if (!state.accountId) return;
+      if (state.specialView) { renderSpecialListView(); return; }
+      if (!state.accountId && !state.unifiedMode) return;
       setSyncState('syncing');
       try {
-        const res = await mailApi('messages', {
-          account_id: state.accountId,
-          folder: state.folder,
-          page: state.page,
-          limit: prefs.pageSize,
-          query: state.query,
-          filter: state.filter
-        });
+        const advObj = Object.assign({}, state.advSearch);
+        if (state.activeTagId) advObj.tag_id = state.activeTagId;
+        const hasAdv = Object.values(advObj).some(v => v !== '' && v !== false && v !== null && v !== undefined);
+        const res = state.unifiedMode
+          ? await mailApi('unified_messages', {
+              page: state.page, limit: prefs.pageSize, query: state.query, filter: state.filter,
+              adv_json: hasAdv ? JSON.stringify(advObj) : ''
+            })
+          : await mailApi('messages', {
+              account_id: state.accountId, folder: state.folder, page: state.page, limit: prefs.pageSize,
+              query: state.query, filter: state.filter,
+              adv_json: hasAdv ? JSON.stringify(advObj) : ''
+            });
         if (!res.ok) { setSyncState('err', res.error); if (!silent) showToast(res.error || 'IMAP error', 'err'); return; }
         state.messages = res.messages || [];
         state.total = res.total || 0;
@@ -1921,20 +3069,23 @@
       }
     }
 
-    async function openMessage(uid) {
-      if (!state.accountId) return;
+    async function openMessage(uid, overrideAccId = null, overrideFolder = null) {
+      const mAccId = overrideAccId || state.accountId;
+      const mFld = overrideFolder || state.folder;
+      if (!mAccId) return;
       setSyncState('syncing');
       try {
-        const res = await mailApi('message_read', { account_id: state.accountId, folder: state.folder, uid });
+        const res = await mailApi('message_read', { account_id: mAccId, folder: mFld, uid });
         if (!res.ok) { setSyncState('err', res.error); showToast(res.error || 'Error', 'err'); return; }
         state.currentMsg = res;
         state.allowRemoteImgs = !!prefs.allowRemoteByDefault;
         state.showPlainText = false;
-        const lm = state.messages.find(x => x.uid === uid);
+        state.darkReadOverride = null;
+        const lm = state.messages.find(x => x.uid === uid && String(x.account_id || state.accountId) === String(mAccId));
         if (lm && !lm.seen) {
           lm.seen = true;
-          const fld = state.folders.find(f => f.name === state.folder);
-          if (fld && fld.unseen > 0) {
+          const fld = state.folders.find(f => f.name === mFld);
+          if (fld && fld.unseen > 0 && String(mAccId) === String(state.accountId)) {
             fld.unseen--;
             if (fld.role === 'inbox' && state.lastInboxUnseen !== null && state.lastInboxUnseen > 0) state.lastInboxUnseen--;
             if (state.section === 'mail') renderLeftSidebar();
@@ -1956,7 +3107,7 @@
         autoRefreshTimer = setInterval(async () => {
           if (!meta.el || !meta.el.isConnected || !state.accountId || state.busy) return;
           await loadFolders(true);
-          if (state.section === 'mail' && state.page === 1 && !state.query) {
+          if (state.section === 'mail' && !state.specialView && state.page === 1 && !state.query) {
             await loadMessages(true);
           }
         }, prefs.refreshSec * 1000);
@@ -1974,9 +3125,90 @@
     b.querySelector('.ml-refresh').onclick = async () => {
       if (state.section === 'contacts') { await loadContacts(); renderLeftSidebar(); renderContactsWorkspace(); }
       else if (state.section === 'calendar') { await loadEvents(); renderLeftSidebar(); renderCalendarWorkspace(); }
-      else { await loadFolders(false); await loadMessages(false); }
+      else { await loadMetaCollections(); await loadFolders(false); await loadMessages(false); }
     };
+    b.querySelector('.ml-thread-toggle').onclick = (e) => {
+      prefs.threadView = !prefs.threadView;
+      savePrefs();
+      e.currentTarget.classList.toggle('primary', prefs.threadView);
+      renderMessages();
+    };
+    b.querySelector('.ml-run-rules').onclick = async () => {
+      if (!state.accountId) return;
+      setSyncState('syncing');
+      const res = await mailApi('rules_apply', { account_id: state.accountId, folder: state.folder });
+      if (res.ok) {
+        await loadFolders(true); await loadMessages(true);
+        showToast(mT(`Rules applied: ${res.actions} action(s) on ${res.matched} match(es)`, `Règles appliquées : ${res.actions} action(s) sur ${res.matched} mail(s)`), 'ok');
+      } else { setSyncState('err', res.error); showToast(res.error || 'Error', 'err'); }
+    };
+    b.querySelector('.ml-ai-digest').onclick = async () => {
+      if (typeof window.openAiAssistModal !== 'function') { showToast(mT('Local AI is not available.', 'IA locale non disponible.'), 'err'); return; }
+      setSyncState('syncing');
+      const sum = await mailApi('unread_summary', { include_recent: '1' });
+      setSyncState('ok');
+      const unreadList = (sum && sum.ok && sum.recent_unread) ? sum.recent_unread : state.messages.filter(x => !x.seen).slice(0, 15);
+      if (!unreadList.length) { showToast(mT('No unread emails to summarize!', 'Aucun email non lu à résumer !'), 'ok'); return; }
+      const textFeed = unreadList.map((m, i) => `${i + 1}. [${m.date}] De: ${m.from} | Compte: ${m.account_label || ''} | Objet: ${m.subject}`).join('\n');
+      window.openAiAssistModal({
+        title: `✨ ${mT('AI Digest — Unread Emails', 'Résumé IA — Emails non lus')} (${unreadList.length})`,
+        sourceText: textFeed,
+        defaultTask: 'mail_digest',
+        tasks: [
+          { id: 'mail_digest',  ico: '✨', lbl: mT('Summarize unread', 'Résumer non lus') },
+          { id: 'translate_fr', ico: '🇫🇷', lbl: '→ FR' },
+          { id: 'translate_en', ico: '🇬🇧', lbl: '→ EN' }
+        ]
+      });
+    };
+
+    // Advanced Search Bar bindings
+    b.querySelector('.ml-adv-toggle').onclick = () => {
+      state.advOpen = !state.advOpen;
+      advBar.classList.toggle('open', state.advOpen);
+      b.querySelector('.ml-adv-toggle').classList.toggle('primary', state.advOpen);
+    };
+    b.querySelector('.ml-adv-apply').onclick = () => {
+      state.advSearch = {
+        from: b.querySelector('.ml-adv-from').value.trim(),
+        to: b.querySelector('.ml-adv-to').value.trim(),
+        subject: b.querySelector('.ml-adv-subj').value.trim(),
+        since: b.querySelector('.ml-adv-since').value,
+        before: b.querySelector('.ml-adv-before').value,
+        has_att: b.querySelector('.ml-adv-att').checked,
+        all_folders: b.querySelector('.ml-adv-allf').checked
+      };
+      state.specialView = null;
+      state.page = 1;
+      loadMessages(false);
+    };
+    b.querySelector('.ml-adv-clear').onclick = () => {
+      b.querySelector('.ml-adv-from').value = '';
+      b.querySelector('.ml-adv-to').value = '';
+      b.querySelector('.ml-adv-subj').value = '';
+      b.querySelector('.ml-adv-since').value = '';
+      b.querySelector('.ml-adv-before').value = '';
+      b.querySelector('.ml-adv-att').checked = false;
+      b.querySelector('.ml-adv-allf').checked = false;
+      searchIn.value = '';
+      state.query = '';
+      state.activeTagId = null;
+      state.advSearch = { from: '', to: '', subject: '', since: '', before: '', has_att: false, all_folders: false };
+      state.page = 1;
+      renderLeftSidebar();
+      loadMessages(false);
+    };
+
     accSel.onchange = async () => {
+      state.specialView = null; state.activeTagId = null;
+      if (accSel.value === '__UNIFIED__') {
+        state.unifiedMode = true;
+        state.page = 1; state.currentMsg = null;
+        renderLeftSidebar(); renderReader();
+        await loadMessages(false);
+        return;
+      }
+      state.unifiedMode = false;
       state.accountId = accSel.value || null;
       state.folder = 'INBOX'; state.page = 1; state.currentMsg = null; state.lastInboxUnseen = null;
       renderReader();
@@ -1986,7 +3218,7 @@
       const q = searchIn.value.trim();
       if (state.section === 'contacts') { state.contactSearch = q; renderContactsWorkspace(); }
       else if (state.section === 'calendar') { state.calSearch = q; renderCalendarWorkspace(); }
-      else if (state.section === 'mail') { state.query = q; state.page = 1; loadMessages(false); }
+      else if (state.section === 'mail') { state.specialView = null; state.query = q; state.page = 1; loadMessages(false); }
     };
     b.querySelector('.ml-search-go').onclick = triggerSearch;
     searchIn.onkeydown = (e) => { if (e.key === 'Enter') triggerSearch(); };
@@ -1996,19 +3228,20 @@
     };
 
     b.querySelectorAll('.ml-flt').forEach(btn => btn.onclick = () => {
+      state.specialView = null;
       state.filter = btn.dataset.f; state.page = 1;
       b.querySelectorAll('.ml-flt').forEach(x => x.classList.toggle('primary', x === btn));
       loadMessages(false);
     });
     b.querySelector('.ml-mark-all-read').onclick = async () => {
-      if (!state.accountId) return;
+      if (!state.accountId || state.unifiedMode) return;
       setSyncState('syncing');
       const res = await mailApi('folder_action', { account_id: state.accountId, folder: state.folder, op: 'mark_all_read' });
       if (res.ok) { await loadFolders(true); await loadMessages(true); showToast(mT('Folder marked as read!', 'Dossier marqué comme lu !'), 'ok'); }
       else { setSyncState('err', res.error); showToast(res.error || 'Error', 'err'); }
     };
     emptyFolderBtn.onclick = async () => {
-      if (!state.accountId) return;
+      if (!state.accountId || state.unifiedMode) return;
       if (!confirm(mT(`Permanently empty "${state.folder}"?`, `Vider définitivement « ${state.folder} » ?`, `¿Vaciar permanentemente «${state.folder}»?`))) return;
       setSyncState('syncing');
       const res = await mailApi('folder_action', { account_id: state.accountId, folder: state.folder, op: 'empty_folder' });
@@ -2055,11 +3288,13 @@
         if ((k === 'j' || e.key === 'ArrowDown') && state.messages.length) {
           e.preventDefault();
           const curIdx = state.currentMsg ? state.messages.findIndex(x => x.uid === state.currentMsg.uid) : -1;
-          openMessage(state.messages[Math.min(state.messages.length - 1, curIdx + 1)].uid);
+          const nextM = state.messages[Math.min(state.messages.length - 1, curIdx + 1)];
+          openMessage(nextM.uid, nextM.account_id, nextM.folder);
         } else if ((k === 'k' || e.key === 'ArrowUp') && state.messages.length) {
           e.preventDefault();
           const curIdx = state.currentMsg ? state.messages.findIndex(x => x.uid === state.currentMsg.uid) : 1;
-          openMessage(state.messages[Math.max(0, curIdx - 1)].uid);
+          const prevM = state.messages[Math.max(0, curIdx - 1)];
+          openMessage(prevM.uid, prevM.account_id, prevM.folder);
         } else if (state.currentMsg) {
           if (k === 'r') { e.preventDefault(); openComposeWindow({ mode: 'reply', msg: state.currentMsg }); }
           else if (k === 'a') { e.preventDefault(); openComposeWindow({ mode: 'replyall', msg: state.currentMsg }); }

@@ -1615,6 +1615,7 @@ function updateClock() {
 <script src="/js/solitaire-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/mines-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/office-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
+<script src="/js/mail-extras.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/mail-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/firefox-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/ai-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>

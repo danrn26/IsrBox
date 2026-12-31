@@ -1,4 +1,6 @@
-import os, re, ssl, json, hmac, hashlib, base64, socket, shutil, imaplib, smtplib, subprocess, mimetypes, pwd, grp
+import os, re, ssl, json, hmac, hashlib, base64, socket, shutil, imaplib, smtplib, subprocess, mimetypes, pwd, grp, html
+from datetime import datetime, timezone
+from urllib.parse import urlparse, parse_qs, unquote
 from email import policy
 from email.parser import BytesParser
 from email.header import decode_header, make_header
@@ -8,6 +10,7 @@ from email.utils import parsedate_to_datetime, formatdate, make_msgid
 APP_DIR = "/opt/samba-manager"
 MAIL_KEY_FILE = f"{APP_DIR}/config/mail.key"
 UPLOAD_TMP_DIR = f"{APP_DIR}/tmp"
+MAIL_QUEUE_DIR = f"{APP_DIR}/data/mail_queue"
 MAIL_TIMEOUT = 15
 
 
@@ -347,13 +350,18 @@ def _format_safe_mail_error(exc):
 def mail_list_accounts(conn, username):
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT id, label, display_name, email_address, aliases, imap_host, imap_port, imap_security, "
-            "smtp_host, smtp_port, smtp_security, login_user, signature, allow_self_signed "
+            "SELECT id, label, color, display_name, email_address, aliases, imap_host, imap_port, imap_security, "
+            "smtp_host, smtp_port, smtp_security, login_user, signature, signature_html, alias_signatures, allow_self_signed "
             "FROM mail_accounts WHERE username=%s ORDER BY id ASC",
             (username,),
         )
         rows = cur.fetchall()
     return {"accounts": rows}
+
+
+def _sanitize_hex_color(val, default="#38bdf8"):
+    s = str(val or "").strip()
+    return s if re.match(r"^#[0-9a-fA-F]{6}$", s) else default
 
 
 def mail_save_account(conn, username, payload_json):
@@ -363,6 +371,7 @@ def mail_save_account(conn, username, payload_json):
     if not email_addr or "@" not in email_addr or len(email_addr) > 250:
         raise RuntimeError("Invalid email address.")
     label = str(d.get("label") or email_addr).strip()[:120]
+    color = _sanitize_hex_color(d.get("color"), "#38bdf8")
     display_name = str(d.get("display_name") or "").strip()[:120]
     aliases = _normalize_aliases(d.get("aliases") or "")
     imap_host = _validate_host(d.get("imap_host"))
@@ -374,6 +383,12 @@ def mail_save_account(conn, username, payload_json):
     login_user = str(d.get("login_user") or email_addr).strip()[:255]
     raw_pass = str(d.get("password") or "")
     signature = str(d.get("signature") or "")[:4000]
+    signature_html = str(d.get("signature_html") or "")[:200000]
+    alias_sigs_raw = d.get("alias_signatures")
+    if isinstance(alias_sigs_raw, dict):
+        alias_signatures = json.dumps(alias_sigs_raw, ensure_ascii=False)[:60000]
+    else:
+        alias_signatures = str(alias_sigs_raw or "")[:60000]
     allow_ss = 1 if d.get("allow_self_signed") else 0
 
     if acc_id:
@@ -385,12 +400,14 @@ def mail_save_account(conn, username, payload_json):
         enc_pass = encrypt_secret(raw_pass) if raw_pass else existing["password_enc"]
         with conn.cursor() as cur:
             cur.execute(
-                "UPDATE mail_accounts SET label=%s, display_name=%s, email_address=%s, aliases=%s, "
+                "UPDATE mail_accounts SET label=%s, color=%s, display_name=%s, email_address=%s, aliases=%s, "
                 "imap_host=%s, imap_port=%s, imap_security=%s, smtp_host=%s, smtp_port=%s, "
-                "smtp_security=%s, login_user=%s, password_enc=%s, signature=%s, allow_self_signed=%s "
+                "smtp_security=%s, login_user=%s, password_enc=%s, signature=%s, signature_html=%s, "
+                "alias_signatures=%s, allow_self_signed=%s "
                 "WHERE id=%s AND username=%s",
-                (label, display_name, email_addr, aliases, imap_host, imap_port, imap_sec, smtp_host,
-                 smtp_port, smtp_sec, login_user, enc_pass, signature, allow_ss, int(acc_id), username),
+                (label, color, display_name, email_addr, aliases, imap_host, imap_port, imap_sec, smtp_host,
+                 smtp_port, smtp_sec, login_user, enc_pass, signature, signature_html, alias_signatures,
+                 allow_ss, int(acc_id), username),
             )
         new_id = int(acc_id)
     else:
@@ -399,12 +416,13 @@ def mail_save_account(conn, username, payload_json):
         enc_pass = encrypt_secret(raw_pass)
         with conn.cursor() as cur:
             cur.execute(
-                "INSERT INTO mail_accounts (username, label, display_name, email_address, aliases, "
+                "INSERT INTO mail_accounts (username, label, color, display_name, email_address, aliases, "
                 "imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, "
-                "login_user, password_enc, signature, allow_self_signed) "
-                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                (username, label, display_name, email_addr, aliases, imap_host, imap_port, imap_sec,
-                 smtp_host, smtp_port, smtp_sec, login_user, enc_pass, signature, allow_ss),
+                "login_user, password_enc, signature, signature_html, alias_signatures, allow_self_signed) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                (username, label, color, display_name, email_addr, aliases, imap_host, imap_port, imap_sec,
+                 smtp_host, smtp_port, smtp_sec, login_user, enc_pass, signature, signature_html,
+                 alias_signatures, allow_ss),
             )
             new_id = cur.lastrowid
     return {"id": new_id}
@@ -526,11 +544,50 @@ def _list_folders_on_conn(M):
     return folders
 
 
+def _get_imap_quota(M):
+    try:
+        typ, data = M.getquotaroot("INBOX")
+        if typ == "OK" and data:
+            joined = " ".join(
+                (x.decode("utf-8", errors="replace") if isinstance(x, bytes) else str(x))
+                for part in data
+                for x in (part if isinstance(part, (list, tuple)) else [part])
+                if x
+            )
+            m = re.search(r"STORAGE\s+(\d+)\s+(\d+)", joined, re.I)
+            if m:
+                used_kb = int(m.group(1))
+                limit_kb = int(m.group(2))
+                pct = round((used_kb / limit_kb) * 100, 1) if limit_kb > 0 else 0.0
+                return {"used_kb": used_kb, "limit_kb": limit_kb, "pct": min(100.0, pct)}
+    except Exception:
+        pass
+    return None
+
+
+def _get_imap_delimiter(M):
+    try:
+        typ, data = M.list("", "")
+        if typ == "OK" and data:
+            for item in data:
+                line = item.decode("utf-8", errors="replace") if isinstance(item, bytes) else str(item)
+                m = re.match(r'^\([^)]*\)\s+"([^"]+)"', line)
+                if m:
+                    return m.group(1)
+    except Exception:
+        pass
+    return "/"
+
+
 def mail_list_folders(conn, username, account_id):
     acc = _get_account_row(conn, username, account_id, with_password=True)
     M = _connect_imap(acc)
     try:
-        return {"folders": _list_folders_on_conn(M)}
+        return {
+            "folders": _list_folders_on_conn(M),
+            "quota": _get_imap_quota(M),
+            "delimiter": _get_imap_delimiter(M),
+        }
     finally:
         try:
             M.logout()
@@ -538,22 +595,90 @@ def mail_list_folders(conn, username, account_id):
             pass
 
 
-def mail_create_folder(conn, username, account_id, folder_name):
+def mail_create_folder(conn, username, account_id, folder_name, parent_folder=""):
     clean = re.sub(r"[\r\n\x00]", "", str(folder_name or "")).strip()
     if not clean or len(clean) > 120:
         raise RuntimeError("Invalid folder name.")
+    parent_clean = re.sub(r"[\r\n\x00]", "", str(parent_folder or "")).strip()
     acc = _get_account_row(conn, username, account_id, with_password=True)
     M = _connect_imap(acc)
     try:
-        enc_name = _encode_imap_utf7(clean)
-        typ, data = M.create(_quote_imap_box(enc_name))
+        delim = _get_imap_delimiter(M)
+        if parent_clean:
+            full_name = f"{parent_clean}{delim}{_encode_imap_utf7(clean)}"
+        else:
+            full_name = _encode_imap_utf7(clean)
+        typ, data = M.create(_quote_imap_box(full_name))
         if typ != "OK":
             raise RuntimeError(f"Cannot create folder: {data}")
         try:
-            M.subscribe(_quote_imap_box(enc_name))
+            M.subscribe(_quote_imap_box(full_name))
         except Exception:
             pass
-        return {"ok": True, "folders": _list_folders_on_conn(M)}
+        return {"ok": True, "folders": _list_folders_on_conn(M), "quota": _get_imap_quota(M)}
+    finally:
+        try:
+            M.logout()
+        except Exception:
+            pass
+
+
+def mail_rename_folder(conn, username, account_id, old_folder, new_folder):
+    old_clean = re.sub(r"[\r\n\x00]", "", str(old_folder or "")).strip()
+    new_clean = re.sub(r"[\r\n\x00]", "", str(new_folder or "")).strip()
+    if not old_clean or not new_clean or len(new_clean) > 120:
+        raise RuntimeError("Invalid folder name.")
+    if old_clean.lower() == "inbox":
+        raise RuntimeError("Cannot rename INBOX.")
+    acc = _get_account_row(conn, username, account_id, with_password=True)
+    M = _connect_imap(acc)
+    try:
+        enc_new = _encode_imap_utf7(new_clean)
+        typ, data = M.rename(_quote_imap_box(old_clean), _quote_imap_box(enc_new))
+        if typ != "OK":
+            raise RuntimeError(f"Cannot rename folder: {data}")
+        try:
+            M.unsubscribe(_quote_imap_box(old_clean))
+            M.subscribe(_quote_imap_box(enc_new))
+        except Exception:
+            pass
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE mail_msg_tags SET folder=%s WHERE username=%s AND account_id=%s AND folder=%s",
+                (enc_new, username, int(account_id), old_clean),
+            )
+            cur.execute(
+                "UPDATE mail_snoozes SET folder=%s WHERE username=%s AND account_id=%s AND folder=%s",
+                (enc_new, username, int(account_id), old_clean),
+            )
+        return {"ok": True, "folders": _list_folders_on_conn(M), "quota": _get_imap_quota(M)}
+    finally:
+        try:
+            M.logout()
+        except Exception:
+            pass
+
+
+def mail_delete_folder(conn, username, account_id, folder):
+    clean = re.sub(r"[\r\n\x00]", "", str(folder or "")).strip()
+    if not clean or clean.lower() == "inbox":
+        raise RuntimeError("Cannot delete INBOX.")
+    acc = _get_account_row(conn, username, account_id, with_password=True)
+    M = _connect_imap(acc)
+    try:
+        try:
+            M.unsubscribe(_quote_imap_box(clean))
+        except Exception:
+            pass
+        typ, data = M.delete(_quote_imap_box(clean))
+        if typ != "OK":
+            raise RuntimeError(f"Cannot delete folder: {data}")
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM mail_msg_tags WHERE username=%s AND account_id=%s AND folder=%s",
+                (username, int(account_id), clean),
+            )
+        return {"ok": True, "folders": _list_folders_on_conn(M), "quota": _get_imap_quota(M)}
     finally:
         try:
             M.logout()
@@ -571,38 +696,254 @@ def _parse_date_iso(date_hdr):
         return str(date_hdr)[:24]
 
 
-def mail_list_messages(conn, username, account_id, folder="INBOX", page=1, limit=30, query="", filter_mode="all"):
+_IMAP_MONTHS = ("", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _iso_to_imap_date(iso_str):
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", str(iso_str or "").strip())
+    if not m:
+        return ""
+    yr, mo, dy = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    if not (1 <= mo <= 12 and 1 <= dy <= 31):
+        return ""
+    return f"{dy:02d}-{_IMAP_MONTHS[mo]}-{yr}"
+
+
+def _normalize_thread_key(subject, msg_id="", in_reply_to="", references=""):
+    refs = re.findall(r"<[^>]+>", str(references or ""))
+    if refs:
+        return refs[0].lower()
+    irt = re.findall(r"<[^>]+>", str(in_reply_to or ""))
+    if irt:
+        return irt[0].lower()
+    norm_subj = re.sub(r"^(?:\s*(?:re|fwd|fw|tr|aw|sv|r)\s*:\s*)+", "", str(subject or "").strip(), flags=re.I).strip().lower()
+    if norm_subj and norm_subj != "(sans objet)":
+        return "subj:" + norm_subj[:140]
+    mid = re.findall(r"<[^>]+>", str(msg_id or ""))
+    return mid[0].lower() if mid else ("subj:" + norm_subj[:140])
+
+
+def _load_msg_meta_maps(conn, username, account_ids=None):
+    tags_map = {}
+    snooze_map = {}
+    with conn.cursor() as cur:
+        if account_ids:
+            placeholders = ",".join(["%s"] * len(account_ids))
+            cur.execute(
+                f"SELECT mt.account_id, mt.folder, mt.uid, t.id AS tag_id, t.name, t.color "
+                f"FROM mail_msg_tags mt JOIN mail_tags t ON t.id = mt.tag_id "
+                f"WHERE mt.username=%s AND mt.account_id IN ({placeholders})",
+                [username] + [int(x) for x in account_ids],
+            )
+        else:
+            cur.execute(
+                "SELECT mt.account_id, mt.folder, mt.uid, t.id AS tag_id, t.name, t.color "
+                "FROM mail_msg_tags mt JOIN mail_tags t ON t.id = mt.tag_id WHERE mt.username=%s",
+                (username,),
+            )
+        for r in cur.fetchall():
+            k = (int(r["account_id"]), str(r["folder"]), str(r["uid"]))
+            tags_map.setdefault(k, []).append({"id": int(r["tag_id"]), "name": r["name"], "color": r["color"]})
+
+        cur.execute(
+            "SELECT id, account_id, folder, uid, remind_at, status FROM mail_snoozes "
+            "WHERE username=%s AND status IN ('pending','due')",
+            (username,),
+        )
+        for r in cur.fetchall():
+            k = (int(r["account_id"]), str(r["folder"]), str(r["uid"]))
+            ra = r["remind_at"]
+            snooze_map[k] = {
+                "id": int(r["id"]),
+                "remind_at": ra.strftime("%Y-%m-%d %H:%M") if hasattr(ra, "strftime") else str(ra)[:16],
+                "status": r["status"],
+            }
+    return tags_map, snooze_map
+
+
+def _build_imap_search_criteria(query="", filter_mode="all", adv=None):
+    adv = adv or {}
+    criteria = []
+    if filter_mode == "unread":
+        criteria.append("UNSEEN")
+    elif filter_mode == "starred":
+        criteria.append("FLAGGED")
+    elif filter_mode == "attachments" or adv.get("has_att"):
+        criteria.append('HEADER Content-Type "multipart/mixed"')
+
+    def _clean_term(v):
+        return re.sub(r'[\\"\r\n\x00]', "", str(v or "").strip())[:120]
+
+    q_from = _clean_term(adv.get("from"))
+    q_to = _clean_term(adv.get("to"))
+    q_subj = _clean_term(adv.get("subject"))
+    q_since = _iso_to_imap_date(adv.get("since"))
+    q_before = _iso_to_imap_date(adv.get("before"))
+
+    if q_from:
+        criteria.append(f'FROM "{q_from}"')
+    if q_to:
+        criteria.append(f'TO "{q_to}"')
+    if q_subj:
+        criteria.append(f'SUBJECT "{q_subj}"')
+    if q_since:
+        criteria.append(f"SINCE {q_since}")
+    if q_before:
+        criteria.append(f"BEFORE {q_before}")
+
+    safe_q = _clean_term(query)
+    if safe_q:
+        try:
+            safe_q.encode("ascii")
+            criteria.append(f'OR OR SUBJECT "{safe_q}" FROM "{safe_q}" TEXT "{safe_q}"')
+        except UnicodeEncodeError:
+            criteria.append(f'TEXT "{safe_q}"')
+    if not criteria:
+        criteria = ["ALL"]
+    return " ".join(criteria)
+
+
+def _fetch_headers_for_uids(M, slice_uids, acc, folder_name, tags_map, snooze_map):
+    messages = []
+    if not slice_uids:
+        return messages
+    uid_seq = ",".join(u.decode("ascii") if isinstance(u, bytes) else str(u) for u in slice_uids)
+    ftyp, fdata = M.uid(
+        "FETCH",
+        uid_seq,
+        "(UID FLAGS RFC822.SIZE BODY.PEEK[HEADER.FIELDS (SUBJECT FROM TO DATE CONTENT-TYPE X-PRIORITY IMPORTANCE MESSAGE-ID IN-REPLY-TO REFERENCES)])",
+    )
+    if ftyp == "OK" and fdata:
+        for item in fdata:
+            if not isinstance(item, tuple) or len(item) < 2:
+                continue
+            meta_line = item[0].decode("utf-8", errors="replace")
+            raw_hdrs = item[1]
+            m_uid = re.search(r"UID\s+(\d+)", meta_line, re.I)
+            if not m_uid:
+                continue
+            uid_str = m_uid.group(1)
+            m_sz = re.search(r"RFC822\.SIZE\s+(\d+)", meta_line, re.I)
+            size_b = int(m_sz.group(1)) if m_sz else 0
+            m_fl = re.search(r"FLAGS\s+\(([^)]*)\)", meta_line, re.I)
+            fl_low = (m_fl.group(1) if m_fl else "").lower()
+
+            msg = BytesParser(policy=policy.default).parsebytes(raw_hdrs)
+            ctype = str(msg.get("Content-Type") or "").lower()
+            xprio = str(msg.get("X-Priority") or "").strip()
+            imp = str(msg.get("Importance") or "").strip().lower()
+            high_prio = xprio.startswith(("1", "2")) or imp == "high"
+            subj = _decode_mime_header(msg.get("Subject")) or "(Sans objet)"
+            mid = str(msg.get("Message-ID") or "").strip()
+            irt = str(msg.get("In-Reply-To") or "").strip()
+            refs = str(msg.get("References") or "").strip()
+            key = (int(acc["id"]), str(folder_name), uid_str)
+            messages.append({
+                "uid": uid_str,
+                "account_id": int(acc["id"]),
+                "account_label": acc.get("label") or acc.get("email_address") or "",
+                "account_color": acc.get("color") or "#38bdf8",
+                "folder": folder_name,
+                "subject": subj,
+                "from": _decode_mime_header(msg.get("From")),
+                "to": _decode_mime_header(msg.get("To")),
+                "date": _parse_date_iso(msg.get("Date")),
+                "size": size_b,
+                "seen": "\\seen" in fl_low,
+                "starred": "\\flagged" in fl_low,
+                "answered": "\\answered" in fl_low,
+                "high_priority": high_prio,
+                "has_attachments": "multipart/mixed" in ctype or "multipart/related" in ctype,
+                "message_id": mid,
+                "in_reply_to": irt,
+                "thread_key": _normalize_thread_key(subj, mid, irt, refs),
+                "tags": tags_map.get(key, []),
+                "snooze": snooze_map.get(key),
+            })
+        order_map = {
+            (u.decode("ascii") if isinstance(u, bytes) else str(u)): idx
+            for idx, u in enumerate(slice_uids)
+        }
+        messages.sort(key=lambda m: order_map.get(m["uid"], 999999))
+    return messages
+
+
+def mail_list_messages(conn, username, account_id, folder="INBOX", page=1, limit=30, query="", filter_mode="all", adv_json=""):
     acc = _get_account_row(conn, username, account_id, with_password=True)
     page = max(1, int(page or 1))
     limit = max(5, min(80, int(limit or 30)))
     folder = str(folder or "INBOX")
     query = str(query or "").strip()
     filter_mode = str(filter_mode or "all").lower()
+    try:
+        adv = json.loads(adv_json) if adv_json else {}
+        if not isinstance(adv, dict):
+            adv = {}
+    except Exception:
+        adv = {}
+
+    tags_map, snooze_map = _load_msg_meta_maps(conn, username, [acc["id"]])
+    tag_filter_id = int(adv.get("tag_id") or 0) if str(adv.get("tag_id") or "").isdigit() else 0
+    all_folders = bool(adv.get("all_folders"))
 
     M = _connect_imap(acc)
     try:
+        search_str = _build_imap_search_criteria(query, filter_mode, adv)
+
+        # Tag-filtered view (can span folders cleanly)
+        if tag_filter_id > 0:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT folder, uid FROM mail_msg_tags WHERE username=%s AND account_id=%s AND tag_id=%s ORDER BY created_at DESC LIMIT 200",
+                    (username, int(acc["id"]), tag_filter_id),
+                )
+                tagged_rows = cur.fetchall()
+            by_folder = {}
+            for r in tagged_rows:
+                by_folder.setdefault(r["folder"], []).append(str(r["uid"]))
+            all_msgs = []
+            for f_name, f_uids in by_folder.items():
+                try:
+                    typ, _ = M.select(_quote_imap_box(f_name), readonly=True)
+                    if typ != "OK":
+                        continue
+                    all_msgs.extend(_fetch_headers_for_uids(M, f_uids[:80], acc, f_name, tags_map, snooze_map))
+                except Exception:
+                    continue
+            all_msgs.sort(key=lambda x: x.get("date") or "", reverse=True)
+            total = len(all_msgs)
+            start = (page - 1) * limit
+            return {"folder": folder, "page": page, "limit": limit, "total": total, "messages": all_msgs[start:start + limit]}
+
+        # Multi-folder search
+        if all_folders:
+            folders = _list_folders_on_conn(M)
+            all_msgs = []
+            for f in folders[:15]:
+                if f["role"] in ("trash", "junk") and not query:
+                    continue
+                try:
+                    typ, _ = M.select(_quote_imap_box(f["name"]), readonly=True)
+                    if typ != "OK":
+                        continue
+                    styp, sdata = M.uid("SEARCH", None, search_str)
+                    uids = sdata[0].split() if (styp == "OK" and sdata and sdata[0]) else []
+                    if not uids:
+                        continue
+                    uids.reverse()
+                    all_msgs.extend(_fetch_headers_for_uids(M, uids[:25], acc, f["name"], tags_map, snooze_map))
+                except Exception:
+                    continue
+            all_msgs.sort(key=lambda x: x.get("date") or "", reverse=True)
+            total = len(all_msgs)
+            start = (page - 1) * limit
+            return {"folder": "__ALL__", "page": page, "limit": limit, "total": total, "messages": all_msgs[start:start + limit]}
+
+        # Single folder search/list
         typ, _ = M.select(_quote_imap_box(folder), readonly=True)
         if typ != "OK":
             raise RuntimeError(f"Cannot open folder: {folder}")
 
-        criteria = []
-        if filter_mode == "unread":
-            criteria.append("UNSEEN")
-        elif filter_mode == "starred":
-            criteria.append("FLAGGED")
-        elif filter_mode == "attachments":
-            criteria.append('HEADER Content-Type "multipart/mixed"')
-        if query:
-            safe_q = query.replace("\\", "").replace('"', "").replace("\r", "").replace("\n", "").replace("\x00", "")[:120]
-            try:
-                safe_q.encode("ascii")
-                criteria.append(f'OR OR SUBJECT "{safe_q}" FROM "{safe_q}" TEXT "{safe_q}"')
-            except UnicodeEncodeError:
-                criteria.append(f'TEXT "{safe_q}"')
-        if not criteria:
-            criteria = ["ALL"]
-
-        search_str = " ".join(criteria)
         try:
             styp, sdata = M.uid("SEARCH", None, search_str)
         except Exception:
@@ -613,52 +954,7 @@ def mail_list_messages(conn, username, account_id, folder="INBOX", page=1, limit
         total = len(uids)
         start = (page - 1) * limit
         slice_uids = uids[start:start + limit]
-
-        messages = []
-        if slice_uids:
-            uid_seq = b",".join(slice_uids).decode("ascii")
-            ftyp, fdata = M.uid(
-                "FETCH",
-                uid_seq,
-                "(UID FLAGS RFC822.SIZE BODY.PEEK[HEADER.FIELDS (SUBJECT FROM TO DATE CONTENT-TYPE X-PRIORITY IMPORTANCE)])",
-            )
-            if ftyp == "OK" and fdata:
-                for item in fdata:
-                    if not isinstance(item, tuple) or len(item) < 2:
-                        continue
-                    meta_line = item[0].decode("utf-8", errors="replace")
-                    raw_hdrs = item[1]
-                    m_uid = re.search(r"UID\s+(\d+)", meta_line, re.I)
-                    if not m_uid:
-                        continue
-                    uid_str = m_uid.group(1)
-                    m_sz = re.search(r"RFC822\.SIZE\s+(\d+)", meta_line, re.I)
-                    size_b = int(m_sz.group(1)) if m_sz else 0
-                    m_fl = re.search(r"FLAGS\s+\(([^)]*)\)", meta_line, re.I)
-                    fl_txt = m_fl.group(1) if m_fl else ""
-                    fl_low = fl_txt.lower()
-
-                    msg = BytesParser(policy=policy.default).parsebytes(raw_hdrs)
-                    ctype = str(msg.get("Content-Type") or "").lower()
-                    xprio = str(msg.get("X-Priority") or "").strip()
-                    imp = str(msg.get("Importance") or "").strip().lower()
-                    high_prio = xprio.startswith(("1", "2")) or imp == "high"
-                    messages.append({
-                        "uid": uid_str,
-                        "subject": _decode_mime_header(msg.get("Subject")) or "(Sans objet)",
-                        "from": _decode_mime_header(msg.get("From")),
-                        "to": _decode_mime_header(msg.get("To")),
-                        "date": _parse_date_iso(msg.get("Date")),
-                        "size": size_b,
-                        "seen": "\\seen" in fl_low,
-                        "starred": "\\flagged" in fl_low,
-                        "answered": "\\answered" in fl_low,
-                        "high_priority": high_prio,
-                        "has_attachments": "multipart/mixed" in ctype or "multipart/related" in ctype,
-                    })
-                # Keep newest-first order matching slice_uids
-                order_map = {u.decode("ascii"): idx for idx, u in enumerate(slice_uids)}
-                messages.sort(key=lambda m: order_map.get(m["uid"], 999999))
+        messages = _fetch_headers_for_uids(M, slice_uids, acc, folder, tags_map, snooze_map)
 
         return {
             "folder": folder,
@@ -674,10 +970,163 @@ def mail_list_messages(conn, username, account_id, folder="INBOX", page=1, limit
             pass
 
 
+def mail_list_unified(conn, username, page=1, limit=30, query="", filter_mode="all", adv_json=""):
+    page = max(1, int(page or 1))
+    limit = max(5, min(80, int(limit or 30)))
+    try:
+        adv = json.loads(adv_json) if adv_json else {}
+        if not isinstance(adv, dict):
+            adv = {}
+    except Exception:
+        adv = {}
+    with conn.cursor() as cur:
+        cur.execute("SELECT * FROM mail_accounts WHERE username=%s ORDER BY id ASC", (username,))
+        accs = cur.fetchall()
+    if not accs:
+        return {"folder": "INBOX", "page": page, "limit": limit, "total": 0, "messages": [], "errors": []}
+
+    tags_map, snooze_map = _load_msg_meta_maps(conn, username, [a["id"] for a in accs])
+    search_str = _build_imap_search_criteria(query, filter_mode, adv)
+    per_acc_cap = max(25, limit)
+    merged = []
+    errors = []
+    for acc in accs:
+        M = None
+        try:
+            acc["password"] = decrypt_secret(acc["password_enc"])
+            M = _connect_imap(acc)
+            typ, _ = M.select(_quote_imap_box("INBOX"), readonly=True)
+            if typ != "OK":
+                continue
+            try:
+                styp, sdata = M.uid("SEARCH", None, search_str)
+            except Exception:
+                styp, sdata = M.uid("SEARCH", None, "ALL")
+            uids = sdata[0].split() if (styp == "OK" and sdata and sdata[0]) else []
+            uids.reverse()
+            slice_uids = uids[:per_acc_cap]
+            merged.extend(_fetch_headers_for_uids(M, slice_uids, acc, "INBOX", tags_map, snooze_map))
+        except Exception as e:
+            errors.append({"account_id": int(acc["id"]), "label": acc.get("label") or acc.get("email_address"), "error": _format_safe_mail_error(e)})
+        finally:
+            if M:
+                try:
+                    M.logout()
+                except Exception:
+                    pass
+    merged.sort(key=lambda m: m.get("date") or "", reverse=True)
+    total = len(merged)
+    start = (page - 1) * limit
+    return {
+        "folder": "INBOX",
+        "unified": True,
+        "page": page,
+        "limit": limit,
+        "total": total,
+        "messages": merged[start:start + limit],
+        "errors": errors,
+    }
+
+
+def _extract_email_domain(addr):
+    m = re.search(r"[\w.+-]+@([\w.-]+\.[a-zA-Z]{2,})", str(addr or ""))
+    return m.group(1).lower() if m else ""
+
+
+def _analyze_mail_security(msg, body_html=""):
+    auth_hdr = " ".join(str(x) for x in (msg.get_all("Authentication-Results") or []))
+    spf_hdr = " ".join(str(x) for x in (msg.get_all("Received-SPF") or []))
+    has_dkim_sig = bool(msg.get("DKIM-Signature"))
+    auth_low = auth_hdr.lower()
+
+    def _pick(proto):
+        m = re.search(rf"\b{proto}\s*=\s*(pass|fail|softfail|neutral|none|temperror|permerror)", auth_low)
+        return m.group(1) if m else ""
+
+    spf = _pick("spf")
+    if not spf and spf_hdr:
+        m = re.match(r"^\s*(pass|fail|softfail|neutral|none)", spf_hdr.lower())
+        if m:
+            spf = m.group(1)
+    dkim = _pick("dkim") or ("present" if has_dkim_sig else "")
+    dmarc = _pick("dmarc")
+
+    warnings = []
+    if spf in ("fail", "softfail"):
+        warnings.append(f"SPF {spf}")
+    if dkim == "fail":
+        warnings.append("DKIM fail")
+    if dmarc == "fail":
+        warnings.append("DMARC fail")
+
+    from_hdr = _decode_mime_header(msg.get("From"))
+    ret_path = _decode_mime_header(msg.get("Return-Path"))
+    reply_to = _decode_mime_header(msg.get("Reply-To"))
+    from_dom = _extract_email_domain(from_hdr)
+    reply_dom = _extract_email_domain(reply_to)
+    if from_dom and reply_dom and from_dom != reply_dom and not reply_dom.endswith("." + from_dom):
+        warnings.append(f"Reply-To différent ({reply_dom} ≠ {from_dom})")
+
+    # Detect display-name spoofing (an email address inside From display name that doesn't match actual address)
+    m_spoof = re.search(r"([\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}).*<([\w.+-]+@[\w.-]+\.[a-zA-Z]{2,})>", from_hdr)
+    if m_spoof and m_spoof.group(1).lower() != m_spoof.group(2).lower():
+        warnings.append("Usurpation potentielle du nom d'expéditeur")
+
+    # Detect deceptive links where visible text is a URL pointing to another domain
+    if body_html:
+        for href, text in re.findall(r'<a[^>]+href=["\'](https?://[^"\']+)["\'][^>]*>(.*?)</a>', body_html, flags=re.I | re.S)[:40]:
+            clean_txt = re.sub(r"<[^>]+>", "", text).strip()
+            if re.match(r"^https?://", clean_txt, re.I):
+                try:
+                    h_dom = (urlparse(href).hostname or "").lower()
+                    t_dom = (urlparse(clean_txt).hostname or "").lower()
+                    if h_dom and t_dom and h_dom != t_dom and not h_dom.endswith("." + t_dom):
+                        warnings.append(f"Lien trompeur détecté ({t_dom} → {h_dom})")
+                        break
+                except Exception:
+                    pass
+
+    if dmarc == "fail" or spf == "fail" or dkim == "fail" or any("Usurpation" in w or "trompeur" in w for w in warnings):
+        level = "danger"
+    elif warnings:
+        level = "warn"
+    elif spf == "pass" and (dkim == "pass" or dmarc == "pass"):
+        level = "ok"
+    elif spf == "pass" or dkim == "pass" or dmarc == "pass":
+        level = "ok"
+    else:
+        level = "unknown"
+
+    return {
+        "level": level,
+        "spf": spf or "n/a",
+        "dkim": dkim or "n/a",
+        "dmarc": dmarc or "n/a",
+        "return_path": ret_path,
+        "warnings": warnings,
+    }
+
+
+def _parse_list_unsubscribe(msg):
+    raw = str(msg.get("List-Unsubscribe") or "").strip()
+    if not raw:
+        return None
+    urls = re.findall(r"<(https?://[^>]+)>", raw, flags=re.I)
+    mailtos = re.findall(r"<(mailto:[^>]+)>", raw, flags=re.I)
+    if not urls and not mailtos:
+        return None
+    return {
+        "http_url": urls[0] if urls else "",
+        "mailto": mailtos[0] if mailtos else "",
+        "one_click": bool(msg.get("List-Unsubscribe-Post")),
+    }
+
+
 def _extract_message_parts(msg):
     html_parts = []
     text_parts = []
     attachments = []
+    ics_texts = []
     cid_map = {}
 
     if msg.is_multipart():
@@ -697,6 +1146,10 @@ def _extract_message_parts(msg):
 
             if cid and ctype.startswith("image/") and len(payload) <= 6 * 1024 * 1024:
                 cid_map[cid] = f"data:{ctype};base64," + base64.b64encode(payload).decode("ascii")
+
+            if (ctype in ("text/calendar", "application/ics") or (fname and fname.lower().endswith(".ics"))) and len(payload) <= 131072:
+                charset = part.get_content_charset() or "utf-8"
+                ics_texts.append(payload.decode(charset, errors="replace"))
 
             if disp == "attachment" or (fname and ctype not in ("text/plain", "text/html")):
                 attachments.append({
@@ -719,6 +1172,8 @@ def _extract_message_parts(msg):
         decoded = payload.decode(charset, errors="replace")
         if ctype == "text/html":
             html_parts.append(decoded)
+        elif ctype in ("text/calendar", "application/ics"):
+            ics_texts.append(decoded)
         else:
             text_parts.append(decoded)
 
@@ -726,7 +1181,7 @@ def _extract_message_parts(msg):
     for cid, data_uri in cid_map.items():
         body_html = re.sub(r"cid:" + re.escape(cid), data_uri, body_html, flags=re.I)
 
-    return body_html, "\n".join(text_parts), attachments
+    return body_html, "\n".join(text_parts), attachments, ics_texts
 
 
 def mail_read_message(conn, username, account_id, folder, uid):
@@ -753,10 +1208,15 @@ def mail_read_message(conn, username, account_id, folder, uid):
             pass
 
         msg = BytesParser(policy=policy.default).parsebytes(raw_bytes)
-        body_html, body_text, attachments = _extract_message_parts(msg)
+        body_html, body_text, attachments, ics_texts = _extract_message_parts(msg)
+        tags_map, snooze_map = _load_msg_meta_maps(conn, username, [acc["id"]])
+        key = (int(acc["id"]), str(folder), str(uid))
 
         return {
             "uid": str(uid),
+            "account_id": int(acc["id"]),
+            "account_label": acc.get("label") or acc.get("email_address") or "",
+            "account_color": acc.get("color") or "#38bdf8",
             "folder": folder,
             "subject": _decode_mime_header(msg.get("Subject")) or "(Sans objet)",
             "from": _decode_mime_header(msg.get("From")),
@@ -764,12 +1224,19 @@ def mail_read_message(conn, username, account_id, folder, uid):
             "cc": _decode_mime_header(msg.get("Cc")),
             "reply_to": _decode_mime_header(msg.get("Reply-To")),
             "message_id": str(msg.get("Message-ID") or "").strip(),
+            "in_reply_to": str(msg.get("In-Reply-To") or "").strip(),
+            "references": str(msg.get("References") or "").strip(),
             "date": _parse_date_iso(msg.get("Date")),
             "starred": "\\flagged" in fl_low,
             "seen": True,
             "body_html": body_html,
             "body_text": body_text,
             "attachments": attachments,
+            "ics_texts": ics_texts,
+            "auth_security": _analyze_mail_security(msg, body_html),
+            "unsubscribe": _parse_list_unsubscribe(msg),
+            "tags": tags_map.get(key, []),
+            "snooze": snooze_map.get(key),
         }
     finally:
         try:
@@ -965,6 +1432,8 @@ def mail_send_or_draft(conn, username, account_id, payload_json, staged_files_js
     elif prio == "low":
         msg["X-Priority"] = "5 (Lowest)"
         msg["Importance"] = "Low"
+    if d.get("read_receipt"):
+        msg["Disposition-Notification-To"] = send_from_email
 
     plain_body = body_text or _strip_html(body_html)
     msg.set_content(plain_body or "")
@@ -974,15 +1443,17 @@ def mail_send_or_draft(conn, username, account_id, payload_json, staged_files_js
     MAX_TOTAL_ATTACH_BYTES = 25 * 1024 * 1024
     total_attach_bytes = 0
     tmp_base_real = os.path.realpath(UPLOAD_TMP_DIR)
+    queue_base_real = os.path.realpath(MAIL_QUEUE_DIR)
 
-    # Attach uploaded PC files (strictly bounded to UPLOAD_TMP_DIR)
+    # Attach uploaded PC files (strictly bounded to UPLOAD_TMP_DIR or MAIL_QUEUE_DIR)
     for st in (staged_list or [])[:20]:
         sp = st.get("path") or ""
         fn = os.path.basename(st.get("name") or "file.bin")
         if not sp:
             continue
         real_sp = os.path.realpath(sp)
-        if not real_sp.startswith(tmp_base_real + os.sep) or not os.path.isfile(real_sp):
+        allowed_dir = real_sp.startswith(tmp_base_real + os.sep) or real_sp.startswith(queue_base_real + os.sep)
+        if not allowed_dir or not os.path.isfile(real_sp):
             raise RuntimeError("Invalid staged attachment path.")
         fsize = os.path.getsize(real_sp)
         total_attach_bytes += fsize
@@ -1014,18 +1485,54 @@ def mail_send_or_draft(conn, username, account_id, payload_json, staged_files_js
         with open(real_f, "rb") as af:
             msg.add_attachment(af.read(), maintype=maintype, subtype=subtype, filename=fname)
 
+    replace_draft_uid = str(d.get("replace_draft_uid") or "").strip()
+    replace_draft_folder = str(d.get("replace_draft_folder") or "").strip()
+
     raw_msg = msg.as_bytes()
     if is_draft:
+        new_draft_uid = ""
         M = _connect_imap(acc)
         try:
-            drafts_box = _find_folder_by_role(M, "drafts") or "Drafts"
-            M.append(_quote_imap_box(drafts_box), "(\\Draft \\Seen)", None, raw_msg)
+            drafts_box = replace_draft_folder or _find_folder_by_role(M, "drafts") or "Drafts"
+            atyp, adata = M.append(_quote_imap_box(drafts_box), "(\\Draft \\Seen)", None, raw_msg)
+            # Parse APPENDUID if server supports UIDPLUS
+            if atyp == "OK" and adata:
+                joined = " ".join(x.decode("utf-8", errors="replace") if isinstance(x, bytes) else str(x) for x in adata if x)
+                m_au = re.search(r"APPENDUID\s+\d+\s+(\d+)", joined, re.I)
+                if m_au:
+                    new_draft_uid = m_au.group(1)
+            # Remove old draft if replacing
+            if re.match(r"^\d+$", replace_draft_uid):
+                try:
+                    styp, _ = M.select(_quote_imap_box(drafts_box), readonly=False)
+                    if styp == "OK":
+                        M.uid("STORE", replace_draft_uid, "+FLAGS.SILENT", "(\\Deleted)")
+                        M.expunge()
+                        if not new_draft_uid:
+                            s2, sd2 = M.uid("SEARCH", None, "ALL")
+                            if s2 == "OK" and sd2 and sd2[0]:
+                                uids = sd2[0].split()
+                                if uids:
+                                    new_draft_uid = uids[-1].decode("ascii")
+                except Exception:
+                    pass
+            elif not new_draft_uid:
+                try:
+                    styp, _ = M.select(_quote_imap_box(drafts_box), readonly=True)
+                    if styp == "OK":
+                        s2, sd2 = M.uid("SEARCH", None, "ALL")
+                        if s2 == "OK" and sd2 and sd2[0]:
+                            uids = sd2[0].split()
+                            if uids:
+                                new_draft_uid = uids[-1].decode("ascii")
+                except Exception:
+                    pass
         finally:
             try:
                 M.logout()
             except Exception:
                 pass
-        return {"ok": True, "draft": True}
+        return {"ok": True, "draft": True, "draft_uid": new_draft_uid, "draft_folder": drafts_box}
 
     # Build recipient list including BCC without leaking BCC header
     rcpts = []
@@ -1046,13 +1553,18 @@ def mail_send_or_draft(conn, username, account_id, payload_json, staged_files_js
         except Exception:
             pass
 
-    # Best-effort copy to IMAP Sent folder
+    # Best-effort copy to IMAP Sent folder & delete superseded draft
     try:
         M = _connect_imap(acc)
         try:
             sent_box = _find_folder_by_role(M, "sent")
             if sent_box:
                 M.append(_quote_imap_box(sent_box), "(\\Seen)", None, raw_msg)
+            if re.match(r"^\d+$", replace_draft_uid):
+                dbox = replace_draft_folder or _find_folder_by_role(M, "drafts") or "Drafts"
+                if M.select(_quote_imap_box(dbox), readonly=False)[0] == "OK":
+                    M.uid("STORE", replace_draft_uid, "+FLAGS.SILENT", "(\\Deleted)")
+                    M.expunge()
         finally:
             M.logout()
     except Exception:
@@ -1419,4 +1931,767 @@ def mail_delete_event(conn, username, event_id):
     with conn.cursor() as cur:
         cur.execute("DELETE FROM mail_events WHERE id=%s AND username=%s", (int(event_id), username))
     return {"ok": True}
+
+
+# ==================== TEMPLATES ====================
+
+def mail_list_templates(conn, username):
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT id, name, subject, body_html, updated_at FROM mail_templates WHERE username=%s ORDER BY name ASC",
+            (username,),
+        )
+        rows = cur.fetchall()
+    for r in rows:
+        if hasattr(r.get("updated_at"), "strftime"):
+            r["updated_at"] = r["updated_at"].strftime("%Y-%m-%d %H:%M")
+    return {"templates": rows}
+
+
+def mail_save_template(conn, username, payload_json):
+    d = json.loads(payload_json or "{}")
+    tid = d.get("id")
+    name = str(d.get("name") or "").strip()[:120]
+    if not name:
+        raise RuntimeError("Template name is required.")
+    subj = str(d.get("subject") or "").strip()[:255]
+    body_html = str(d.get("body_html") or "")[:300000]
+    with conn.cursor() as cur:
+        if tid:
+            cur.execute(
+                "UPDATE mail_templates SET name=%s, subject=%s, body_html=%s WHERE id=%s AND username=%s",
+                (name, subj, body_html, int(tid), username),
+            )
+            new_id = int(tid)
+        else:
+            cur.execute(
+                "INSERT INTO mail_templates (username, name, subject, body_html) VALUES (%s,%s,%s,%s)",
+                (username, name, subj, body_html),
+            )
+            new_id = cur.lastrowid
+    return {"id": new_id}
+
+
+def mail_delete_template(conn, username, template_id):
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM mail_templates WHERE id=%s AND username=%s", (int(template_id), username))
+    return {"ok": True}
+
+
+# ==================== TAGS / LABELS ====================
+
+def mail_list_tags(conn, username):
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT t.id, t.name, t.color, COUNT(m.uid) AS msg_count "
+            "FROM mail_tags t LEFT JOIN mail_msg_tags m ON m.tag_id = t.id AND m.username = t.username "
+            "WHERE t.username=%s GROUP BY t.id ORDER BY t.name ASC",
+            (username,),
+        )
+        rows = cur.fetchall()
+    return {"tags": rows}
+
+
+def mail_save_tag(conn, username, payload_json):
+    d = json.loads(payload_json or "{}")
+    tid = d.get("id")
+    name = str(d.get("name") or "").strip()[:64]
+    if not name:
+        raise RuntimeError("Tag name is required.")
+    color = _sanitize_hex_color(d.get("color"), "#38bdf8")
+    with conn.cursor() as cur:
+        if tid:
+            cur.execute(
+                "UPDATE mail_tags SET name=%s, color=%s WHERE id=%s AND username=%s",
+                (name, color, int(tid), username),
+            )
+            new_id = int(tid)
+        else:
+            cur.execute(
+                "INSERT INTO mail_tags (username, name, color) VALUES (%s,%s,%s) "
+                "ON DUPLICATE KEY UPDATE color=VALUES(color)",
+                (username, name, color),
+            )
+            new_id = cur.lastrowid
+            if not new_id:
+                cur.execute("SELECT id FROM mail_tags WHERE username=%s AND name=%s", (username, name))
+                row = cur.fetchone()
+                new_id = int(row["id"]) if row else 0
+    return {"id": new_id}
+
+
+def mail_delete_tag(conn, username, tag_id):
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM mail_msg_tags WHERE username=%s AND tag_id=%s", (username, int(tag_id)))
+        cur.execute("DELETE FROM mail_tags WHERE id=%s AND username=%s", (int(tag_id), username))
+    return {"ok": True}
+
+
+def mail_toggle_msg_tag(conn, username, account_id, folder, uid, tag_id, mode="toggle"):
+    acc_id = int(account_id)
+    tid = int(tag_id)
+    uid_s = re.sub(r"[^0-9]", "", str(uid or ""))
+    if not uid_s or acc_id <= 0 or tid <= 0:
+        raise RuntimeError("Invalid tag toggle parameters.")
+    with conn.cursor() as cur:
+        cur.execute("SELECT id, name, color FROM mail_tags WHERE id=%s AND username=%s", (tid, username))
+        tag_row = cur.fetchone()
+        if not tag_row:
+            raise RuntimeError("Tag not found.")
+        cur.execute(
+            "SELECT 1 FROM mail_msg_tags WHERE username=%s AND account_id=%s AND folder=%s AND uid=%s AND tag_id=%s",
+            (username, acc_id, str(folder), uid_s, tid),
+        )
+        exists = cur.fetchone() is not None
+        if mode == "add" or (mode == "toggle" and not exists):
+            cur.execute(
+                "INSERT IGNORE INTO mail_msg_tags (username, account_id, folder, uid, tag_id) VALUES (%s,%s,%s,%s,%s)",
+                (username, acc_id, str(folder), uid_s, tid),
+            )
+            attached = True
+        elif mode == "remove" or (mode == "toggle" and exists):
+            cur.execute(
+                "DELETE FROM mail_msg_tags WHERE username=%s AND account_id=%s AND folder=%s AND uid=%s AND tag_id=%s",
+                (username, acc_id, str(folder), uid_s, tid),
+            )
+            attached = False
+        else:
+            attached = exists
+        cur.execute(
+            "SELECT t.id, t.name, t.color FROM mail_msg_tags mt JOIN mail_tags t ON t.id=mt.tag_id "
+            "WHERE mt.username=%s AND mt.account_id=%s AND mt.folder=%s AND mt.uid=%s ORDER BY t.name ASC",
+            (username, acc_id, str(folder), uid_s),
+        )
+        tags = cur.fetchall()
+    return {"ok": True, "attached": attached, "tags": tags}
+
+
+# ==================== AUTO-FILTER RULES ====================
+
+def mail_list_rules(conn, username):
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT id, account_id, name, enabled, priority, match_field, match_op, match_value, action_type, action_value "
+            "FROM mail_rules WHERE username=%s ORDER BY priority ASC, id ASC",
+            (username,),
+        )
+        rows = cur.fetchall()
+    return {"rules": rows}
+
+
+def mail_save_rule(conn, username, payload_json):
+    d = json.loads(payload_json or "{}")
+    rid = d.get("id")
+    name = str(d.get("name") or "").strip()[:120]
+    if not name:
+        raise RuntimeError("Rule name is required.")
+    account_id = int(d.get("account_id") or 0)
+    enabled = 1 if d.get("enabled", True) else 0
+    priority = max(1, min(999, int(d.get("priority") or 10)))
+    match_field = str(d.get("match_field") or "from").strip().lower()
+    if match_field not in ("from", "to", "subject", "any"):
+        match_field = "from"
+    match_op = str(d.get("match_op") or "contains").strip().lower()
+    if match_op not in ("contains", "equals", "starts_with", "ends_with"):
+        match_op = "contains"
+    match_value = str(d.get("match_value") or "").strip()[:255]
+    if not match_value:
+        raise RuntimeError("Match value is required.")
+    action_type = str(d.get("action_type") or "move").strip().lower()
+    if action_type not in ("move", "tag", "star", "mark_read", "delete", "spam"):
+        action_type = "move"
+    action_value = str(d.get("action_value") or "").strip()[:255]
+    with conn.cursor() as cur:
+        if rid:
+            cur.execute(
+                "UPDATE mail_rules SET account_id=%s, name=%s, enabled=%s, priority=%s, match_field=%s, "
+                "match_op=%s, match_value=%s, action_type=%s, action_value=%s WHERE id=%s AND username=%s",
+                (account_id, name, enabled, priority, match_field, match_op, match_value, action_type, action_value, int(rid), username),
+            )
+            new_id = int(rid)
+        else:
+            cur.execute(
+                "INSERT INTO mail_rules (username, account_id, name, enabled, priority, match_field, match_op, match_value, action_type, action_value) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                (username, account_id, name, enabled, priority, match_field, match_op, match_value, action_type, action_value),
+            )
+            new_id = cur.lastrowid
+    return {"id": new_id}
+
+
+def mail_delete_rule(conn, username, rule_id):
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM mail_rules WHERE id=%s AND username=%s", (int(rule_id), username))
+    return {"ok": True}
+
+
+def _rule_matches(rule, msg_dict):
+    field = rule["match_field"]
+    op = rule["match_op"]
+    needle = str(rule["match_value"] or "").strip().lower()
+    if not needle:
+        return False
+    if field == "any":
+        hay = f"{msg_dict.get('from','')} {msg_dict.get('to','')} {msg_dict.get('subject','')}".lower()
+    else:
+        hay = str(msg_dict.get(field) or "").lower()
+    if op == "equals":
+        return hay.strip() == needle
+    if op == "starts_with":
+        return hay.strip().startswith(needle)
+    if op == "ends_with":
+        return hay.strip().endswith(needle)
+    return needle in hay
+
+
+def mail_apply_rules(conn, username, account_id, folder="INBOX"):
+    acc = _get_account_row(conn, username, account_id, with_password=True)
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT * FROM mail_rules WHERE username=%s AND enabled=1 AND (account_id=0 OR account_id=%s) "
+            "ORDER BY priority ASC, id ASC",
+            (username, int(acc["id"])),
+        )
+        rules = cur.fetchall()
+    if not rules:
+        return {"ok": True, "matched": 0, "actions": 0}
+
+    M = _connect_imap(acc)
+    matched = 0
+    actions = 0
+    try:
+        typ, _ = M.select(_quote_imap_box(folder), readonly=False)
+        if typ != "OK":
+            raise RuntimeError(f"Cannot open folder: {folder}")
+        styp, sdata = M.uid("SEARCH", None, "ALL")
+        uids = sdata[0].split() if (styp == "OK" and sdata and sdata[0]) else []
+        uids.reverse()
+        slice_uids = uids[:60]
+        if not slice_uids:
+            return {"ok": True, "matched": 0, "actions": 0}
+        msgs = _fetch_headers_for_uids(M, slice_uids, acc, folder, {}, {})
+        trash_box = _find_folder_by_role(M, "trash")
+        junk_box = _find_folder_by_role(M, "junk")
+        need_expunge = False
+        for m in msgs:
+            uid_s = m["uid"]
+            moved_or_deleted = False
+            for r in rules:
+                if moved_or_deleted:
+                    break
+                if not _rule_matches(r, m):
+                    continue
+                matched += 1
+                atype = r["action_type"]
+                aval = str(r["action_value"] or "").strip()
+                if atype == "mark_read":
+                    M.uid("STORE", uid_s, "+FLAGS.SILENT", "(\\Seen)")
+                    actions += 1
+                elif atype == "star":
+                    M.uid("STORE", uid_s, "+FLAGS.SILENT", "(\\Flagged)")
+                    actions += 1
+                elif atype == "tag" and aval.isdigit():
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            "INSERT IGNORE INTO mail_msg_tags (username, account_id, folder, uid, tag_id) VALUES (%s,%s,%s,%s,%s)",
+                            (username, int(acc["id"]), folder, uid_s, int(aval)),
+                        )
+                    actions += 1
+                elif atype == "move" and aval and aval != folder:
+                    ctyp, _ = M.uid("COPY", uid_s, _quote_imap_box(aval))
+                    if ctyp == "OK":
+                        M.uid("STORE", uid_s, "+FLAGS.SILENT", "(\\Deleted)")
+                        need_expunge = True
+                        moved_or_deleted = True
+                        actions += 1
+                elif atype == "spam" and junk_box and junk_box != folder:
+                    ctyp, _ = M.uid("COPY", uid_s, _quote_imap_box(junk_box))
+                    if ctyp == "OK":
+                        M.uid("STORE", uid_s, "+FLAGS.SILENT", "(\\Deleted)")
+                        need_expunge = True
+                        moved_or_deleted = True
+                        actions += 1
+                elif atype == "delete":
+                    if trash_box and trash_box != folder:
+                        M.uid("COPY", uid_s, _quote_imap_box(trash_box))
+                    M.uid("STORE", uid_s, "+FLAGS.SILENT", "(\\Deleted)")
+                    need_expunge = True
+                    moved_or_deleted = True
+                    actions += 1
+        if need_expunge:
+            M.expunge()
+        return {"ok": True, "matched": matched, "actions": actions}
+    finally:
+        try:
+            M.logout()
+        except Exception:
+            pass
+
+
+# ==================== SCHEDULED SENDS & SNOOZES ====================
+
+def _parse_local_dt(dt_str):
+    s = str(dt_str or "").strip().replace("T", " ")
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+        try:
+            return datetime.strptime(s[:19], fmt)
+        except ValueError:
+            continue
+    raise RuntimeError("Invalid date/time format (expected YYYY-MM-DD HH:MM).")
+
+
+def mail_schedule_send(conn, username, account_id, send_at_str, payload_json, staged_files_json):
+    _get_account_row(conn, username, account_id, with_password=False)
+    send_dt = _parse_local_dt(send_at_str)
+    d = json.loads(payload_json or "{}")
+    if not str(d.get("to") or "").strip():
+        raise RuntimeError("Recipient (To) is required.")
+    staged_list = json.loads(staged_files_json or "[]")
+    os.makedirs(MAIL_QUEUE_DIR, mode=0o700, exist_ok=True)
+    tmp_base_real = os.path.realpath(UPLOAD_TMP_DIR)
+    persisted_atts = []
+    for st in (staged_list or [])[:20]:
+        sp = st.get("path") or ""
+        fn = os.path.basename(st.get("name") or "file.bin")
+        if not sp:
+            continue
+        real_sp = os.path.realpath(sp)
+        if not real_sp.startswith(tmp_base_real + os.sep) or not os.path.isfile(real_sp):
+            continue
+        qpath = os.path.join(MAIL_QUEUE_DIR, "q_" + os.urandom(12).hex())
+        shutil.copy2(real_sp, qpath)
+        os.chmod(qpath, 0o600)
+        persisted_atts.append({"path": qpath, "name": fn})
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO mail_scheduled (username, account_id, send_at, payload_json, attachments_json, status) "
+            "VALUES (%s,%s,%s,%s,%s,'pending')",
+            (username, int(account_id), send_dt.strftime("%Y-%m-%d %H:%M:%S"), payload_json, json.dumps(persisted_atts)),
+        )
+        sid = cur.lastrowid
+    ensure_mail_queue_timer()
+    return {"ok": True, "id": sid, "send_at": send_dt.strftime("%Y-%m-%d %H:%M")}
+
+
+def mail_list_scheduled(conn, username):
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT id, account_id, send_at, payload_json, status, last_error, created_at, sent_at "
+            "FROM mail_scheduled WHERE username=%s ORDER BY send_at ASC LIMIT 100",
+            (username,),
+        )
+        rows = cur.fetchall()
+    out = []
+    for r in rows:
+        try:
+            pl = json.loads(r.get("payload_json") or "{}")
+        except Exception:
+            pl = {}
+        out.append({
+            "id": int(r["id"]),
+            "account_id": int(r["account_id"]),
+            "send_at": r["send_at"].strftime("%Y-%m-%d %H:%M") if hasattr(r["send_at"], "strftime") else str(r["send_at"])[:16],
+            "to": pl.get("to") or "",
+            "subject": pl.get("subject") or "(Sans objet)",
+            "status": r["status"],
+            "last_error": r.get("last_error") or "",
+        })
+    return {"scheduled": out}
+
+
+def mail_cancel_scheduled(conn, username, sched_id):
+    with conn.cursor() as cur:
+        cur.execute("SELECT attachments_json FROM mail_scheduled WHERE id=%s AND username=%s", (int(sched_id), username))
+        row = cur.fetchone()
+        if row and row.get("attachments_json"):
+            try:
+                for att in json.loads(row["attachments_json"]):
+                    p = att.get("path") or ""
+                    if p and os.path.realpath(p).startswith(os.path.realpath(MAIL_QUEUE_DIR) + os.sep) and os.path.isfile(p):
+                        os.unlink(p)
+            except Exception:
+                pass
+        cur.execute("DELETE FROM mail_scheduled WHERE id=%s AND username=%s", (int(sched_id), username))
+    return {"ok": True}
+
+
+def mail_snooze_save(conn, username, payload_json):
+    d = json.loads(payload_json or "{}")
+    acc_id = int(d.get("account_id") or 0)
+    folder = str(d.get("folder") or "INBOX").strip()[:255]
+    uid_s = re.sub(r"[^0-9]", "", str(d.get("uid") or ""))
+    if acc_id <= 0 or not uid_s:
+        raise RuntimeError("Invalid snooze target.")
+    remind_dt = _parse_local_dt(d.get("remind_at"))
+    subject = str(d.get("subject") or "(Sans objet)").strip()[:255]
+    sender = str(d.get("sender") or "").strip()[:255]
+    with conn.cursor() as cur:
+        cur.execute(
+            "DELETE FROM mail_snoozes WHERE username=%s AND account_id=%s AND folder=%s AND uid=%s",
+            (username, acc_id, folder, uid_s),
+        )
+        cur.execute(
+            "INSERT INTO mail_snoozes (username, account_id, folder, uid, subject, sender, remind_at, status) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,'pending')",
+            (username, acc_id, folder, uid_s, subject, sender, remind_dt.strftime("%Y-%m-%d %H:%M:%S")),
+        )
+        sid = cur.lastrowid
+    ensure_mail_queue_timer()
+    return {"ok": True, "id": sid, "remind_at": remind_dt.strftime("%Y-%m-%d %H:%M")}
+
+
+def mail_snooze_list(conn, username):
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT id, account_id, folder, uid, subject, sender, remind_at, status "
+            "FROM mail_snoozes WHERE username=%s AND status IN ('pending','due') ORDER BY remind_at ASC LIMIT 100",
+            (username,),
+        )
+        rows = cur.fetchall()
+    for r in rows:
+        if hasattr(r.get("remind_at"), "strftime"):
+            r["remind_at"] = r["remind_at"].strftime("%Y-%m-%d %H:%M")
+    return {"snoozes": rows}
+
+
+def mail_snooze_dismiss(conn, username, snooze_id):
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM mail_snoozes WHERE id=%s AND username=%s", (int(snooze_id), username))
+    return {"ok": True}
+
+
+def mail_process_queue(conn, username=None, resolve_share_file_fn=None):
+    sent_count = 0
+    err_count = 0
+    snooze_due = 0
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with conn.cursor() as cur:
+        if username:
+            cur.execute(
+                "SELECT * FROM mail_scheduled WHERE username=%s AND status='pending' AND send_at <= %s ORDER BY send_at ASC LIMIT 20",
+                (username, now_str),
+            )
+        else:
+            cur.execute(
+                "SELECT * FROM mail_scheduled WHERE status='pending' AND send_at <= %s ORDER BY send_at ASC LIMIT 30",
+                (now_str,),
+            )
+        due_sends = cur.fetchall()
+
+    for row in due_sends:
+        sid = int(row["id"])
+        u = row["username"]
+        acc_id = int(row["account_id"])
+        try:
+            mail_send_or_draft(
+                conn, u, acc_id, row["payload_json"], row.get("attachments_json") or "[]",
+                is_draft=False, resolve_share_file_fn=resolve_share_file_fn,
+            )
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE mail_scheduled SET status='sent', sent_at=NOW(), last_error='' WHERE id=%s",
+                    (sid,),
+                )
+            sent_count += 1
+        except Exception as e:
+            err_count += 1
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE mail_scheduled SET status='error', last_error=%s WHERE id=%s",
+                    (_format_safe_mail_error(e)[:500], sid),
+                )
+        finally:
+            if row.get("attachments_json"):
+                try:
+                    for att in json.loads(row["attachments_json"]):
+                        p = att.get("path") or ""
+                        if p and os.path.realpath(p).startswith(os.path.realpath(MAIL_QUEUE_DIR) + os.sep) and os.path.isfile(p):
+                            os.unlink(p)
+                except Exception:
+                    pass
+
+    # Process due snoozes -> mark status='due' and best-effort mark IMAP unread + flagged so it pops back up
+    with conn.cursor() as cur:
+        if username:
+            cur.execute(
+                "SELECT * FROM mail_snoozes WHERE username=%s AND status='pending' AND remind_at <= %s LIMIT 30",
+                (username, now_str),
+            )
+        else:
+            cur.execute(
+                "SELECT * FROM mail_snoozes WHERE status='pending' AND remind_at <= %s LIMIT 50",
+                (now_str,),
+            )
+        due_sn = cur.fetchall()
+
+    for sn in due_sn:
+        snooze_due += 1
+        try:
+            mail_message_action(conn, sn["username"], sn["account_id"], sn["folder"], sn["uid"], "mark_unread")
+            mail_message_action(conn, sn["username"], sn["account_id"], sn["folder"], sn["uid"], "star")
+        except Exception:
+            pass
+        with conn.cursor() as cur:
+            cur.execute("UPDATE mail_snoozes SET status='due' WHERE id=%s", (int(sn["id"]),))
+
+    return {"ok": True, "sent": sent_count, "errors": err_count, "snoozes_due": snooze_due}
+
+
+def ensure_mail_queue_timer():
+    """Best-effort setup of systemd timer running mail_process_queue every minute."""
+    svc_file = "/etc/systemd/system/isrbox-mail-queue.service"
+    tmr_file = "/etc/systemd/system/isrbox-mail-queue.timer"
+    if not os.path.isdir("/run/systemd/system") or os.geteuid() != 0:
+        return
+    if os.path.isfile(tmr_file):
+        return
+    try:
+        with open(svc_file, "w", encoding="utf-8") as f:
+            f.write(
+                "[Unit]\nDescription=IsrBox Mail Scheduled Send & Snooze Queue\nAfter=network-online.target mariadb.service\n\n"
+                "[Service]\nType=oneshot\nExecStart=/usr/bin/python3 /opt/samba-manager/bin/samba-manager-db.py --run-mail-queue\n"
+            )
+        with open(tmr_file, "w", encoding="utf-8") as f:
+            f.write(
+                "[Unit]\nDescription=Run IsrBox Mail Queue every minute\n\n"
+                "[Timer]\nOnBootSec=1min\nOnUnitActiveSec=1min\nUnit=isrbox-mail-queue.service\n\n"
+                "[Install]\nWantedBy=timers.target\n"
+            )
+        subprocess.run(["systemctl", "daemon-reload"], capture_output=True, timeout=10)
+        subprocess.run(["systemctl", "enable", "--now", "isrbox-mail-queue.timer"], capture_output=True, timeout=15)
+    except Exception:
+        pass
+
+
+# ==================== UNREAD SUMMARY & AI DIGEST SOURCE ====================
+
+def mail_unread_summary(conn, username, include_recent=False, resolve_share_file_fn=None):
+    try:
+        mail_process_queue(conn, username=username, resolve_share_file_fn=resolve_share_file_fn)
+    except Exception:
+        pass
+    with conn.cursor() as cur:
+        cur.execute("SELECT * FROM mail_accounts WHERE username=%s ORDER BY id ASC", (username,))
+        accs = cur.fetchall()
+        cur.execute(
+            "SELECT id, account_id, folder, uid, subject, sender, remind_at FROM mail_snoozes "
+            "WHERE username=%s AND status='due' ORDER BY remind_at ASC LIMIT 20",
+            (username,),
+        )
+        due_snoozes = cur.fetchall()
+    for sn in due_snoozes:
+        if hasattr(sn.get("remind_at"), "strftime"):
+            sn["remind_at"] = sn["remind_at"].strftime("%Y-%m-%d %H:%M")
+
+    total_unseen = 0
+    per_account = []
+    recent_unread = []
+    for acc in accs:
+        M = None
+        try:
+            acc["password"] = decrypt_secret(acc["password_enc"])
+            M = _connect_imap(acc)
+            styp, sdata = M.status(_quote_imap_box("INBOX"), "(UNSEEN)")
+            unseen = 0
+            if styp == "OK" and sdata and sdata[0]:
+                sline = sdata[0].decode("utf-8", errors="replace")
+                m = re.search(r"UNSEEN\s+(\d+)", sline, re.I)
+                if m:
+                    unseen = int(m.group(1))
+            total_unseen += unseen
+            per_account.append({"id": int(acc["id"]), "label": acc.get("label") or acc.get("email_address"), "unseen": unseen})
+            if include_recent and unseen > 0:
+                if M.select(_quote_imap_box("INBOX"), readonly=True)[0] == "OK":
+                    utyp, udata = M.uid("SEARCH", None, "UNSEEN")
+                    uids = udata[0].split() if (utyp == "OK" and udata and udata[0]) else []
+                    uids.reverse()
+                    for m_row in _fetch_headers_for_uids(M, uids[:10], acc, "INBOX", {}, {}):
+                        recent_unread.append(m_row)
+        except Exception:
+            continue
+        finally:
+            if M:
+                try:
+                    M.logout()
+                except Exception:
+                    pass
+    recent_unread.sort(key=lambda x: x.get("date") or "", reverse=True)
+    return {
+        "has_accounts": len(accs) > 0,
+        "total_unseen": total_unseen,
+        "per_account": per_account,
+        "due_snoozes": due_snoozes,
+        "recent_unread": recent_unread[:15],
+    }
+
+
+# ==================== ONE-CLICK MAILTO UNSUBSCRIBE ====================
+
+def mail_unsubscribe_mailto(conn, username, account_id, mailto_uri):
+    uri = str(mailto_uri or "").strip()
+    if not uri.lower().startswith("mailto:"):
+        raise RuntimeError("Invalid mailto URI.")
+    parsed = urlparse(uri)
+    target = unquote(parsed.path or "").strip()
+    if not re.match(r"^[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}$", target):
+        raise RuntimeError("Invalid unsubscribe email address.")
+    qs = parse_qs(parsed.query)
+    subj = (qs.get("subject") or ["Unsubscribe"])[0][:150]
+    body = (qs.get("body") or ["Unsubscribe"])[0][:500]
+    acc = _get_account_row(conn, username, account_id, with_password=True)
+    msg = EmailMessage()
+    msg["From"] = acc["email_address"]
+    msg["To"] = target
+    msg["Subject"] = subj
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = make_msgid(domain=acc["email_address"].split("@")[-1])
+    msg.set_content(body)
+    S = _connect_smtp(acc)
+    try:
+        S.sendmail(acc["email_address"], [target], msg.as_bytes())
+    finally:
+        try:
+            S.quit()
+        except Exception:
+            pass
+    return {"ok": True, "sent_to": target}
+
+
+# ==================== ARCHIVE EMAIL TO PDF ====================
+
+def _pdf_escape(s):
+    # Encode into WinAnsi (cp1252) safely for Helvetica standard Type1 font
+    b = str(s or "").encode("cp1252", errors="replace").decode("latin-1")
+    return b.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def _build_simple_pdf(title, meta_lines, body_text):
+    import textwrap
+    page_w, page_h = 595, 842
+    margin_x = 48
+    max_chars = 84
+    lines = []
+    # Title block
+    for tl in textwrap.wrap(str(title or "(Sans objet)"), width=56) or ["(Sans objet)"]:
+        lines.append(("H", tl))
+    lines.append(("SEP", ""))
+    for ml in meta_lines:
+        for wl in textwrap.wrap(str(ml), width=max_chars) or [""]:
+            lines.append(("M", wl))
+    lines.append(("SEP", ""))
+    raw_body = html.unescape(str(body_text or "")).replace("\r\n", "\n").replace("\r", "\n")
+    for para in raw_body.split("\n"):
+        if not para.strip():
+            lines.append(("B", ""))
+        else:
+            for wl in textwrap.wrap(para, width=max_chars, replace_whitespace=False):
+                lines.append(("B", wl))
+
+    # Paginate
+    pages = []
+    cur_page = []
+    y = page_h - 54
+    for kind, txt in lines:
+        step = 18 if kind == "H" else (10 if kind == "SEP" else 13.5)
+        if y - step < 52:
+            pages.append(cur_page)
+            cur_page = []
+            y = page_h - 54
+        cur_page.append((kind, y, txt))
+        y -= step
+    if cur_page or not pages:
+        pages.append(cur_page)
+
+    # Assemble PDF objects
+    objs = []
+    objs.append(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+    # Placeholder for Pages object (index 1 -> id 2)
+    objs.append(b"")
+    # Font objects: 3 = Helvetica, 4 = Helvetica-Bold
+    objs.append(b"3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n")
+    objs.append(b"4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>\nendobj\n")
+
+    page_ids = []
+    total_pages = len(pages)
+    for idx, p_lines in enumerate(pages, start=1):
+        cmds = []
+        for kind, py, txt in p_lines:
+            if kind == "SEP":
+                cmds.append(f"0.82 0.84 0.88 RG 0.6 w {margin_x} {py:.1f} m {page_w - margin_x} {py:.1f} l S")
+            elif kind == "H":
+                cmds.append(f"BT /F2 14 Tf 0.08 0.09 0.12 rg {margin_x} {py:.1f} Td ({_pdf_escape(txt)}) Tj ET")
+            elif kind == "M":
+                cmds.append(f"BT /F1 9.5 Tf 0.30 0.33 0.38 rg {margin_x} {py:.1f} Td ({_pdf_escape(txt)}) Tj ET")
+            else:
+                if txt:
+                    cmds.append(f"BT /F1 10 Tf 0.10 0.10 0.12 rg {margin_x} {py:.1f} Td ({_pdf_escape(txt)}) Tj ET")
+        footer = f"IsrBox Mail Archive — Page {idx}/{total_pages}"
+        cmds.append(f"BT /F1 8 Tf 0.45 0.47 0.52 rg {margin_x} 26 Td ({_pdf_escape(footer)}) Tj ET")
+        stream_bytes = ("\n".join(cmds) + "\n").encode("latin-1", errors="replace")
+        content_id = len(objs) + 1
+        objs.append(f"{content_id} 0 obj\n<< /Length {len(stream_bytes)} >>\nstream\n".encode("ascii") + stream_bytes + b"endstream\nendobj\n")
+        page_id = len(objs) + 1
+        page_ids.append(page_id)
+        objs.append(
+            f"{page_id} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page_w} {page_h}] "
+            f"/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {content_id} 0 R >>\nendobj\n".encode("ascii")
+        )
+
+    kids_str = " ".join(f"{pid} 0 R" for pid in page_ids)
+    objs[1] = f"2 0 obj\n<< /Type /Pages /Kids [{kids_str}] /Count {len(page_ids)} >>\nendobj\n".encode("ascii")
+
+    out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets = [0]
+    for obj in objs:
+        offsets.append(len(out))
+        out.extend(obj)
+    xref_pos = len(out)
+    out.extend(f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode("ascii"))
+    for off in offsets[1:]:
+        out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    out.extend(f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii"))
+    return bytes(out)
+
+
+def mail_export_pdf_to_share(conn, username, account_id, folder, uid, share_key, rel_dir, resolve_safe_path_fn, write_as_user_fn):
+    import tempfile
+    m = mail_read_message(conn, username, account_id, folder, uid)
+    subj = m.get("subject") or f"email_{uid}"
+    meta_lines = [
+        f"De : {m.get('from', '')}",
+        f"A : {m.get('to', '')}",
+    ]
+    if m.get("cc"):
+        meta_lines.append(f"Cc : {m.get('cc')}")
+    meta_lines.append(f"Date : {m.get('date', '')}")
+    if m.get("attachments"):
+        att_names = ", ".join(a.get("filename", "") for a in m["attachments"])
+        meta_lines.append(f"Pieces jointes : {att_names}")
+
+    body_txt = m.get("body_text") or _strip_html(m.get("body_html") or "")
+    pdf_bytes = _build_simple_pdf(subj, meta_lines, body_txt)
+
+    clean_stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", subj).strip(" .")[:75] or f"email_{uid}"
+    fname = clean_stem + ".pdf"
+    info, base_real, target_dir = resolve_safe_path_fn(conn, username, share_key, rel_dir or "")
+    if not os.path.isdir(target_dir):
+        target_dir = os.path.dirname(target_dir)
+    cand = fname
+    dest = os.path.join(target_dir, cand)
+    n = 1
+    while os.path.exists(dest):
+        cand = f"{clean_stem} ({n}).pdf"
+        dest = os.path.join(target_dir, cand)
+        n += 1
+    with tempfile.NamedTemporaryFile(prefix="mail_pdf_", suffix=".pdf", delete=False) as tf:
+        tf.write(pdf_bytes)
+        tmp_p = tf.name
+    try:
+        write_as_user_fn(username, info, base_real, tmp_p, dest)
+    finally:
+        if os.path.exists(tmp_p):
+            os.unlink(tmp_p)
+    norm_rel = os.path.relpath(dest, base_real).replace(os.sep, "/")
+    return {"ok": True, "rel": norm_rel, "name": cand, "share": share_key}
+
 

@@ -401,6 +401,11 @@ if ($act === 'ai_status') {
         'mail_summarize' => "Résume cet email en 3 à 5 points clés (expéditeur/sujet, demande principale, actions à faire).",
         'mail_reply' => "Rédige une proposition de réponse courtoise, claire et professionnelle à cet email (dans la même langue). N'inclus pas les en-têtes techniques, uniquement le corps du message prêt à envoyer.",
         'mail_polish' => "Reformule ce brouillon d'email pour qu'il soit plus professionnel, clair et poli, sans faute d'orthographe. Renvoie uniquement le corps du message.",
+        'mail_formal' => "Réécris ce brouillon d'email sur un ton très formel et soigné (dans la même langue). Renvoie uniquement le corps du message.",
+        'mail_friendly' => "Réécris ce brouillon d'email sur un ton chaleureux, amical et naturel (dans la même langue). Renvoie uniquement le corps du message.",
+        'mail_short' => "Raccourcis cet email pour qu'il soit direct, clair et concis en gardant toutes les informations essentielles. Renvoie uniquement le corps du message.",
+        'mail_digest' => "Voici la liste des emails non lus de l'utilisateur. Fais un résumé structuré et concis en français : 1) Messages prioritaires / urgents, 2) Autres messages regroupés par thème, 3) Actions recommandées.",
+        'mail_extract_event' => "Extrais les informations de rendez-vous ou d'événement présentes dans cet email et renvoie STRICTEMENT un objet JSON valide sans aucun texte autour ni balise markdown : {\"title\":\"...\",\"start_dt\":\"YYYY-MM-DDTHH:MM\",\"end_dt\":\"YYYY-MM-DDTHH:MM\",\"location\":\"...\",\"description\":\"...\"}. Si aucune date n'est trouvée, mets la date du jour à 10:00.",
         'custom' => $custom !== '' ? $custom : "Aide l'utilisateur sur le texte suivant.",
     ];
     $instruction = $taskPrompts[$task] ?? $taskPrompts['improve'];

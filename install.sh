@@ -605,6 +605,29 @@ RestartSec=3
 WantedBy=multi-user.target
 UNIT
 
+cat <<UNIT > /etc/systemd/system/isrbox-mail-queue.service
+[Unit]
+Description=IsrBox Mail Scheduled Send & Snooze Queue
+After=network-online.target mariadb.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 ${APP_BASE}/bin/samba-manager-db.py --run-mail-queue
+UNIT
+
+cat <<UNIT > /etc/systemd/system/isrbox-mail-queue.timer
+[Unit]
+Description=Run IsrBox Mail Queue every minute
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+Unit=isrbox-mail-queue.service
+
+[Install]
+WantedBy=timers.target
+UNIT
+
 groupadd -f smbusers
 cp -n /etc/samba/smb.conf /etc/samba/smb.conf.orig 2>/dev/null || true
 cat << SMBCONF > /etc/samba/smb.conf
@@ -656,6 +679,7 @@ systemctl daemon-reload
 systemctl enable --now smbd nmbd || systemctl enable --now smbd
 systemctl enable --now avahi-daemon wsdd-server >/dev/null 2>&1 || true
 systemctl enable --now samba-manager-api.service
+systemctl enable --now isrbox-mail-queue.timer >/dev/null 2>&1 || true
 
 sleep 2
 

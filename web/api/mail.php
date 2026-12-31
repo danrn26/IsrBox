@@ -62,10 +62,24 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && (isset($_GET['download_at
     while (ob_get_level() > 0) {
         @ob_end_clean();
     }
-    header('Content-Type: application/octet-stream');
+    $isInline = isset($_GET['inline']) && $_GET['inline'] === '1' && isset($_GET['download_att']);
+    $rawMime = strtolower(trim((string)($meta['content_type'] ?? 'application/octet-stream')));
+    $safeInlineMimes = [
+        'image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp',
+        'application/pdf', 'text/plain', 'text/calendar',
+        'audio/mpeg', 'audio/ogg', 'audio/wav', 'audio/mp4',
+        'video/mp4', 'video/webm',
+    ];
+    if ($isInline && in_array($rawMime, $safeInlineMimes, true)) {
+        $outMime = $rawMime === 'image/jpg' ? 'image/jpeg' : $rawMime;
+        header('Content-Type: ' . $outMime);
+        header('Content-Disposition: inline; filename="' . str_replace(['"', "\r", "\n"], '', $fname) . '"');
+    } else {
+        header('Content-Type: application/octet-stream');
+        header('Content-Disposition: attachment; filename="' . str_replace(['"', "\r", "\n"], '', $fname) . '"');
+    }
     header('X-Content-Type-Options: nosniff');
     header('Cache-Control: no-store, private');
-    header('Content-Disposition: attachment; filename="' . str_replace(['"', "\r", "\n"], '', $fname) . '"');
     header('Content-Length: ' . filesize($staged));
     readfile($staged);
     exit;
@@ -100,7 +114,19 @@ if ($act === 'accounts_list') {
 } elseif ($act === 'folder_create') {
     $accId = (string)(int)($_POST['account_id'] ?? 0);
     $name = mail_clean($_POST['folder_name'] ?? '', 120);
-    [$rc, $out] = call_mgr(['--api-mail-folder-create', $cur_user, $accId, $name]);
+    $parent = mail_clean($_POST['parent_folder'] ?? '', 255);
+    [$rc, $out] = call_mgr(['--api-mail-folder-create', $cur_user, $accId, $name, $parent]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'folder_rename') {
+    $accId = (string)(int)($_POST['account_id'] ?? 0);
+    $oldF = mail_clean($_POST['old_folder'] ?? '', 255);
+    $newF = mail_clean($_POST['new_folder'] ?? '', 120);
+    [$rc, $out] = call_mgr(['--api-mail-folder-rename', $cur_user, $accId, $oldF, $newF]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'folder_delete') {
+    $accId = (string)(int)($_POST['account_id'] ?? 0);
+    $folder = mail_clean($_POST['folder'] ?? '', 255);
+    [$rc, $out] = call_mgr(['--api-mail-folder-delete', $cur_user, $accId, $folder]);
     api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
 } elseif ($act === 'folder_action') {
     $accId = (string)(int)($_POST['account_id'] ?? 0);
@@ -115,7 +141,22 @@ if ($act === 'accounts_list') {
     $limit = (string)max(5, min(80, (int)($_POST['limit'] ?? 30)));
     $query = mail_clean($_POST['query'] ?? '', 120);
     $filter = mail_clean($_POST['filter'] ?? 'all', 16) ?: 'all';
-    [$rc, $out] = call_mgr(['--api-mail-messages', $cur_user, $accId, $folder, $page, $limit, $query, $filter]);
+    $adv = (string)($_POST['adv_json'] ?? '');
+    if (strlen($adv) > 4096) $adv = '';
+    [$rc, $out] = call_mgr(['--api-mail-messages', $cur_user, $accId, $folder, $page, $limit, $query, $filter, $adv]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'unified_messages') {
+    $page = (string)max(1, (int)($_POST['page'] ?? 1));
+    $limit = (string)max(5, min(80, (int)($_POST['limit'] ?? 30)));
+    $query = mail_clean($_POST['query'] ?? '', 120);
+    $filter = mail_clean($_POST['filter'] ?? 'all', 16) ?: 'all';
+    $adv = (string)($_POST['adv_json'] ?? '');
+    if (strlen($adv) > 4096) $adv = '';
+    [$rc, $out] = call_mgr(['--api-mail-unified', $cur_user, $page, $limit, $query, $filter, $adv]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'unread_summary') {
+    $incRecent = !empty($_POST['include_recent']) ? '1' : '0';
+    [$rc, $out] = call_mgr(['--api-mail-unread-summary', $cur_user, $incRecent]);
     api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
 } elseif ($act === 'message_read') {
     $accId = (string)(int)($_POST['account_id'] ?? 0);
@@ -146,6 +187,83 @@ if ($act === 'accounts_list') {
     $relDir = mail_clean($_POST['rel_dir'] ?? '', 512);
     [$rc, $out] = call_mgr(['--api-mail-att-save', $cur_user, $accId, $folder, $uid, $partId, $share, $relDir]);
     api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'export_pdf_share') {
+    $accId = (string)(int)($_POST['account_id'] ?? 0);
+    $folder = mail_clean($_POST['folder'] ?? 'INBOX', 255) ?: 'INBOX';
+    $uid = preg_replace('/[^0-9]/', '', (string)($_POST['uid'] ?? ''));
+    $share = mail_clean($_POST['share'] ?? 'home', 64) ?: 'home';
+    $relDir = mail_clean($_POST['rel_dir'] ?? '', 512);
+    [$rc, $out] = call_mgr(['--api-mail-export-pdf', $cur_user, $accId, $folder, $uid, $share, $relDir]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'unsubscribe_mailto') {
+    $accId = (string)(int)($_POST['account_id'] ?? 0);
+    $uri = mail_clean($_POST['mailto'] ?? '', 512);
+    [$rc, $out] = call_mgr(['--api-mail-unsubscribe-mailto', $cur_user, $accId, $uri]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'templates_list') {
+    [$rc, $out] = call_mgr(['--api-mail-templates', $cur_user]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'template_save') {
+    $payload = (string)($_POST['payload'] ?? '{}');
+    [$rc, $out] = call_mgr(['--api-mail-template-save', $cur_user, $payload]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'template_delete') {
+    $tid = (string)(int)($_POST['template_id'] ?? 0);
+    [$rc, $out] = call_mgr(['--api-mail-template-del', $cur_user, $tid]);
+    api_json($rc === 0 ? ['ok' => true] : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'tags_list') {
+    [$rc, $out] = call_mgr(['--api-mail-tags', $cur_user]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'tag_save') {
+    $payload = (string)($_POST['payload'] ?? '{}');
+    [$rc, $out] = call_mgr(['--api-mail-tag-save', $cur_user, $payload]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'tag_delete') {
+    $tid = (string)(int)($_POST['tag_id'] ?? 0);
+    [$rc, $out] = call_mgr(['--api-mail-tag-del', $cur_user, $tid]);
+    api_json($rc === 0 ? ['ok' => true] : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'msg_tag_toggle') {
+    $accId = (string)(int)($_POST['account_id'] ?? 0);
+    $folder = mail_clean($_POST['folder'] ?? 'INBOX', 255) ?: 'INBOX';
+    $uid = preg_replace('/[^0-9]/', '', (string)($_POST['uid'] ?? ''));
+    $tid = (string)(int)($_POST['tag_id'] ?? 0);
+    $mode = mail_clean($_POST['mode'] ?? 'toggle', 16) ?: 'toggle';
+    [$rc, $out] = call_mgr(['--api-mail-msg-tag', $cur_user, $accId, $folder, $uid, $tid, $mode]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'rules_list') {
+    [$rc, $out] = call_mgr(['--api-mail-rules', $cur_user]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'rule_save') {
+    $payload = (string)($_POST['payload'] ?? '{}');
+    [$rc, $out] = call_mgr(['--api-mail-rule-save', $cur_user, $payload]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'rule_delete') {
+    $rid = (string)(int)($_POST['rule_id'] ?? 0);
+    [$rc, $out] = call_mgr(['--api-mail-rule-del', $cur_user, $rid]);
+    api_json($rc === 0 ? ['ok' => true] : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'rules_apply') {
+    $accId = (string)(int)($_POST['account_id'] ?? 0);
+    $folder = mail_clean($_POST['folder'] ?? 'INBOX', 255) ?: 'INBOX';
+    [$rc, $out] = call_mgr(['--api-mail-rules-apply', $cur_user, $accId, $folder]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'scheduled_list') {
+    [$rc, $out] = call_mgr(['--api-mail-scheduled', $cur_user]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'scheduled_cancel') {
+    $sid = (string)(int)($_POST['scheduled_id'] ?? 0);
+    [$rc, $out] = call_mgr(['--api-mail-schedule-cancel', $cur_user, $sid]);
+    api_json($rc === 0 ? ['ok' => true] : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'snooze_list') {
+    [$rc, $out] = call_mgr(['--api-mail-snoozes', $cur_user]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'snooze_save') {
+    $payload = (string)($_POST['payload'] ?? '{}');
+    [$rc, $out] = call_mgr(['--api-mail-snooze-save', $cur_user, $payload]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'snooze_dismiss') {
+    $sid = (string)(int)($_POST['snooze_id'] ?? 0);
+    [$rc, $out] = call_mgr(['--api-mail-snooze-dismiss', $cur_user, $sid]);
+    api_json($rc === 0 ? ['ok' => true] : ['ok' => false, 'error' => $out]);
 } elseif ($act === 'contacts_list') {
     [$rc, $out] = call_mgr(['--api-mail-contacts', $cur_user]);
     api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
@@ -170,7 +288,7 @@ if ($act === 'accounts_list') {
     $eid = (string)(int)($_POST['event_id'] ?? 0);
     [$rc, $out] = call_mgr(['--api-mail-event-del', $cur_user, $eid]);
     api_json($rc === 0 ? ['ok' => true] : ['ok' => false, 'error' => $out]);
-} elseif ($act === 'send' || $act === 'save_draft') {
+} elseif ($act === 'send' || $act === 'save_draft' || $act === 'scheduled_save') {
     $accId = (string)(int)($_POST['account_id'] ?? 0);
     $payload = (string)($_POST['payload'] ?? '{}');
     if (strlen($payload) > 10 * 1024 * 1024) {
@@ -204,8 +322,13 @@ if ($act === 'accounts_list') {
         }
     }
     try {
-        $cmd = $act === 'save_draft' ? '--api-mail-draft' : '--api-mail-send';
-        [$rc, $out] = call_mgr([$cmd, $cur_user, $accId, $payload, json_encode($stagedFiles)]);
+        if ($act === 'scheduled_save') {
+            $sendAt = mail_clean($_POST['send_at'] ?? '', 32);
+            [$rc, $out] = call_mgr(['--api-mail-schedule-save', $cur_user, $accId, $sendAt, $payload, json_encode($stagedFiles)]);
+        } else {
+            $cmd = $act === 'save_draft' ? '--api-mail-draft' : '--api-mail-send';
+            [$rc, $out] = call_mgr([$cmd, $cur_user, $accId, $payload, json_encode($stagedFiles)]);
+        }
     } finally {
         foreach ($stagedFiles as $sf) {
             if (is_file($sf['path'])) {
