@@ -319,6 +319,7 @@
         const okTag = (v) => v ? '✅' : '❌';
         const lines = [
           `${okTag(diag.session_alive)} Session Xvfb/Firefox/x11vnc : ${diag.session_alive ? `Active (:${diag.display}, VNC 127.0.0.1:${diag.vnc_port})` : `Arrêtée (Xvfb=${diag.xvfb_alive ? 'OK' : 'NON'}, x11vnc=${diag.vnc_alive ? 'OK' : 'NON'}, Firefox=${diag.firefox_alive ? 'OK' : 'NON'})`}`,
+          `${okTag(diag.portal_alive)} Sélecteur de fichiers confiné (Home) : ${diag.portal_alive ? 'Actif' : 'Inactif'}`,
           `${okTag(diag.vnc_rfb_ok)} x11vnc RFB : ${diag.vnc_rfb_banner || '—'}`,
           `${okTag(diag.token_in_file)} Token dans tokens.cfg : ${diag.token_in_file ? 'OK' : 'ABSENT'}`,
           `${okTag(diag.websockify_ws?.ok)} websockify (127.0.0.1:6080) : ${diag.websockify_ws?.status || '—'} (RFB: ${diag.websockify_ws?.rfb_ok ? 'OK' : 'NON'})`,
@@ -332,6 +333,7 @@
           '=== ISRBOX FIREFOX DIAGNOSTIC ===',
           ...lines,
           `websockify cmd: ${diag.websockify_cmdline || '—'}`,
+          diag.portal_log ? `\n--- portal.log ---\n${diag.portal_log}` : '',
           diag.firefox_log ? `\n--- firefox.log ---\n${diag.firefox_log}` : '',
           diag.websockify_log ? `\n--- websockify.log ---\n${diag.websockify_log}` : '',
           diag.apache_error_log ? `\n--- apache error.log ---\n${diag.apache_error_log}` : '',

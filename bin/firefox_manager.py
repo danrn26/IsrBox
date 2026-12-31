@@ -1444,10 +1444,11 @@ def _build_cgroup_firefox_cmd(username, env_info, limits, ff_cmd):
     uid = int(env_info["uid"])
     gid = int(env_info["gid"])
     groups = sorted(list({gid, int(env_info.get("smb_gid") or gid)}))
+    user_home = str(env_info.get("user_home") or env_info.get("user_root") or "/tmp")
     py_bin = "/usr/bin/python3" if os.path.isfile("/usr/bin/python3") else (shutil.which("python3") or "python3")
     drop_code = (
         f"import os,sys; os.setgroups({groups!r}); os.setgid({gid}); os.setuid({uid}); "
-        "os.execvp(sys.argv[1], sys.argv[1:])"
+        f"os.chdir({user_home!r}); os.execvp(sys.argv[1], sys.argv[1:])"
     )
     cmd += ["--", py_bin, "-c", drop_code] + ff_cmd
     return unit, cmd
@@ -1807,8 +1808,27 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 env=base_env,
+                cwd=env_info["user_home"],
                 preexec_fn=preexec,
             )
+
+            ff_env = dict(base_env)
+            dbus_proc, portal_proc, dbus_addr = _start_jailed_portal(env_info, base_env, preexec)
+            if dbus_addr:
+                ff_env["DBUS_SESSION_BUS_ADDRESS"] = dbus_addr
+                ff_env["GTK_USE_PORTAL"] = "1"
+                try:
+                    ujs_path = os.path.join(env_info["prof_dir"], "user.js")
+                    if os.path.isfile(ujs_path):
+                        with open(ujs_path, "r", encoding="utf-8") as uf:
+                            ujs_txt = uf.read()
+                        ujs_txt = ujs_txt.replace(
+                            'user_pref("widget.use-xdg-desktop-portal.file-picker", 0);',
+                            'user_pref("widget.use-xdg-desktop-portal.file-picker", 1);',
+                        )
+                        _safe_write_owned(ujs_path, ujs_txt, env_info["uid"], env_info["smb_gid"], 0o600)
+                except OSError:
+                    pass
 
             ff_log = open(ff_log_path, "ab")
             ff_cmd = [
@@ -1826,7 +1846,8 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
                     stdin=subprocess.DEVNULL,
                     stdout=ff_log,
                     stderr=ff_log,
-                    env=base_env,
+                    env=ff_env,
+                    cwd=env_info["user_home"],
                     start_new_session=True,
                 )
             else:
@@ -1835,7 +1856,8 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
                     stdin=subprocess.DEVNULL,
                     stdout=ff_log,
                     stderr=ff_log,
-                    env=base_env,
+                    env=ff_env,
+                    cwd=env_info["user_home"],
                     preexec_fn=preexec,
                 )
             ff_log.close()
@@ -1892,7 +1914,8 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
                     stdin=subprocess.DEVNULL,
                     stdout=ff_log2,
                     stderr=ff_log2,
-                    env=base_env,
+                    env=ff_env,
+                    cwd=env_info["user_home"],
                     preexec_fn=preexec,
                 )
                 ff_log2.close()
@@ -1920,6 +1943,9 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
                 "wm_pid": wm_proc.pid,
                 "firefox_pid": ff_proc.pid,
                 "vnc_pid": vnc_proc.pid,
+                "dbus_pid": dbus_proc.pid if dbus_proc else 0,
+                "portal_pid": portal_proc.pid if portal_proc else 0,
+                "jailed_portal": bool(dbus_addr),
             }
             _write_session(u, sess)
             _sync_tokens_file()
@@ -1942,7 +1968,7 @@ def firefox_start(username, width=1280, height=800, lang="en", data_dir="/data")
             }
         except Exception:
             seen_err_pids = set()
-            for p in (ff_proc, wm_proc, vnc_proc, xvfb_proc):
+            for p in (ff_proc, portal_proc, dbus_proc, wm_proc, vnc_proc, xvfb_proc):
                 if p and p.pid and p.pid not in seen_err_pids:
                     seen_err_pids.add(p.pid)
                     _kill_pid(p.pid)
