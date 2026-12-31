@@ -1222,12 +1222,12 @@ def is_task_due(task, now_dt=None):
 
 def detect_server_alerts(snap, disk_threshold_pct=85):
     alerts = []
-    mon = snap.get("monitoring") or {}
-    disk = snap.get("disk") or {}
-    bk_disk = snap.get("backup_disk") or {}
+    mon = snap.get("monitoring") if isinstance(snap.get("monitoring"), dict) else {}
+    disk = snap.get("disk") if isinstance(snap.get("disk"), dict) else {}
+    bk_disk = snap.get("backup_disk") if isinstance(snap.get("backup_disk"), dict) else {}
 
     try:
-        d_pct = int(disk.get("used_pct") or 0)
+        d_pct = int(disk.get("used_pct") or mon.get("disk_pct") or 0)
         if d_pct >= int(disk_threshold_pct or 85):
             alerts.append(f"Disque Données saturé à {d_pct}% (seuil : {disk_threshold_pct}%).")
     except Exception:
@@ -1239,92 +1239,157 @@ def detect_server_alerts(snap, disk_threshold_pct=85):
     except Exception:
         pass
     try:
-        ram_pct = float((mon.get("ram") or {}).get("pct") or 0)
+        ram_raw = mon.get("ram_pct")
+        if ram_raw is None and isinstance(mon.get("ram"), dict):
+            ram_raw = mon["ram"].get("pct")
+        ram_pct = float(ram_raw or 0)
         if ram_pct >= 90.0:
             alerts.append(f"Mémoire RAM très élevée : {ram_pct:.1f}%.")
     except Exception:
         pass
 
-    svcs = snap.get("services") or {}
-    for svc_key, label in (("smbd", "Samba (smbd)"), ("apache", "Apache HTTPS"), ("mariadb", "MariaDB")):
-        if svc_key in svcs and not svcs.get(svc_key):
-            alerts.append(f"Service critique arrêté : {label}.")
+    svcs = snap.get("services") if isinstance(snap.get("services"), dict) else {}
+    if "smbd" in svcs and not svcs.get("smbd"):
+        alerts.append("Service critique arrêté : Samba (smbd).")
+    svc_det = mon.get("services_detail") if isinstance(mon.get("services_detail"), list) else []
+    for sd in svc_det:
+        if not isinstance(sd, dict):
+            continue
+        unit = str(sd.get("unit") or sd.get("id") or "").lower()
+        state = str(sd.get("state") or sd.get("status") or "").lower()
+        if any(k in unit for k in ("smbd", "apache2", "mariadb")) and state in ("down", "inactive", "failed", "stopped", "dead"):
+            alerts.append(f"Service critique arrêté : {sd.get('label') or unit} ({state}).")
 
-    sec = snap.get("security") or {}
-    f2b = sec.get("fail2ban") or {}
+    sec = snap.get("security") if isinstance(snap.get("security"), dict) else {}
+    f2b = sec.get("fail2ban") if isinstance(sec.get("fail2ban"), dict) else {}
     try:
-        banned_total = int(f2b.get("total_banned") or len(f2b.get("banned_ips") or []))
+        banned_list = f2b.get("banned_ips") if isinstance(f2b.get("banned_ips"), list) else []
+        banned_total = int(f2b.get("total_banned") or len(banned_list))
         if banned_total >= 10:
             alerts.append(f"Activité suspecte Fail2ban : {banned_total} IP actuellement bannies.")
     except Exception:
         pass
 
-    backups = snap.get("backups") or []
+    backups = snap.get("backups") if isinstance(snap.get("backups"), list) else []
     if not backups:
         alerts.append("Aucune sauvegarde enregistrée sur le serveur.")
     else:
-        latest_dt = _parse_dt(backups[0].get("created_at") or backups[0].get("date"))
+        b0 = backups[0] if isinstance(backups[0], dict) else {}
+        latest_dt = _parse_dt(b0.get("created_at") or b0.get("date") or b0.get("dt"))
         if latest_dt and (datetime.now() - latest_dt).total_seconds() > 48 * 3600:
-            alerts.append(f"Dernière sauvegarde ancienne (> 48h) : {backups[0].get('created_at') or backups[0].get('date')}.")
+            alerts.append(f"Dernière sauvegarde ancienne (> 48h) : {b0.get('created_at') or b0.get('date') or b0.get('dt')}.")
 
     return alerts
 
 
 def build_admin_task_prompt(task, snap, alerts=None):
     ttype = str(task.get("task_type") or "server_briefing")
-    mon = snap.get("monitoring") or {}
-    disk = snap.get("disk") or {}
-    bk_disk = snap.get("backup_disk") or {}
-    users = snap.get("users") or []
-    groups = snap.get("groups") or []
-    backups = snap.get("backups") or []
-    logs = (snap.get("logs") or [])[:20]
-    sec = snap.get("security") or {}
-    fw = snap.get("firewall") or {}
-    net = snap.get("network") or {}
-    svcs = snap.get("services") or {}
+    mon = snap.get("monitoring") if isinstance(snap.get("monitoring"), dict) else {}
+    disk = snap.get("disk") if isinstance(snap.get("disk"), dict) else {}
+    bk_disk = snap.get("backup_disk") if isinstance(snap.get("backup_disk"), dict) else {}
+    users = snap.get("users") if isinstance(snap.get("users"), list) else []
+    groups = snap.get("groups") if isinstance(snap.get("groups"), list) else []
+    backups = snap.get("backups") if isinstance(snap.get("backups"), list) else []
+    logs = (snap.get("logs") if isinstance(snap.get("logs"), list) else [])[:20]
+    sec = snap.get("security") if isinstance(snap.get("security"), dict) else {}
+    fw = snap.get("firewall") if isinstance(snap.get("firewall"), dict) else {}
+    net = snap.get("network") if isinstance(snap.get("network"), dict) else {}
+    svcs = snap.get("services") if isinstance(snap.get("services"), dict) else {}
 
-    cpu_pct = (mon.get("cpu") or {}).get("pct", "?")
-    ram = mon.get("ram") or {}
-    load = mon.get("load") or {}
-    uptime = mon.get("uptime") or "?"
+    # Safely support both flat get_system_monitoring() keys and nested dict shapes
+    cpu_pct = mon.get("cpu_pct")
+    if cpu_pct is None and isinstance(mon.get("cpu"), dict):
+        cpu_pct = mon["cpu"].get("pct")
+    cpu_pct = "?" if cpu_pct is None else cpu_pct
+
+    ram_dict = mon.get("ram") if isinstance(mon.get("ram"), dict) else {}
+    ram_used = mon.get("ram_used_gb", ram_dict.get("used_gb", "?"))
+    ram_total = mon.get("ram_total_gb", ram_dict.get("total_gb", "?"))
+    ram_pct = mon.get("ram_pct", ram_dict.get("pct", "?"))
+
+    raw_load = mon.get("load")
+    if isinstance(raw_load, dict):
+        load_str = f"{raw_load.get('1m','?')}/{raw_load.get('5m','?')}/{raw_load.get('15m','?')}"
+    else:
+        load_str = str(raw_load or "?")
+
+    uptime = str(mon.get("uptime") or "?")
+    d_used = disk.get("used_gb", disk.get("used", "?"))
+    d_tot = disk.get("total_gb", disk.get("total", "?"))
+    d_pct = disk.get("used_pct", "?")
+    b_pct = bk_disk.get("used_pct", "?")
+
+    svc_det = mon.get("services_detail") if isinstance(mon.get("services_detail"), list) else []
+    if svc_det:
+        svc_str = ", ".join(
+            f"{sd.get('label') or sd.get('unit','?')}={sd.get('state') or sd.get('status','?')}"
+            for sd in svc_det[:15] if isinstance(sd, dict)
+        )
+    else:
+        svc_str = ", ".join(f"{k}={'OK' if v else 'STOP'}" for k, v in svcs.items())
+
+    smb_sess = mon.get("sessions") if isinstance(mon.get("sessions"), list) else (mon.get("smb_sessions") if isinstance(mon.get("smb_sessions"), list) else [])
 
     lines = [
         f"Serveur : {snap.get('hostname', 'IsrBox')} (IsrBox v{snap.get('version', '?')}) · Date : {datetime.now().strftime('%Y-%m-%d %H:%M')}",
-        f"Uptime : {uptime} · CPU : {cpu_pct}% (load {load.get('1m','?')}/{load.get('5m','?')}/{load.get('15m','?')}) · RAM : {ram.get('used_gb','?')}/{ram.get('total_gb','?')} Go ({ram.get('pct','?')}%)",
-        f"Disque Données : {disk.get('used_pct','?')}% utilisé ({disk.get('used','?')}/{disk.get('total','?')}) · Disque Sauvegardes : {bk_disk.get('used_pct','?')}%",
-        f"Services : " + ", ".join(f"{k}={'OK' if v else 'STOP'}" for k, v in svcs.items()),
-        f"Comptes : {len(users)} utilisateurs, {len(groups)} groupes · Sessions SMB actives : {len(mon.get('smb_sessions') or [])}",
+        f"Uptime : {uptime} · CPU : {cpu_pct}% (load {load_str}) · RAM : {ram_used}/{ram_total} Go ({ram_pct}%)",
+        f"Disque Données : {d_pct}% utilisé ({d_used}/{d_tot} Go) · Disque Sauvegardes : {b_pct}%",
+        f"Services : {svc_str or 'n/a'}",
+        f"Comptes : {len(users)} utilisateurs, {len(groups)} groupes · Sessions SMB actives : {len(smb_sess)}",
     ]
 
     if ttype in ("server_briefing", "storage_backup_audit", "alert_watchdog", "custom_admin"):
         top_users = []
         for u in users[:15]:
+            if not isinstance(u, dict):
+                continue
             q = u.get("quota_gb", 0)
             used = u.get("used_gb", 0)
             top_users.append(f"{u.get('name')} ({used}Go/{'∞' if not q else str(q)+'Go'})")
         lines.append("Quotas utilisateurs : " + (", ".join(top_users) or "aucun"))
-        if backups:
+        if backups and isinstance(backups[0], dict):
             b0 = backups[0]
-            lines.append(f"Sauvegardes ({len(backups)} total) : dernière = {b0.get('name','?')} le {b0.get('created_at') or b0.get('date','?')} ({b0.get('size_h') or b0.get('size','?')})")
+            lines.append(
+                f"Sauvegardes ({len(backups)} total) : dernière = {b0.get('name','?')} le "
+                f"{b0.get('created_at') or b0.get('date') or b0.get('dt','?')} ({b0.get('size_h') or b0.get('size','?')})"
+            )
         else:
             lines.append("Sauvegardes : AUCUNE sauvegarde trouvée.")
 
     if ttype in ("server_briefing", "security_audit", "alert_watchdog", "custom_admin"):
-        f2b = sec.get("fail2ban") or {}
-        sec_st = sec.get("settings") or {}
-        ssl_info = sec.get("ssl") or {}
-        fw_in = ((fw.get("chains") or {}).get("INPUT") or {}).get("policy") or fw.get("policy") or "?"
-        tfa_users = sec.get("users_2fa") or {}
-        no_2fa = [u.get("name") for u in users if not (tfa_users.get(u.get("name")) or {}).get("enabled")]
-        lines.append(f"Réseau & Pare-feu : mode={net.get('mode','?')}, domaine={net.get('domain') or 'aucun'}, INPUT policy={fw_in}")
-        lines.append(f"SSL : émetteur={ssl_info.get('issuer','?')}, expiration={ssl_info.get('not_after','?')}, HSTS={sec_st.get('hsts_enabled')}")
-        lines.append(f"Fail2ban : actif={f2b.get('active')}, IP bannies={f2b.get('total_banned', len(f2b.get('banned_ips') or []))}")
+        f2b = sec.get("fail2ban") if isinstance(sec.get("fail2ban"), dict) else {}
+        sec_st = sec.get("settings") if isinstance(sec.get("settings"), dict) else {}
+        tls_info = sec.get("tls") if isinstance(sec.get("tls"), dict) else (sec.get("ssl") if isinstance(sec.get("ssl"), dict) else {})
+        fw_chains = fw.get("chains") if isinstance(fw.get("chains"), dict) else {}
+        fw_in_dict = fw_chains.get("INPUT") if isinstance(fw_chains.get("INPUT"), dict) else {}
+        fw_in = fw_in_dict.get("policy") or fw.get("policy") or "?"
+
+        raw_2fa = sec.get("users_2fa")
+        enabled_2fa = set()
+        if isinstance(raw_2fa, list):
+            for it in raw_2fa:
+                if isinstance(it, dict) and it.get("enabled") and it.get("username"):
+                    enabled_2fa.add(str(it["username"]))
+        elif isinstance(raw_2fa, dict):
+            for uname, uobj in raw_2fa.items():
+                if isinstance(uobj, dict) and uobj.get("enabled"):
+                    enabled_2fa.add(str(uname))
+        no_2fa = [str(u.get("name")) for u in users if isinstance(u, dict) and u.get("name") and str(u.get("name")) not in enabled_2fa]
+
+        banned_list = f2b.get("banned_ips") if isinstance(f2b.get("banned_ips"), list) else []
+        banned_cnt = f2b.get("total_banned", len(banned_list))
+        lines.append(f"Réseau & Pare-feu : mode={net.get('mode','?')}, domaine={net.get('domain') or net.get('public_domain') or 'aucun'}, INPUT policy={fw_in}")
+        lines.append(f"SSL : émetteur={tls_info.get('issuer','?')}, expiration={tls_info.get('not_after','?')}, HSTS={sec_st.get('hsts_enabled')}")
+        lines.append(f"Fail2ban : actif={f2b.get('active')}, IP bannies={banned_cnt}")
         lines.append(f"2FA : comptes sans 2FA ({len(no_2fa)}/{len(users)}) = {', '.join(no_2fa[:12]) if no_2fa else 'tous protégés'}")
 
     if logs:
-        log_lines = [f"- [{lg.get('created_at') or lg.get('ts','')}] {lg.get('action','')} {lg.get('target','')}: {str(lg.get('details',''))[:100]}" for lg in logs[:12]]
-        lines.append("Derniers événements d'audit :\n" + "\n".join(log_lines))
+        log_lines = [
+            f"- [{lg.get('created_at') or lg.get('dt') or lg.get('ts','')}] {lg.get('action','')} {lg.get('target','')}: {str(lg.get('details',''))[:100]}"
+            for lg in logs[:12] if isinstance(lg, dict)
+        ]
+        if log_lines:
+            lines.append("Derniers événements d'audit :\n" + "\n".join(log_lines))
 
     if alerts:
         lines.append("ALERTES DÉTECTÉES :\n" + "\n".join(f"- {a}" for a in alerts))

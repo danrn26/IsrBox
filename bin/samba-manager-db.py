@@ -4146,10 +4146,24 @@ def dispatch_command(argv, conn):
                 except Exception as exc:
                     try:
                         if bg_conn:
+                            err_txt = str(exc)[:400]
                             with bg_conn.cursor() as c2:
                                 c2.execute("UPDATE ai_admin_tasks SET last_status='error' WHERE id=%s", (task_id,))
+                                c2.execute(
+                                    "INSERT INTO ai_admin_runs (id, task_id, task_name, task_type, status, model, summary, report_md, saved_path, duration_s, error_msg) "
+                                    "VALUES (%s, %s, %s, %s, 'error', '', %s, %s, '', 0, %s)",
+                                    (
+                                        "airun_" + os.urandom(6).hex(),
+                                        task_id,
+                                        str(t_obj.get("name") or task_id),
+                                        str(t_obj.get("task_type") or "server_briefing"),
+                                        err_txt[:240],
+                                        f"⚠️ Erreur lors de l'exécution de la tâche : `{err_txt}`",
+                                        err_txt,
+                                    ),
+                                )
                             bg_conn.commit()
-                            log_audit(bg_conn, "AI_TASK_ERR", task_id, str(exc)[:200])
+                            log_audit(bg_conn, "AI_TASK_ERR", task_id, err_txt[:200])
                     except Exception:
                         pass
                 finally:
