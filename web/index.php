@@ -1385,11 +1385,28 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
             <span class="adm-nav-lbl" data-i18n="tab_store">App Store</span>
             <span class="adm-nav-badge" data-abdg="store"></span>
           </button>
-          <button type="button" class="admin-tab-btn" data-atab="ai" data-kw="ai ia intelligence artificielle ollama local llm modeles cpu chat">
-            <span class="adm-nav-ico">✨</span>
-            <span class="adm-nav-lbl" data-i18n="tab_ai">IA Locale</span>
-            <span class="adm-nav-dot adm-dot-ai"></span>
-          </button>
+          <div class="adm-nav-tree" data-tree="ai">
+            <button type="button" class="admin-tab-btn adm-nav-parent" data-atab="ai" data-kw="ai ia intelligence artificielle ollama local llm modeles cpu chat taches automatiques rapports">
+              <span class="adm-nav-ico">✨</span>
+              <span class="adm-nav-lbl" data-i18n="tab_ai">IA Locale</span>
+              <span class="adm-nav-dot adm-dot-ai"></span>
+              <span class="adm-nav-chev">▸</span>
+            </button>
+            <div class="adm-nav-sublist">
+              <button type="button" class="adm-subnav-btn" data-atab="ai" data-asub="engine" data-kw="ollama moteur modeles cpu ram threads telecharger">
+                <span class="adm-subnav-ico">⚙️</span>
+                <span class="adm-nav-lbl" data-i18n="sub_ai_engine">Moteur &amp; Modèles</span>
+              </button>
+              <button type="button" class="adm-subnav-btn" data-atab="ai" data-asub="tasks" data-kw="taches automatiques planifiees cron briefing audit sentinelle alertes">
+                <span class="adm-subnav-ico">🤖</span>
+                <span class="adm-nav-lbl" data-i18n="sub_ai_tasks">Tâches automatiques</span>
+              </button>
+              <button type="button" class="adm-subnav-btn" data-atab="ai" data-asub="reports" data-kw="rapports ai ia historique markdown briefing audit">
+                <span class="adm-subnav-ico">📋</span>
+                <span class="adm-nav-lbl" data-i18n="sub_ai_reports">Rapports IA</span>
+              </button>
+            </div>
+          </div>
           <button type="button" class="admin-tab-btn" data-atab="office" data-kw="office collabora libreoffice word excel powerpoint wopi documents">
             <span class="adm-nav-ico">📊</span>
             <span class="adm-nav-lbl" data-i18n="tab_office">IsrBox Office</span>
