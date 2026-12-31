@@ -150,12 +150,12 @@ def api_do_update(conn):
         "samba-manager-db.py", "samba-manager-socketd.py", "firefox_manager.py",
         "pdf_manager.py", "security_manager.py", "mail_helper.py", "epub_helper.py",
         "webdav_manager.py", "webdav_server.py", "office_manager.py", "office_wopi_server.py",
-        "quickconnect_manager.py",
+        "quickconnect_manager.py", "archive_manager.py", "photos_manager.py",
     ):
         fp = os.path.join(BIN_DIR, pyf)
         if os.path.isfile(fp):
             os.chmod(fp, 0o750)
-    for shf in ("smb-dfree.sh", "samba-manager", "publish-release.sh"):
+    for shf in ("smb-dfree.sh", "samba-manager", "publish-release.sh", "firefox_portal.py"):
         fp = os.path.join(BIN_DIR, shf)
         if os.path.isfile(fp):
             os.chmod(fp, 0o755)

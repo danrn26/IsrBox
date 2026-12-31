@@ -1055,16 +1055,19 @@ def _prepare_user_env(username, lang, data_dir):
     except OSError:
         pass
 
-    # XDG & GTK3 fallback configuration (used if jailed portal cannot start)
+    # XDG & GTK3 fallback configuration (used only if jailed portal cannot start)
+    # Pointing XDG_*_DIR to "$HOME" hides Desktop/Documents/etc. in GTK3 PlacesSidebar
     from urllib.parse import quote as _url_quote
     _safe_write_owned(
         os.path.join(cfg_root, "user-dirs.dirs"),
-        f'XDG_DESKTOP_DIR="{user_home}"\n'
+        'XDG_DESKTOP_DIR="$HOME"\n'
         f'XDG_DOWNLOAD_DIR="{downloads_dir}"\n'
-        f'XDG_DOCUMENTS_DIR="{user_home}"\n'
-        f'XDG_PICTURES_DIR="{user_home}"\n'
-        f'XDG_MUSIC_DIR="{user_home}"\n'
-        f'XDG_VIDEOS_DIR="{user_home}"\n',
+        'XDG_DOCUMENTS_DIR="$HOME"\n'
+        'XDG_PICTURES_DIR="$HOME"\n'
+        'XDG_MUSIC_DIR="$HOME"\n'
+        'XDG_VIDEOS_DIR="$HOME"\n'
+        'XDG_TEMPLATES_DIR="$HOME"\n'
+        'XDG_PUBLICSHARE_DIR="$HOME"\n',
         uid, smb_gid, 0o600,
     )
     _safe_write_owned(
@@ -1074,8 +1077,19 @@ def _prepare_user_env(username, lang, data_dir):
     )
     _safe_write_owned(
         os.path.join(gtk3_dir, "bookmarks"),
-        f"file://{_url_quote(user_home, safe='/')} Home\n"
-        f"file://{_url_quote(downloads_dir, safe='/')} Downloads\n",
+        f"file://{_url_quote(user_home, safe='/')} Home\n",
+        uid, smb_gid, 0o600,
+    )
+    _safe_write_owned(
+        os.path.join(gtk3_dir, "gtk.css"),
+        "placessidebar row.sidebar-other-locations,\n"
+        "placessidebar row.sidebar-new-bookmark-row,\n"
+        "placessidebar row.sidebar-row:has(image[icon-name=\"drive-harddisk-symbolic\"]),\n"
+        "placessidebar row.sidebar-row:has(image[icon-name=\"computer-symbolic\"]),\n"
+        "placessidebar row.sidebar-row:has(image[icon-name=\"user-desktop-symbolic\"]),\n"
+        "placessidebar row.sidebar-row:has(image[icon-name=\"list-add-symbolic\"]) {\n"
+        "  min-height: 0; padding: 0; margin: 0; opacity: 0; font-size: 0;\n"
+        "}\n",
         uid, smb_gid, 0o600,
     )
 
@@ -1307,6 +1321,7 @@ def firefox_diagnose(username):
         ws_log = _tail_file(os.path.join(RUN_DIR, "websockify.log"), 600)
         vnc_log = _tail_file(os.path.join(PROFILE_BASE_DIR, u, "x11vnc.log"), 500)
         ff_log = _tail_file(os.path.join(PROFILE_BASE_DIR, u, "firefox.log"), 600)
+        portal_log = _tail_file(os.path.join(PROFILE_BASE_DIR, u, "portal.log"), 500) or _tail_file(os.path.join(PROFILE_BASE_DIR, "portal-deps.log"), 500)
         ap_err = _tail_file("/var/log/apache2/samba-manager-error.log", 600)
         ws_pid = 0
         ws_cmdline = ""
@@ -1323,6 +1338,7 @@ def firefox_diagnose(username):
             "xvfb_alive": bool(sess and _is_pid_alive(sess.get("xvfb_pid"))),
             "vnc_alive": bool(sess and _is_pid_alive(sess.get("vnc_pid"))),
             "firefox_alive": bool(sess and _is_pid_alive(sess.get("firefox_pid"))),
+            "portal_alive": bool(sess and sess.get("portal_pid") and _is_pid_alive(sess.get("portal_pid"))),
             "display": sess.get("display") if sess else None,
             "vnc_port": vnc_port,
             "vnc_rfb_ok": vnc_rfb_ok,
@@ -1341,6 +1357,7 @@ def firefox_diagnose(username):
             "websockify_log": ws_log,
             "x11vnc_log": vnc_log,
             "firefox_log": ff_log,
+            "portal_log": portal_log,
             "apache_error_log": ap_err,
         }
 
@@ -1462,10 +1479,23 @@ def _ensure_portal_deps():
     _PORTAL_DEPS_ATTEMPTED = True
     try:
         env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
-        subprocess.run(
-            ["apt-get", "-o", "DPkg::Lock::Timeout=30", "install", "-y", "-qq", "dbus", "python3-gi", "gir1.2-gtk-3.0"],
-            env=env, capture_output=True, text=True, timeout=90,
-        )
+        cmd_ins = [
+            "apt-get", "-o", "DPkg::Lock::Timeout=45", "install", "-y", "-qq",
+            "dbus", "python3-gi", "gir1.2-gtk-3.0",
+        ]
+        r1 = subprocess.run(cmd_ins, env=env, capture_output=True, text=True, timeout=90)
+        if r1.returncode != 0:
+            subprocess.run(
+                ["apt-get", "-o", "DPkg::Lock::Timeout=45", "update", "-qq"],
+                env=env, capture_output=True, text=True, timeout=90,
+            )
+            r1 = subprocess.run(cmd_ins, env=env, capture_output=True, text=True, timeout=120)
+        if r1.returncode != 0:
+            try:
+                with open(os.path.join(PROFILE_BASE_DIR, "portal-deps.log"), "w", encoding="utf-8") as lf:
+                    lf.write((r1.stdout or "") + "\n" + (r1.stderr or ""))
+            except OSError:
+                pass
     except Exception:
         return False
     return bool(shutil.which("dbus-daemon")) and _has_gi_gtk()
@@ -1486,11 +1516,13 @@ def _start_jailed_portal(env_info, base_env, preexec):
     dbus_bin = shutil.which("dbus-daemon")
     py_bin = "/usr/bin/python3" if os.path.isfile("/usr/bin/python3") else (shutil.which("python3") or "python3")
     dbus_sock = os.path.join(env_info["user_root"], "dbus.sock")
-    try:
-        if os.path.lexists(dbus_sock):
-            os.unlink(dbus_sock)
-    except OSError:
-        pass
+    ready_file = os.path.join(env_info["user_root"], "portal.ready")
+    for fp in (dbus_sock, ready_file):
+        try:
+            if os.path.lexists(fp):
+                os.unlink(fp)
+        except OSError:
+            pass
     dbus_addr = f"unix:path={dbus_sock}"
     dbus_proc = None
     portal_proc = None
@@ -1518,37 +1550,31 @@ def _start_jailed_portal(env_info, base_env, preexec):
             DBUS_SESSION_BUS_ADDRESS=dbus_addr,
             ISRBOX_HOME_ROOT=env_info["user_home"],
             ISRBOX_DOWNLOADS_DIR=env_info["downloads_dir"],
+            ISRBOX_PORTAL_READY_FILE=ready_file,
         )
         portal_log_path = os.path.join(env_info["user_root"], "portal.log")
-        portal_err = open(portal_log_path, "wb")
+        portal_log = open(portal_log_path, "wb")
         os.chown(portal_log_path, env_info["uid"], env_info["gid"])
         os.chmod(portal_log_path, 0o600)
         portal_proc = subprocess.Popen(
             [py_bin, portal_script],
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=portal_err,
+            stdout=portal_log,
+            stderr=portal_log,
             env=portal_env,
             preexec_fn=preexec,
         )
-        portal_err.close()
+        portal_log.close()
 
-        import select
         ready = False
-        p_deadline = time.time() + 3.5
+        p_deadline = time.time() + 4.0
         while time.time() < p_deadline:
             if portal_proc.poll() is not None:
                 break
-            rlist, _, _ = select.select([portal_proc.stdout], [], [], 0.15)
-            if rlist:
-                line = portal_proc.stdout.readline()
-                if b"PORTAL_READY" in line:
-                    ready = True
-                    break
-        try:
-            portal_proc.stdout.close()
-        except Exception:
-            pass
+            if os.path.isfile(ready_file):
+                ready = True
+                break
+            time.sleep(0.08)
 
         if ready and portal_proc.poll() is None:
             return dbus_proc, portal_proc, dbus_addr
@@ -1558,11 +1584,12 @@ def _start_jailed_portal(env_info, base_env, preexec):
     for p in (portal_proc, dbus_proc):
         if p and p.pid:
             _kill_pid(p.pid, wait_sec=0.8)
-    try:
-        if os.path.lexists(dbus_sock):
-            os.unlink(dbus_sock)
-    except OSError:
-        pass
+    for fp in (dbus_sock, ready_file):
+        try:
+            if os.path.lexists(fp):
+                os.unlink(fp)
+        except OSError:
+            pass
     return None, None, None
 
 

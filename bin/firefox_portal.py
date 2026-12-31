@@ -590,8 +590,18 @@ class PortalService:
         )
 
     def on_name_acquired(self, _conn, _name):
-        sys.stdout.write("PORTAL_READY\n")
-        sys.stdout.flush()
+        ready_file = os.environ.get("ISRBOX_PORTAL_READY_FILE")
+        if ready_file:
+            try:
+                with open(ready_file, "w", encoding="utf-8") as rf:
+                    rf.write("1\n")
+            except OSError:
+                pass
+        try:
+            sys.stdout.write("PORTAL_READY\n")
+            sys.stdout.flush()
+        except Exception:
+            pass
 
     def _handle_portal_get_prop(self, _conn, _sender, _path, _iface, prop_name):
         if prop_name == "version":
