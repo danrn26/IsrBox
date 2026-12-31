@@ -170,6 +170,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['ajax_admin_office_diag'
     api_json(['ok' => true, 'diag' => $decoded['diag'] ?? $decoded]);
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['download_local_ca'])) {
+    [$caRc, $caPem] = call_mgr(['--api-net-local-ca-pem'], 30);
+    if ($caRc !== 0 || strpos($caPem, 'BEGIN CERTIFICATE') === false) {
+        http_response_code(500);
+        header('Content-Type: text/plain; charset=utf-8');
+        echo $caPem !== '' ? $caPem : 'Failed to generate Local Root CA certificate.';
+        exit;
+    }
+    header('Content-Type: application/x-x509-ca-cert');
+    header('Content-Disposition: attachment; filename="IsrBox-Local-CA.crt"');
+    header('Cache-Control: no-store');
+    echo $caPem;
+    exit;
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['ajax_admin_status'])) {
     [$stRc, $rawJson] = call_mgr(['--api-status']);
     if ($stRc !== 0) {
@@ -616,17 +631,42 @@ if ($sub === 'add_user') {
     $mode = strtolower(trim((string)($_POST['net_mode'] ?? 'lan')));
     $port = trim((string)($_POST['net_port'] ?? ''));
     $dom = trim((string)($_POST['net_domain'] ?? ''));
-    $req2fa = isset($_POST['net_require_2fa_admins']) ? (!empty($_POST['net_require_2fa_admins']) ? '1' : '0') : '';
-    if (!in_array($mode, ['lan', 'internet'], true)) {
-        $msg = 'Invalid network mode (lan or internet).';
+    $domType = strtolower(trim((string)($_POST['net_domain_type'] ?? ($mode === 'lan' ? 'local' : 'internet'))));
+    if (!in_array($domType, ['local', 'internet'], true)) {
+        $domType = ($mode === 'lan') ? 'local' : 'internet';
+    }
+    if (!in_array($mode, ['lan', 'internet', 'gateway'], true)) {
+        $msg = 'Invalid network mode (lan, internet, or gateway).';
     } elseif ($port !== '' && (!preg_match('/^\d{1,5}$/', $port) || (int)$port < 1 || (int)$port > 65535)) {
         $msg = 'Invalid HTTPS port (1-65535).';
     } else {
-        set_time_limit(180);
-        [$rc, $msg] = call_mgr(['--api-sec-switch-mode', $mode, $port, $dom, $req2fa], 180);
+        $payload = [
+            'mode' => $mode,
+            'web_port' => $port,
+            'domain_type' => $domType,
+            'domain' => $dom,
+            'wan_iface' => trim((string)($_POST['net_wan_iface'] ?? '')),
+            'lan_iface' => trim((string)($_POST['net_lan_iface'] ?? '')),
+            'lan_cidr' => trim((string)($_POST['net_lan_cidr'] ?? '')),
+            'dhcp_enabled' => !empty($_POST['net_dhcp_enabled']),
+            'dns_enabled' => !empty($_POST['net_dns_enabled']) || !empty($_POST['net_dhcp_enabled']),
+            'dhcp_start' => trim((string)($_POST['net_dhcp_start'] ?? '')),
+            'dhcp_end' => trim((string)($_POST['net_dhcp_end'] ?? '')),
+            'dhcp_lease' => trim((string)($_POST['net_dhcp_lease'] ?? '24h')),
+            'dns_upstream' => trim((string)($_POST['net_dns_upstream'] ?? '1.1.1.1,9.9.9.9')),
+            'local_dns_records' => (string)($_POST['net_local_dns_records'] ?? ''),
+            'issue_local_ca' => !empty($_POST['net_issue_local_ca']),
+        ];
+        if (isset($_POST['net_require_2fa_admins_present'])) {
+            $payload['require_2fa_admins'] = !empty($_POST['net_require_2fa_admins']);
+        } elseif (isset($_POST['net_require_2fa_admins'])) {
+            $payload['require_2fa_admins'] = !empty($_POST['net_require_2fa_admins']);
+        }
+        set_time_limit(240);
+        [$rc, $msg] = call_mgr(['--api-net-apply', json_encode($payload, JSON_UNESCAPED_UNICODE)], 240);
         if ($rc === 0) {
             $sw = json_decode($msg, true) ?: [];
-            $newPort = (int)($sw['new_port'] ?? ($mode === 'internet' ? 443 : 8088));
+            $newPort = (int)($sw['new_port'] ?? ($mode === 'lan' ? 8088 : 443));
             $portChanged = !empty($sw['port_changed']);
             $reqHost = preg_replace('/:\d+$/', '', (string)($_SERVER['HTTP_HOST'] ?? ''));
             $targetHost = $reqHost !== '' ? $reqHost : ($dom !== '' ? $dom : (string)($sw['lan_ip'] ?? ''));
@@ -641,11 +681,28 @@ if ($sub === 'add_user') {
             if ($portChanged) {
                 $refreshStatus = false;
             }
-            $okMsg = $mode === 'internet'
-                ? "Server switched to INTERNET mode (HTTPS :{$newPort}, strict firewall, WebDAV ON)."
-                : "Server switched to LAN mode (HTTPS :{$newPort}, standard LAN firewall).";
+            if ($mode === 'gateway') {
+                $okMsg = "Mode GATEWAY activé (HTTPS :{$newPort}, Firewall WAN + NAT LAN" . (!empty($payload['dhcp_enabled']) ? ' + DHCP/DNS' : '') . ").";
+            } elseif ($mode === 'internet') {
+                $okMsg = "Mode INTERNET activé (HTTPS :{$newPort}, Pare-feu strict, WebDAV ON).";
+            } else {
+                $okMsg = "Mode LAN activé (HTTPS :{$newPort}, sans pare-feu).";
+            }
         }
     }
+} elseif ($sub === 'sec_dns_check') {
+    $dom = trim((string)($_POST['domain'] ?? ''));
+    [$rc, $msg] = call_mgr(['--api-net-dns-check', $dom], 20);
+    if ($rc === 0) {
+        $res = json_decode($msg, true) ?: [];
+        api_json(['ok' => true, 'dns' => $res]);
+    }
+    api_json(['ok' => false, 'error' => $msg]);
+} elseif ($sub === 'sec_local_ca_issue') {
+    $dom = trim((string)($_POST['domain'] ?? ''));
+    set_time_limit(60);
+    [$rc, $msg] = call_mgr(['--api-net-local-ca-issue', $dom], 60);
+    $okMsg = 'Certificat HTTPS signé par la CA Locale IsrBox — téléchargez IsrBox-Local-CA.crt pour supprimer l\'avertissement.';
 } elseif ($sub === 'install_module') {
     $mod = strtolower(trim((string)($_POST['module'] ?? '')));
     if (!in_array($mod, ['firefox', 'calibre', 'office'], true)) {

@@ -27,6 +27,7 @@ MUTATING_CMDS = {
     "--api-sec-f2b-unban", "--api-sec-2fa-admin-reset",
     "--api-sec-2fa-verify", "--api-sec-2fa-confirm", "--api-sec-2fa-disable", "--api-sec-2fa-regen-codes",
     "--api-sec-switch-mode", "--api-sec-set-mode-meta", "--api-module-install",
+    "--api-net-apply", "--api-net-local-ca-issue",
     "--api-qc-hub-setup", "--api-qc-hub-add", "--api-qc-hub-toggle", "--api-qc-hub-del", "--api-qc-hub-ssl",
     "--api-qc-client-activate", "--api-qc-client-deactivate",
     "--api-webdav-set",

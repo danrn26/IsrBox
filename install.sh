@@ -68,23 +68,43 @@ esac
 echo ""
 
 # ------------------------------------------------------------
-# 2. EXPOSURE MODE: LAN vs INTERNET
+# 2. NETWORK MODE: LAN vs INTERNET vs GATEWAY (INTERNET + LAN)
 # ------------------------------------------------------------
 echo "2) $(msg \
-  "Où sera utilisé ce serveur ?" \
-  "Where will this server be deployed?" \
-  "¿Dónde se utilizará este servidor?")"
+  "Choisissez le mode réseau du serveur (modifiable plus tard dans Admin) :" \
+  "Choose server network mode (switchable later in Admin):" \
+  "Elige el modo de red del servidor (cambiable después en Admin):")"
 echo "   [1] $(msg \
-  "LAN — Réseau local / bureau privé (port 8088, SMB local ouvert, pare-feu standard)" \
-  "LAN — Local / private network (port 8088, local SMB open, standard firewall)" \
-  "LAN — Red local / oficina privada (puerto 8088, SMB local abierto, cortafuegos estándar)")"
+  "LAN uniquement — Réseau local SANS pare-feu (port 8088, SMB local ouvert)" \
+  "LAN Only — Local network WITHOUT firewall (port 8088, local SMB open)" \
+  "Solo LAN — Red local SIN cortafuegos (puerto 8088, SMB local abierto)")"
 echo "   [2] $(msg \
-  "Internet — Serveur exposé publiquement (port 443, pare-feu strict, WebDAV HTTPS, Let's Encrypt optionnel)" \
-  "Internet — Publicly exposed server (port 443, strict firewall, HTTPS WebDAV, optional Let's Encrypt)" \
-  "Internet — Servidor expuesto a Internet (puerto 443, cortafuegos estricto, WebDAV HTTPS, Let's Encrypt opcional)")"
+  "Web Internet — Exposé publiquement AVEC pare-feu strict (port 443, WebDAV HTTPS)" \
+  "Web Internet — Publicly exposed WITH strict firewall (port 443, WebDAV HTTPS)" \
+  "Web Internet — Expuesto públicamente CON cortafuegos estricto (puerto 443, WebDAV)")"
+echo "   [3] $(msg \
+  "Web Internet + LAN (Gateway) — Pare-feu WAN + Passerelle NAT + DHCP/DNS (port 443)" \
+  "Web Internet + LAN (Gateway) — WAN Firewall + NAT Gateway + DHCP/DNS (port 443)" \
+  "Web Internet + LAN (Gateway) — Cortafuegos WAN + NAT + DHCP/DNS (puerto 443)")"
 
-tty_read "   👉 $(msg "Choix [1/2] (défaut: 1): " "Choice [1/2] (default: 1): " "Opción [1/2] (predeterminado: 1): ")" NET_CHOICE "1"
-if [[ "${NET_CHOICE,,}" == "2" || "${NET_CHOICE,,}" == "internet" || "${NET_CHOICE,,}" == "wan" || "${NET_CHOICE,,}" == "public" ]]; then
+tty_read "   👉 $(msg "Choix [1/2/3] (défaut: 1): " "Choice [1/2/3] (default: 1): " "Opción [1/2/3] (predeterminado: 1): ")" NET_CHOICE "1"
+GW_WAN_IFACE=""
+GW_LAN_IFACE=""
+GW_LAN_CIDR="192.168.50.1/24"
+GW_DHCP_ENABLED="false"
+if [[ "${NET_CHOICE,,}" == "3" || "${NET_CHOICE,,}" == "gateway" || "${NET_CHOICE,,}" == "gw" ]]; then
+  NET_MODE="gateway"
+  DEFAULT_PORT="443"
+  DEF_WAN="$(ip -4 route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}')"
+  AVAIL_NICS="$(ip -o link show 2>/dev/null | awk -F': ' '$2 !~ /^(lo|wg|docker|br-|veth|virbr)/ {print $2}' | tr '\n' ' ')"
+  DEF_LAN="$(for n in $AVAIL_NICS; do [[ "$n" != "$DEF_WAN" ]] && { echo "$n"; break; }; done)"
+  echo "   🔌 $(msg "Cartes réseau détectées" "Detected network interfaces" "Tarjetas de red detectadas"): ${AVAIL_NICS:-none}"
+  tty_read "   🌍 $(msg "Interface WAN / Internet (défaut: ${DEF_WAN:-eth0}): " "WAN / Internet interface (default: ${DEF_WAN:-eth0}): " "Interfaz WAN / Internet (pred.: ${DEF_WAN:-eth0}): ")" GW_WAN_IFACE "${DEF_WAN:-eth0}"
+  tty_read "   🏠 $(msg "Interface LAN / Réseau local (défaut: ${DEF_LAN:-eth1}): " "LAN / Local network interface (default: ${DEF_LAN:-eth1}): " "Interfaz LAN / Red local (pred.: ${DEF_LAN:-eth1}): ")" GW_LAN_IFACE "${DEF_LAN:-eth1}"
+  tty_read "   🔢 $(msg "IP Passerelle LAN / CIDR (défaut: 192.168.50.1/24): " "LAN Gateway IP / CIDR (default: 192.168.50.1/24): " "IP Puerta de enlace LAN / CIDR (pred.: 192.168.50.1/24): ")" GW_LAN_CIDR "192.168.50.1/24"
+  tty_read "   🧭 $(msg "Activer le serveur DHCP + DNS local (dnsmasq) sur le LAN ? [O/n]: " "Enable built-in DHCP + Local DNS (dnsmasq) on LAN? [Y/n]: " "¿Activar servidor DHCP + DNS local (dnsmasq) en LAN? [S/n]: ")" INP_DHCP "y"
+  is_yes "$INP_DHCP" && GW_DHCP_ENABLED="true"
+elif [[ "${NET_CHOICE,,}" == "2" || "${NET_CHOICE,,}" == "internet" || "${NET_CHOICE,,}" == "wan" || "${NET_CHOICE,,}" == "public" ]]; then
   NET_MODE="internet"
   DEFAULT_PORT="443"
 else
@@ -151,7 +171,7 @@ NETBIOS_NAME="$(printf '%s' "${SERVER_SHORT}" | tr -cd 'a-zA-Z0-9-' | cut -c1-15
 echo ""
 
 # ------------------------------------------------------------
-# 5. NETWORK PORT, TLS & OPTIONAL MODULES
+# 5. NETWORK PORT, DOMAIN (INTERNET / LOCAL), TLS & OPTIONAL MODULES
 # ------------------------------------------------------------
 tty_read "🌐 $(msg "Port HTTPS Web (défaut: ${DEFAULT_PORT}): " "Web HTTPS port (default: ${DEFAULT_PORT}): " "Puerto HTTPS Web (predeterminado: ${DEFAULT_PORT}): ")" INP_PORT "${DEFAULT_PORT}"
 WEB_PORT="${DEFAULT_PORT}"
@@ -159,22 +179,40 @@ if [[ "$INP_PORT" =~ ^[0-9]+$ ]] && (( INP_PORT >= 1 && INP_PORT <= 65535 )); th
   WEB_PORT="$INP_PORT"
 fi
 
+DOMAIN_TYPE="local"
 PUBLIC_DOMAIN=""
 LE_EMAIL=""
+ISSUE_LOCAL_CA="false"
 REQUIRE_2FA_ADMINS="false"
-if [[ "$NET_MODE" == "internet" ]]; then
+
+if [[ "$NET_MODE" == "internet" || "$NET_MODE" == "gateway" ]]; then
+  DOMAIN_TYPE="internet"
   DEFAULT_DOM=""
   [[ "$SERVER_NAME" == *.* ]] && DEFAULT_DOM="$SERVER_NAME"
-  tty_read "🌍 $(msg "Nom de domaine public pour Let's Encrypt (laisser vide pour auto-signé${DEFAULT_DOM:+, défaut: $DEFAULT_DOM}): " "Public domain for Let's Encrypt (leave blank for self-signed${DEFAULT_DOM:+, default: $DEFAULT_DOM}): " "Dominio público para Let's Encrypt (vacío para autofirmado${DEFAULT_DOM:+, pred.: $DEFAULT_DOM}): ")" PUBLIC_DOMAIN "${DEFAULT_DOM}"
-  PUBLIC_DOMAIN="$(printf '%s' "$PUBLIC_DOMAIN" | tr -d '[:space:]')"
-  if [[ -n "$PUBLIC_DOMAIN" ]]; then
-    tty_read "📧 $(msg "Email pour le certificat Let's Encrypt (laisser vide pour ignorer): " "Email for Let's Encrypt certificate (leave blank to skip): " "Email para el certificado Let's Encrypt (vacío para omitir): ")" LE_EMAIL ""
-    LE_EMAIL="$(printf '%s' "$LE_EMAIL" | tr -d '[:space:]')"
+  tty_read "🌍 $(msg "Type de domaine — [1] Internet public (défaut) / [2] Local (.local / .lan) [1/2]: " "Domain type — [1] Public Internet (default) / [2] Local (.local / .lan) [1/2]: " "Tipo de dominio — [1] Internet público (pred.) / [2] Local (.local / .lan) [1/2]: ")" DT_CH "1"
+  [[ "${DT_CH,,}" == "2" || "${DT_CH,,}" == "local" ]] && DOMAIN_TYPE="local"
+  if [[ "$DOMAIN_TYPE" == "internet" ]]; then
+    tty_read "🌍 $(msg "Nom de domaine public pour Let's Encrypt (laisser vide pour auto-signé${DEFAULT_DOM:+, défaut: $DEFAULT_DOM}): " "Public domain for Let's Encrypt (leave blank for self-signed${DEFAULT_DOM:+, default: $DEFAULT_DOM}): " "Dominio público para Let's Encrypt (vacío para autofirmado${DEFAULT_DOM:+, pred.: $DEFAULT_DOM}): ")" PUBLIC_DOMAIN "${DEFAULT_DOM}"
+    PUBLIC_DOMAIN="$(printf '%s' "$PUBLIC_DOMAIN" | tr -d '[:space:]')"
+    if [[ -n "$PUBLIC_DOMAIN" ]]; then
+      tty_read "📧 $(msg "Email pour le certificat Let's Encrypt (laisser vide pour ignorer): " "Email for Let's Encrypt certificate (leave blank to skip): " "Email para el certificado Let's Encrypt (vacío para omitir): ")" LE_EMAIL ""
+      LE_EMAIL="$(printf '%s' "$LE_EMAIL" | tr -d '[:space:]')"
+    fi
+  else
+    tty_read "🏠 $(msg "Nom de domaine local (défaut: ${SERVER_SHORT}.local): " "Local domain name (default: ${SERVER_SHORT}.local): " "Dominio local (pred.: ${SERVER_SHORT}.local): ")" PUBLIC_DOMAIN "${SERVER_SHORT}.local"
+    PUBLIC_DOMAIN="$(printf '%s' "$PUBLIC_DOMAIN" | tr -d '[:space:]')"
+    ISSUE_LOCAL_CA="true"
   fi
   tty_read "🔐 $(msg "Exiger la 2FA (Authenticator) pour les administrateurs ? [O/n]: " "Require 2FA (Authenticator) for administrators? [Y/n]: " "¿Exigir 2FA (Authenticator) para administradores? [S/n]: ")" INP_2FA "y"
   if is_yes "$INP_2FA"; then
     REQUIRE_2FA_ADMINS="true"
   fi
+else
+  DOMAIN_TYPE="local"
+  tty_read "🏠 $(msg "Nom de domaine local (ex: ${SERVER_SHORT}.local ou box.maison.lan, défaut: ${SERVER_SHORT}.local): " "Local domain name (e.g. ${SERVER_SHORT}.local or box.home.lan, default: ${SERVER_SHORT}.local): " "Dominio local (ej: ${SERVER_SHORT}.local, pred.: ${SERVER_SHORT}.local): ")" PUBLIC_DOMAIN "${SERVER_SHORT}.local"
+  PUBLIC_DOMAIN="$(printf '%s' "$PUBLIC_DOMAIN" | tr -d '[:space:]')"
+  tty_read "🏛️  $(msg "Générer une Autorité de Certification Locale (CA) pour supprimer l'avertissement HTTPS en LAN ? [O/n]: " "Generate a Local Root CA certificate to remove LAN HTTPS browser warnings? [Y/n]: " "¿Generar CA Raíz Local para eliminar los avisos HTTPS en LAN? [S/n]: ")" INP_CA "y"
+  is_yes "$INP_CA" && ISSUE_LOCAL_CA="true"
 fi
 
 tty_read "🦊 $(msg "Installer Firefox (navigateur distant + TigerVNC/noVNC) ? [O/n]: " "Install Firefox (remote browser + TigerVNC/noVNC)? [Y/n]: " "¿Instalar Firefox (navegador remoto + TigerVNC/noVNC)? [S/n]: ")" INSTALL_FIREFOX "y"
@@ -185,17 +223,26 @@ tty_read "📊 $(msg "Installer IsrBox Office / Collabora Online maintenant (~45
 # SUMMARY & CONFIRMATION
 # ------------------------------------------------------------
 LATER_HINT="$(msg "installable plus tard dans Admin" "installable later in Admin" "instalable después en Admin")"
+MODE_DESC="$(msg "SANS pare-feu" "NO firewall" "SIN cortafuegos")"
+if [[ "$NET_MODE" == "internet" ]]; then
+  MODE_DESC="$(msg "Pare-feu STRICT + WebDAV" "STRICT firewall + WebDAV" "Cortafuegos ESTRICTO + WebDAV")"
+elif [[ "$NET_MODE" == "gateway" ]]; then
+  MODE_DESC="$(msg "Pare-feu WAN + Gateway NAT (${GW_WAN_IFACE}↔${GW_LAN_IFACE})" "WAN Firewall + NAT Gateway (${GW_WAN_IFACE}↔${GW_LAN_IFACE})" "Cortafuegos WAN + Gateway NAT (${GW_WAN_IFACE}↔${GW_LAN_IFACE})")"
+fi
 echo ""
 echo "============================================================"
 echo "  📋 $(msg "Récapitulatif de l'installation IsrBox" "IsrBox Installation Summary" "Resumen de instalación de IsrBox")"
 echo "============================================================"
 echo "  1. $(msg "Langue" "Language" "Idioma")            : ${UI_LANG^^}"
-echo "  2. $(msg "Exposition" "Network mode" "Modo de red")        : ${NET_MODE^^} ($(msg "Pare-feu" "Firewall" "Cortafuegos"): $([[ "$NET_MODE" == "internet" ]] && echo "STRICT + WebDAV" || echo "STANDARD LAN") — $(msg "modifiable dans Admin -> Sécurité" "switchable later in Admin -> Security" "cambiable después en Admin -> Seguridad"))"
+echo "  2. $(msg "Mode réseau" "Network mode" "Modo de red")       : ${NET_MODE^^} (${MODE_DESC})"
+if [[ "$NET_MODE" == "gateway" ]]; then
+  echo "     Gateway LAN       : ${GW_LAN_IFACE} (${GW_LAN_CIDR}) · DHCP/DNS: ${GW_DHCP_ENABLED^^}"
+fi
 echo "  3. $(msg "Administrateur" "Admin user" "Administrador")    : ${ADMIN_USER}"
 echo "  4. $(msg "Nom du serveur" "Server name" "Servidor")    : ${SERVER_NAME}"
 echo "     $(msg "Port HTTPS Web" "Web HTTPS port" "Puerto HTTPS")    : ${WEB_PORT}"
 if [[ -n "$PUBLIC_DOMAIN" ]]; then
-  echo "     $(msg "Domaine public" "Public domain" "Dominio público")    : ${PUBLIC_DOMAIN} $([[ -n "$LE_EMAIL" ]] && echo "(Let's Encrypt: ${LE_EMAIL})" || echo "(TLS self-signed)")"
+  echo "     $(msg "Domaine" "Domain" "Dominio")           : ${PUBLIC_DOMAIN} (${DOMAIN_TYPE^^})$([[ -n "$LE_EMAIL" ]] && echo " · Let's Encrypt: ${LE_EMAIL}" || ([[ "$ISSUE_LOCAL_CA" == "true" ]] && echo " · IsrBox Local CA"))"
 fi
 echo "     Firefox           : $(is_yes "$INSTALL_FIREFOX" && echo "ON" || echo "OFF (${LATER_HINT})")"
 echo "     Calibre           : $(is_yes "$INSTALL_CALIBRE" && echo "ON" || echo "OFF (${LATER_HINT})")"
@@ -658,7 +705,7 @@ if is_yes "$INSTALL_OFFICE"; then
 fi
 
 HSTS_VAL="false"
-if [[ "$NET_MODE" == "internet" && -n "$PUBLIC_DOMAIN" && -n "$LE_EMAIL" ]]; then
+if [[ ( "$NET_MODE" == "internet" || "$NET_MODE" == "gateway" ) && "$DOMAIN_TYPE" == "internet" && -n "$PUBLIC_DOMAIN" && -n "$LE_EMAIL" ]]; then
   echo "🔐 $(msg "Demande du certificat Let's Encrypt pour ${PUBLIC_DOMAIN}..." "Requesting Let's Encrypt certificate for ${PUBLIC_DOMAIN}..." "Solicitando certificado Let's Encrypt para ${PUBLIC_DOMAIN}...")"
   if python3 "${APP_BASE}/bin/samba-manager-db.py" --api-sec-letsencrypt "${PUBLIC_DOMAIN}" "${LE_EMAIL}" "standalone" >/dev/null 2>&1; then
     HSTS_VAL="true"
@@ -667,20 +714,33 @@ if [[ "$NET_MODE" == "internet" && -n "$PUBLIC_DOMAIN" && -n "$LE_EMAIL" ]]; the
   fi
 fi
 
-echo "🛡️ $(msg "Application du durcissement Apache, Fail2ban & Pare-feu (${NET_MODE^^})..." "Applying Apache hardening, Fail2ban & Firewall (${NET_MODE^^})..." "Aplicando seguridad Apache, Fail2ban y Cortafuegos (${NET_MODE^^})...")"
-SEC_JSON="{\"require_2fa_admins\":${REQUIRE_2FA_ADMINS},\"require_2fa_all\":false,\"session_idle_timeout_min\":60,\"hsts_enabled\":${HSTS_VAL},\"fail2ban_enabled\":true,\"fail2ban_maxretry\":5,\"fail2ban_findtime_min\":15,\"fail2ban_bantime_min\":60,\"fail2ban_protect_ssh\":true,\"trust_proxy_headers\":false}"
+echo "🛡️ $(msg "Application du mode réseau (${NET_MODE^^}), domaine, pare-feu & durcissement..." "Applying network mode (${NET_MODE^^}), domain, firewall & hardening..." "Aplicando modo de red (${NET_MODE^^}), dominio, cortafuegos y seguridad...")"
+F2B_ENABLED="false"
+[[ "$NET_MODE" == "internet" || "$NET_MODE" == "gateway" ]] && F2B_ENABLED="true"
+SEC_JSON="{\"require_2fa_admins\":${REQUIRE_2FA_ADMINS},\"require_2fa_all\":false,\"session_idle_timeout_min\":60,\"hsts_enabled\":${HSTS_VAL},\"fail2ban_enabled\":${F2B_ENABLED},\"fail2ban_maxretry\":5,\"fail2ban_findtime_min\":15,\"fail2ban_bantime_min\":60,\"fail2ban_protect_ssh\":true,\"trust_proxy_headers\":false}"
 python3 "${APP_BASE}/bin/samba-manager-db.py" --api-sec-set-settings "${SEC_JSON}" >/dev/null 2>&1 || true
-python3 "${APP_BASE}/bin/samba-manager-db.py" --api-sec-set-mode-meta "${NET_MODE}" "${PUBLIC_DOMAIN}" >/dev/null 2>&1 || true
 
-if [[ "$NET_MODE" == "internet" ]]; then
-  python3 "${APP_BASE}/bin/samba-manager-db.py" --api-webdav-set 1 0 >/dev/null 2>&1 || true
-  python3 "${APP_BASE}/bin/samba-manager-db.py" --api-fw-defaults strict >/dev/null 2>&1 || true
-  if [[ "$HSTS_VAL" == "true" ]]; then
-    iptables -I INPUT 3 -p tcp --dport 80 -m comment --comment "Let's Encrypt ACME" -j ACCEPT >/dev/null 2>&1 || true
-    iptables-save > /etc/iptables/rules.v4 2>/dev/null || true
-  fi
-else
-  python3 "${APP_BASE}/bin/samba-manager-db.py" --api-fw-defaults standard >/dev/null 2>&1 || true
+NET_PAYLOAD="$(NET_MODE="$NET_MODE" WEB_PORT="$WEB_PORT" DOMAIN_TYPE="$DOMAIN_TYPE" PUBLIC_DOMAIN="$PUBLIC_DOMAIN" GW_WAN_IFACE="$GW_WAN_IFACE" GW_LAN_IFACE="$GW_LAN_IFACE" GW_LAN_CIDR="$GW_LAN_CIDR" GW_DHCP_ENABLED="$GW_DHCP_ENABLED" ISSUE_LOCAL_CA="$ISSUE_LOCAL_CA" REQUIRE_2FA_ADMINS="$REQUIRE_2FA_ADMINS" python3 -c '
+import json, os
+print(json.dumps({
+  "mode": os.environ["NET_MODE"],
+  "web_port": os.environ["WEB_PORT"],
+  "domain_type": os.environ["DOMAIN_TYPE"],
+  "domain": os.environ["PUBLIC_DOMAIN"],
+  "wan_iface": os.environ["GW_WAN_IFACE"],
+  "lan_iface": os.environ["GW_LAN_IFACE"],
+  "lan_cidr": os.environ["GW_LAN_CIDR"],
+  "dhcp_enabled": os.environ["GW_DHCP_ENABLED"] == "true",
+  "dns_enabled": os.environ["GW_DHCP_ENABLED"] == "true",
+  "issue_local_ca": os.environ["ISSUE_LOCAL_CA"] == "true",
+  "require_2fa_admins": os.environ["REQUIRE_2FA_ADMINS"] == "true",
+}))
+')"
+python3 "${APP_BASE}/bin/samba-manager-db.py" --api-net-apply "${NET_PAYLOAD}" >/dev/null 2>&1 || true
+
+if [[ "$HSTS_VAL" == "true" ]]; then
+  iptables -I INPUT 3 -p tcp --dport 80 -m comment --comment "Let's Encrypt ACME" -j ACCEPT >/dev/null 2>&1 || true
+  iptables-save > /etc/iptables/rules.v4 2>/dev/null || true
 fi
 
 # Also open ports in UFW if UFW is active
@@ -721,15 +781,21 @@ echo "============================================================"
 echo "🌐 $(msg "Bureau Web" "Web Desktop" "Escritorio Web") : https://${DISPLAY_HOST}${URL_PORT_SUFFIX}"
 echo "📱 $(msg "App Mobile" "Mobile PWA" "App Móvil") : https://${DISPLAY_HOST}${URL_PORT_SUFFIX}/m/"
 echo "🏷️  $(msg "Serveur" "Server" "Servidor")    : ${SERVER_NAME} (NetBIOS: ${NETBIOS_NAME})"
-echo "🌍 $(msg "Mode" "Mode" "Modo")       : ${NET_MODE^^} ($(msg "modifiable plus tard dans Admin -> Sécurité" "switchable anytime in Admin -> Security" "cambiable en Admin -> Seguridad"))"
+echo "🌍 $(msg "Mode" "Mode" "Modo")       : ${NET_MODE^^} ($(msg "modifiable plus tard dans Admin -> Sécurité -> Mode réseau" "switchable anytime in Admin -> Security -> Network Mode" "cambiable en Admin -> Seguridad -> Modo de red"))"
 echo "👤 $(msg "Admin" "Admin" "Admin")      : ${ADMIN_USER}"
 echo "📁 $(msg "Données" "Data path" "Datos")    : ${DATA_DIR}"
 echo "💾 $(msg "Sauvegardes" "Backups" "Copias") : ${BACKUP_DIR}"
-if [[ "$NET_MODE" == "internet" ]]; then
+if [[ "$NET_MODE" == "gateway" ]]; then
+  echo "🔀 Gateway    : WAN=${GW_WAN_IFACE} ↔ LAN=${GW_LAN_IFACE} (${GW_LAN_CIDR}) · DHCP/DNS=${GW_DHCP_ENABLED^^}"
+  echo "🌐 WebDAV     : https://${DISPLAY_HOST}${URL_PORT_SUFFIX}/webdav/"
+elif [[ "$NET_MODE" == "internet" ]]; then
   echo "🌐 WebDAV     : https://${DISPLAY_HOST}${URL_PORT_SUFFIX}/webdav/"
   echo "🔌 $(msg "Ports WAN" "WAN Ports" "Puertos WAN")  : ${WEB_PORT}/tcp (HTTPS/WebDAV), 51820/udp (WireGuard) — SMB 445 $(msg "bloqué sur WAN" "blocked on WAN" "bloqueado en WAN")"
 else
-  echo "🔌 $(msg "Ports LAN" "LAN Ports" "Puertos LAN")  : ${WEB_PORT}/tcp (Web), 445/tcp (SMB LAN), 51820/udp (WireGuard)"
+  echo "🔓 $(msg "Pare-feu" "Firewall" "Cortafuegos")   : $(msg "Désactivé (Mode LAN)" "Disabled (LAN Mode)" "Desactivado (Modo LAN)") — ${WEB_PORT}/tcp, 445/tcp, 51820/udp"
+fi
+if [[ "$ISSUE_LOCAL_CA" == "true" ]]; then
+  echo "🏛️  $(msg "CA Locale" "Local CA" "CA Local")  : $(msg "Téléchargez IsrBox-Local-CA.crt dans Admin -> Sécurité -> Mode réseau / SSL" "Download IsrBox-Local-CA.crt in Admin -> Security -> Network Mode / SSL" "Descarga IsrBox-Local-CA.crt en Admin -> Seguridad -> Modo de red / SSL")"
 fi
 echo "📦 $(msg "Modules" "Modules" "Módulos")    : $(msg "Firefox, Calibre et Office sont installables/gérables à tout moment dans Admin." "Firefox, Calibre & Office can be installed anytime in Admin." "Firefox, Calibre y Office se pueden instalar en cualquier momento en Admin.")"
 echo "============================================================"

@@ -150,7 +150,7 @@ def api_do_update(conn):
         "samba-manager-db.py", "samba-manager-socketd.py", "firefox_manager.py",
         "pdf_manager.py", "security_manager.py", "mail_helper.py", "epub_helper.py",
         "webdav_manager.py", "webdav_server.py", "office_manager.py", "office_wopi_server.py",
-        "quickconnect_manager.py", "archive_manager.py", "photos_manager.py",
+        "quickconnect_manager.py", "archive_manager.py", "photos_manager.py", "network_manager.py",
     ):
         fp = os.path.join(BIN_DIR, pyf)
         if os.path.isfile(fp):
@@ -2504,10 +2504,10 @@ def _fw_ensure_rule(chain, spec):
             raise RuntimeError((r.stderr or r.stdout or "iptables error").strip())
 
 
-def _fw_apply_defaults(conn, profile="standard"):
+def _fw_apply_defaults(conn, profile="standard", wan_iface="", lan_iface=""):
     prof = (profile or "standard").strip().lower()
-    if prof not in ("standard", "strict", "open"):
-        raise ValueError("Invalid firewall default profile (expected standard, strict, or open).")
+    if prof not in ("standard", "strict", "open", "gateway"):
+        raise ValueError("Invalid firewall default profile (expected standard, strict, gateway, or open).")
 
     web_port = _fw_detect_web_port()
     ssh_port = _fw_detect_ssh_port()
@@ -2518,14 +2518,25 @@ def _fw_apply_defaults(conn, profile="standard"):
     run(["iptables", "-P", "OUTPUT", "ACCEPT"])
     run(["iptables", "-F", "INPUT"])
 
+    # Always clear previous IsrBox Gateway NAT/FORWARD rules before applying the target profile
+    try:
+        _get_network_mod().remove_gateway_nat_rules()
+    except Exception:
+        pass
+
     if prof == "open":
+        run(["iptables", "-P", "FORWARD", "ACCEPT"])
         _fw_save()
-        log_audit(conn, "FW_DEFAULTS", "open", "Reset INPUT firewall to ACCEPT all")
+        log_audit(conn, "FW_DEFAULTS", "open", "Firewall disabled (LAN mode: INPUT/FORWARD ACCEPT)")
         return {"profile": "open", "web_port": web_port, "ssh_port": ssh_port, "wg_port": wg_port}
 
     # Core stateful & loopback rules (required for Firefox/noVNC, MariaDB, Mail, apt, updates)
     _fw_ensure_rule("INPUT", ["-i", "lo", "-m", "comment", "--comment", "IsrBox Loopback", "-j", "ACCEPT"])
     _fw_ensure_rule("INPUT", ["-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED", "-m", "comment", "--comment", "Established connections", "-j", "ACCEPT"])
+
+    # In Gateway mode, trust the dedicated LAN interface (SMB, DHCP, DNS, Web, mDNS)
+    if prof == "gateway" and lan_iface:
+        _fw_ensure_rule("INPUT", ["-i", lan_iface, "-m", "comment", "--comment", "IsrBox Gateway LAN", "-j", "ACCEPT"])
 
     # Essential management & Web UI ports (never lock out!)
     _fw_ensure_rule("INPUT", ["-p", "tcp", "--dport", str(ssh_port), "-m", "comment", "--comment", "SSH Admin", "-j", "ACCEPT"])
@@ -2545,8 +2556,15 @@ def _fw_apply_defaults(conn, profile="standard"):
     except Exception:
         pass
 
-    # Samba SMB shares
-    if prof == "strict":
+    # Samba SMB shares (in strict/gateway mode, NEVER exposed on public WAN!)
+    if prof == "gateway":
+        if not lan_iface:
+            for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"):
+                _fw_ensure_rule("INPUT", ["-p", "tcp", "--dport", "445", "-s", cidr, "-m", "comment", "--comment", "Samba SMB LAN", "-j", "ACCEPT"])
+                _fw_ensure_rule("INPUT", ["-p", "tcp", "--dport", "139", "-s", cidr, "-m", "comment", "--comment", "Samba NetBIOS LAN", "-j", "ACCEPT"])
+        if wan_iface and lan_iface and wan_iface != lan_iface:
+            _get_network_mod().apply_gateway_nat(wan_iface, lan_iface, enable=True)
+    elif prof == "strict":
         for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"):
             _fw_ensure_rule("INPUT", ["-p", "tcp", "--dport", "445", "-s", cidr, "-m", "comment", "--comment", "Samba SMB LAN", "-j", "ACCEPT"])
             _fw_ensure_rule("INPUT", ["-p", "tcp", "--dport", "139", "-s", cidr, "-m", "comment", "--comment", "Samba NetBIOS LAN", "-j", "ACCEPT"])
@@ -2569,7 +2587,7 @@ def _fw_apply_defaults(conn, profile="standard"):
         pass
 
     _fw_save()
-    log_audit(conn, "FW_DEFAULTS", prof, f"Applied IsrBox {prof} firewall defaults (Web:{web_port}, SSH:{ssh_port}, WG:{wg_port})")
+    log_audit(conn, "FW_DEFAULTS", prof, f"Applied IsrBox {prof} firewall defaults (Web:{web_port}, SSH:{ssh_port}, WG:{wg_port}, WAN:{wan_iface or '-'}, LAN:{lan_iface or '-'})")
     return {"profile": prof, "web_port": web_port, "ssh_port": ssh_port, "wg_port": wg_port}
 
 
@@ -2654,6 +2672,7 @@ def _collect_services_detail():
         ("wg-quick@wg-qc", "QuickConnect Tunnel", "network", "⚡"),
         ("wsdd-server", "Windows Discovery (WSDD)", "network", "🪟"),
         ("avahi-daemon", "mDNS Discovery (Avahi)", "network", "🍏"),
+        ("dnsmasq", "DHCP & Local DNS (dnsmasq)", "network", "🧭"),
         ("coolwsd", "Collabora Office", "apps", "📊"),
         ("isrbox-wopi", "IsrBox WOPI", "apps", "📝"),
         ("samba-auto-backup.timer", "Auto Backup (Timer)", "apps", "💾"),
@@ -3146,25 +3165,72 @@ def _get_office_admin_overview():
     except Exception:
         return {"installed": False, "enabled": False, "read_only": False, "ready": False}
 
+def _get_network_mod():
+    if BIN_DIR not in sys.path:
+        sys.path.insert(0, BIN_DIR)
+    import network_manager as nm
+    return nm
+
+
+def _load_network_config(conn, st=None, sec_ov=None):
+    st = st if isinstance(st, dict) else get_settings(conn)
+    nm = _get_network_mod()
+    raw = {}
+    if st.get("network_config"):
+        try:
+            raw = json.loads(st["network_config"])
+        except Exception:
+            raw = {}
+    if not raw.get("mode"):
+        saved_mode = str(st.get("network_mode") or "").strip().lower()
+        if saved_mode in ("lan", "internet", "gateway"):
+            raw["mode"] = saved_mode
+        else:
+            web_port = _fw_detect_web_port()
+            tls_le = bool(((sec_ov or {}).get("tls") or {}).get("is_letsencrypt"))
+            raw["mode"] = "internet" if (web_port == 443 or tls_le) else "lan"
+    if not raw.get("domain"):
+        pub_dom = str(st.get("public_domain") or "").strip()
+        if not pub_dom:
+            tls_sn = str(((sec_ov or {}).get("tls") or {}).get("server_name") or "").strip()
+            if "." in tls_sn:
+                pub_dom = tls_sn
+        raw["domain"] = pub_dom
+    if not raw.get("domain_type"):
+        dom = str(raw.get("domain") or "").lower()
+        if dom.endswith((".local", ".lan", ".home.arpa", ".internal")) or raw.get("mode") == "lan":
+            raw["domain_type"] = "local"
+        else:
+            raw["domain_type"] = "internet"
+    return nm.sanitize_network_config(raw)
+
+
 def _get_network_mode_info(conn, st=None, sec_ov=None):
     st = st if isinstance(st, dict) else get_settings(conn)
     sm = _get_sec_mod()
+    nm = _get_network_mod()
     web_port = _fw_detect_web_port()
-    saved_mode = str(st.get("network_mode") or "").strip().lower()
-    if saved_mode not in ("lan", "internet"):
-        tls_le = bool(((sec_ov or {}).get("tls") or {}).get("is_letsencrypt"))
-        saved_mode = "internet" if (web_port == 443 or tls_le) else "lan"
-    pub_dom = str(st.get("public_domain") or "").strip()
-    if not pub_dom:
-        tls_sn = str(((sec_ov or {}).get("tls") or {}).get("server_name") or "").strip()
-        if "." in tls_sn and not tls_sn.endswith(".local"):
-            pub_dom = tls_sn
+    cfg = _load_network_config(conn, st, sec_ov)
+    nics_info = nm.list_network_interfaces()
+    if not cfg["wan_iface"] and nics_info.get("default_wan"):
+        cfg["wan_iface"] = nics_info["default_wan"]
+    if not cfg["lan_iface"]:
+        for nic in nics_info.get("interfaces") or []:
+            if nic["name"] != cfg["wan_iface"]:
+                cfg["lan_iface"] = nic["name"]
+                if not cfg["lan_cidr"] and nic.get("cidr"):
+                    cfg["lan_cidr"] = nic["cidr"]
+                break
     return {
-        "mode": saved_mode,
+        **cfg,
         "web_port": web_port,
         "lan_ip": sm.detect_lan_ipv4(),
-        "public_domain": pub_dom,
+        "public_domain": cfg["domain"],
         "wg_endpoint": st.get("wg_endpoint", DEFAULT_WG_ENDPOINT),
+        "interfaces": nics_info.get("interfaces") or [],
+        "default_wan": nics_info.get("default_wan") or "",
+        "dnsmasq": nm.get_dnsmasq_status(),
+        "local_ca": nm.get_local_ca_info(),
     }
 
 def _get_optional_modules_status(ff_ov=None, off_ov=None):
@@ -3240,93 +3306,139 @@ def _install_optional_module(conn, module_name):
         return {"ok": True, "module": "office", "installed": bool(st.get("installed")), **st}
     raise ValueError(f"Unknown optional module: {module_name}")
 
-def _switch_network_mode(conn, target_mode, web_port_raw="", public_domain="", require_2fa_admins=None):
-    mode = (target_mode or "").strip().lower()
-    if mode not in ("lan", "internet"):
-        raise ValueError("Network mode must be 'lan' or 'internet'.")
-
+def _apply_network_payload(conn, raw_payload):
     sm = _get_sec_mod()
-    st = get_settings(conn)
+    nm = _get_network_mod()
+    prev_cfg = _load_network_config(conn)
+    merged = dict(prev_cfg)
+    if isinstance(raw_payload, dict):
+        merged.update({k: v for k, v in raw_payload.items() if v is not None})
+    cfg = nm.sanitize_network_config(merged)
+    mode = cfg["mode"]
+
     cur_port = _fw_detect_web_port()
-    if str(web_port_raw or "").strip().isdigit():
-        new_port = int(str(web_port_raw).strip())
+    port_raw = str((raw_payload or {}).get("web_port", "")).strip() if isinstance(raw_payload, dict) else ""
+    if port_raw.isdigit():
+        new_port = int(port_raw)
     else:
-        new_port = 443 if mode == "internet" else 8088
+        new_port = 8088 if mode == "lan" else 443
     if new_port < 1 or new_port > 65535:
         raise ValueError("Invalid HTTPS port (1-65535).")
 
-    dom = (public_domain or "").strip().lower()
-    if dom and (not re.match(r"^[a-zA-Z0-9]([a-zA-Z0-9.-]{0,251}[a-zA-Z0-9])?$", dom) or ".." in dom):
-        raise ValueError("Invalid public domain name.")
+    dom = cfg["domain"]
+    dom_type = cfg["domain_type"]
+    req2fa = raw_payload.get("require_2fa_admins") if isinstance(raw_payload, dict) and "require_2fa_admins" in raw_payload else None
+    want_local_ca = bool(raw_payload.get("issue_local_ca")) if isinstance(raw_payload, dict) else False
 
-    # 1. Enable WebDAV HTTPS first in Internet mode (before changing Apache port so any proxy update never drops the response)
-    if mode == "internet":
+    # 1. Gateway static LAN interface configuration (when in gateway mode and LAN CIDR specified)
+    lan_ip_from_cidr = ""
+    if mode == "gateway":
+        if not cfg["wan_iface"] or not cfg["lan_iface"] or cfg["wan_iface"] == cfg["lan_iface"]:
+            nics = nm.list_network_interfaces()
+            if not cfg["wan_iface"] and nics.get("default_wan"):
+                cfg["wan_iface"] = nics["default_wan"]
+            if not cfg["lan_iface"]:
+                for nic in nics.get("interfaces") or []:
+                    if nic["name"] != cfg["wan_iface"]:
+                        cfg["lan_iface"] = nic["name"]
+                        break
+        if cfg["lan_iface"] and cfg["lan_cidr"]:
+            nm.configure_lan_interface(cfg["lan_iface"], cfg["lan_cidr"])
+            lan_ip_from_cidr = cfg["lan_cidr"].split("/")[0]
+    else:
+        # Disable DHCP when leaving Gateway mode (keep local DNS only if explicitly enabled)
+        cfg["dhcp_enabled"] = False
+        if not bool((raw_payload or {}).get("dns_enabled")):
+            cfg["dns_enabled"] = False
+
+    # 2. Enable WebDAV HTTPS in Internet & Gateway modes
+    if mode in ("internet", "gateway"):
         try:
             wm = _get_webdav_mod()
             wm.apply_webdav_settings(enabled=True, read_only=False)
         except Exception:
             pass
 
-    # 2. Update Apache port & optional ServerName (without reloading yet)
+    # 3. Update Apache port & optional ServerName (without reloading yet)
     ap_res = sm.update_apache_web_port(new_port, server_name=(dom or None))
     port_changed = bool(ap_res.get("port_changed"))
 
-    # 3. Update Security policy (Fail2ban + optional 2FA for admins + Apache hardening without duplicate reload)
+    # 4. Update Security policy (Fail2ban enabled on Internet/Gateway; optional 2FA)
     cur_cfg = _load_security_settings(conn)
-    cur_cfg["fail2ban_enabled"] = True
-    if require_2fa_admins is not None:
-        cur_cfg["require_2fa_admins"] = bool(require_2fa_admins)
-    if dom:
+    if mode in ("internet", "gateway"):
+        cur_cfg["fail2ban_enabled"] = True
+    if req2fa is not None:
+        cur_cfg["require_2fa_admins"] = bool(req2fa)
+    if dom and dom_type == "internet":
         cur_cfg["le_domain"] = dom
     clean_sec = sm.write_web_policy(cur_cfg)
+
     with conn.cursor() as cur:
         cur.execute("REPLACE INTO settings (k, v) VALUES ('security_settings', %s)", (json.dumps(clean_sec, ensure_ascii=False),))
         cur.execute("REPLACE INTO settings (k, v) VALUES ('network_mode', %s)", (mode,))
-        if dom:
-            cur.execute("REPLACE INTO settings (k, v) VALUES ('public_domain', %s)", (dom,))
+        cur.execute("REPLACE INTO settings (k, v) VALUES ('network_config', %s)", (json.dumps(cfg, ensure_ascii=False),))
+        cur.execute("REPLACE INTO settings (k, v) VALUES ('public_domain', %s)", (dom,))
     sm.apply_apache_hardening(enable_hsts=bool(clean_sec.get("hsts_enabled")), reload_now=False)
     try:
         sm.configure_fail2ban(clean_sec)
     except Exception:
         pass
 
-    # 4. Firewall profile (auto-detects the new Apache port!)
-    if mode == "internet":
+    # 5. Apply Firewall profile matching the 3 modes:
+    #    - lan: NO firewall (open / ACCEPT all)
+    #    - internet: strict firewall (INPUT DROP, SMB blocked on WAN)
+    #    - gateway: strict WAN firewall + trusted LAN + NAT MASQUERADE
+    if mode == "gateway":
+        _fw_apply_defaults(conn, "gateway", wan_iface=cfg["wan_iface"], lan_iface=cfg["lan_iface"])
+        tls_info = sm.get_tls_certificate_info()
+        if tls_info.get("is_letsencrypt"):
+            _fw_ensure_rule("INPUT", ["-p", "tcp", "--dport", "80", "-m", "comment", "--comment", "Let's Encrypt ACME", "-j", "ACCEPT"])
+            _fw_save()
+    elif mode == "internet":
         _fw_apply_defaults(conn, "strict")
-        # Keep TCP 80 open for Let's Encrypt ACME auto-renewal if LE cert is active
         tls_info = sm.get_tls_certificate_info()
         if tls_info.get("is_letsencrypt"):
             _fw_ensure_rule("INPUT", ["-p", "tcp", "--dport", "80", "-m", "comment", "--comment", "Let's Encrypt ACME", "-j", "ACCEPT"])
             _fw_save()
     else:
-        _fw_apply_defaults(conn, "standard")
+        _fw_apply_defaults(conn, "open")
 
-    # 4. Sync UFW if active
+    # 6. Configure DHCP + Local/Split DNS via dnsmasq
+    lan_ip = lan_ip_from_cidr or sm.detect_lan_ipv4()
+    dnsmasq_res = nm.configure_dnsmasq(cfg, lan_ip_fallback=lan_ip)
+
+    # 7. Apply local domain Avahi / /etc/hosts mapping
+    if dom:
+        nm.apply_local_domain_avahi(dom, lan_ip=lan_ip)
+
+    # 8. Optional Local Root CA server certificate signing
+    ca_res = None
+    if want_local_ca:
+        extra_ips = [ip for ip in (lan_ip_from_cidr, lan_ip) if ip]
+        ca_res = nm.issue_local_ca_server_cert(domain=dom, extra_ips=extra_ips)
+
+    # 9. Sync UFW if active
     try:
         if shutil.which("ufw"):
             r_ufw = subprocess.run(["ufw", "status"], capture_output=True, text=True, timeout=10)
             if "Status: active" in (r_ufw.stdout or ""):
                 subprocess.run(["ufw", "allow", f"{new_port}/tcp"], capture_output=True, timeout=10)
-                if mode == "lan":
-                    for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"):
-                        subprocess.run(["ufw", "allow", "from", cidr, "to", "any", "port", "445", "proto", "tcp"], capture_output=True, timeout=10)
     except Exception:
         pass
 
-    # 5. Update WireGuard endpoint host (public domain / public IP in Internet mode, LAN IP in LAN mode)
-    lan_ip = sm.detect_lan_ipv4()
-    if mode == "internet":
-        wg_host = dom or sm.detect_public_ipv4() or lan_ip
+    # 10. Update WireGuard endpoint host
+    if mode in ("internet", "gateway"):
+        wg_host = (dom if dom_type == "internet" and dom else "") or sm.detect_public_ipv4() or lan_ip
     else:
-        wg_host = lan_ip
+        wg_host = dom or lan_ip
     with conn.cursor() as cur:
         cur.execute("REPLACE INTO settings (k, v) VALUES ('wg_endpoint', %s)", (wg_host,))
     conn.commit()
 
-    # 6. Schedule single clean Apache reload/restart after JSON response completes
-    sm.schedule_apache_reload(force_restart=port_changed)
+    # 11. Schedule clean Apache reload/restart after JSON response completes
+    sm.schedule_apache_reload(force_restart=(port_changed or bool(ca_res)))
 
-    log_audit(conn, "NETWORK_MODE", mode.upper(), f"Switched server to {mode.upper()} (port {cur_port}->{new_port}, wg={wg_host})")
+    log_audit(conn, "NETWORK_MODE", mode.upper(), f"Mode={mode.upper()} port={cur_port}->{new_port} dom={dom or '-'} ({dom_type}) wan={cfg['wan_iface'] or '-'} lan={cfg['lan_iface'] or '-'} dhcp={cfg['dhcp_enabled']}")
     return {
         "ok": True,
         "mode": mode,
@@ -3334,9 +3446,23 @@ def _switch_network_mode(conn, target_mode, web_port_raw="", public_domain="", r
         "new_port": new_port,
         "port_changed": port_changed,
         "domain": dom,
+        "domain_type": dom_type,
         "lan_ip": lan_ip,
         "wg_endpoint": wg_host,
+        "dnsmasq": dnsmasq_res,
+        "local_ca": ca_res,
     }
+
+
+def _switch_network_mode(conn, target_mode, web_port_raw="", public_domain="", require_2fa_admins=None):
+    payload = {
+        "mode": (target_mode or "lan").strip().lower(),
+        "web_port": web_port_raw,
+        "domain": public_domain,
+    }
+    if require_2fa_admins is not None:
+        payload["require_2fa_admins"] = bool(require_2fa_admins)
+    return _apply_network_payload(conn, payload)
 
 def _hash_webdav_app_password(raw_pw):
     import hashlib
@@ -3683,15 +3809,50 @@ def dispatch_command(argv, conn):
         elif cmd == "--api-sec-set-mode-meta":
             mode = (argv[2] if len(argv) > 2 else "lan").strip().lower()
             dom_s = (argv[3] if len(argv) > 3 else "").strip().lower()
-            if mode not in ("lan", "internet"):
+            dom_type = (argv[4] if len(argv) > 4 else ("local" if mode == "lan" else "internet")).strip().lower()
+            if mode not in ("lan", "internet", "gateway"):
                 mode = "lan"
+            if dom_type not in ("local", "internet"):
+                dom_type = "local" if mode == "lan" else "internet"
+            nm = _get_network_mod()
+            cfg = _load_network_config(conn)
+            cfg["mode"] = mode
+            cfg["domain_type"] = dom_type
+            if dom_s:
+                cfg["domain"] = dom_s
+            cfg = nm.sanitize_network_config(cfg)
             with conn.cursor() as cur:
                 cur.execute("REPLACE INTO settings (k, v) VALUES ('network_mode', %s)", (mode,))
+                cur.execute("REPLACE INTO settings (k, v) VALUES ('network_config', %s)", (json.dumps(cfg, ensure_ascii=False),))
                 if dom_s:
                     cur.execute("REPLACE INTO settings (k, v) VALUES ('public_domain', %s)", (dom_s,))
             conn.commit()
-            return json.dumps({"ok": True, "mode": mode, "public_domain": dom_s})
+            return json.dumps({"ok": True, "mode": mode, "public_domain": dom_s, "domain_type": dom_type})
         raise RuntimeError(f"Unknown security command: {cmd}")
+    elif cmd.startswith("--api-net-"):
+        nm = _get_network_mod()
+        sm = _get_sec_mod()
+        if cmd == "--api-net-apply":
+            raw = json.loads(argv[2]) if len(argv) > 2 else {}
+            res = _apply_network_payload(conn, raw)
+            return json.dumps(res)
+        elif cmd == "--api-net-dns-check":
+            dom = argv[2] if len(argv) > 2 else ""
+            res = nm.check_domain_dns(dom, public_ip=sm.detect_public_ipv4(), lan_ip=sm.detect_lan_ipv4())
+            return json.dumps(res)
+        elif cmd == "--api-net-local-ca-issue":
+            cfg = _load_network_config(conn)
+            dom = (argv[2] if len(argv) > 2 and argv[2].strip() else cfg.get("domain") or "").strip()
+            lan_ip = (cfg.get("lan_cidr") or "").split("/")[0] or sm.detect_lan_ipv4()
+            res = nm.issue_local_ca_server_cert(domain=dom, extra_ips=[lan_ip] if lan_ip else [])
+            if dom:
+                nm.apply_local_domain_avahi(dom, lan_ip=lan_ip)
+            sm.schedule_apache_reload(force_restart=True)
+            log_audit(conn, "LOCAL_CA_CERT", dom or "local", f"Signed Apache HTTPS cert with IsrBox Local Root CA ({res.get('cn')})")
+            return json.dumps({"ok": True, **res, "local_ca": nm.get_local_ca_info()})
+        elif cmd == "--api-net-local-ca-pem":
+            return nm.read_local_ca_pem()
+        raise RuntimeError(f"Unknown network command: {cmd}")
     elif cmd == "--api-module-install":
         mod_name = argv[2] if len(argv) > 2 else ""
         res = _install_optional_module(conn, mod_name)

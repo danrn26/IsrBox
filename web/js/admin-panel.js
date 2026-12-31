@@ -226,9 +226,11 @@ function renderOverviewAdminTab(d) {
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
           ${(() => {
             const net = d.network || {};
-            const isWan = (net.mode === 'internet');
+            const m = String(net.mode || 'lan').toLowerCase();
+            const isWan = (m === 'internet' || m === 'gateway');
+            const mLabel = m === 'gateway' ? '🛡️ GATEWAY' : (m === 'internet' ? '🌍 INTERNET' : '🏠 LAN');
             const wp = net.web_port || (d.firewall && d.firewall.detected_ports ? d.firewall.detected_ports.web : 8088);
-            return `<button type="button" class="sec-pill ${isWan ? 'ok' : ''}" style="cursor:pointer;border:1px solid var(--win-border)" onclick="admNavTo('security','network')" title="${escHtml(fwTri('Switch LAN / Internet mode', 'Basculer le mode LAN / Internet', 'Cambiar modo LAN / Internet'))}">${isWan ? '🌍 INTERNET' : '🏠 LAN'} · :${escHtml(String(wp))}</button>`;
+            return `<button type="button" class="sec-pill ${isWan ? 'ok' : ''}" style="cursor:pointer;border:1px solid var(--win-border)" onclick="admNavTo('security','network')" title="${escHtml(fwTri('Configure Network Mode & Domain', 'Configurer le mode réseau & le domaine', 'Configurar modo de red y dominio'))}">${mLabel} · :${escHtml(String(wp))}</button>`;
           })()}
           <span class="sec-pill ${smbOn ? 'ok' : 'err'}">SMB: ${smbOn ? 'OK' : 'OFF'}</span>
         </div>
@@ -2622,39 +2624,176 @@ function admInstallOptionalModule(modKey) {
   fwSubmitQuick({ sub_action: 'install_module', module: modKey });
 }
 
-function secAdmOnNetModeChange(selectEl) {
-  const form = selectEl && selectEl.closest('form');
+function secAdmSelectNetMode(btnEl, mode) {
+  const form = btnEl && btnEl.closest('form');
   if (!form) return;
-  const mode = selectEl.value;
+  const hidden = form.querySelector('input[name="net_mode"]');
+  if (hidden) hidden.value = mode;
+  form.querySelectorAll('.net-mode-card').forEach(c => {
+    c.classList.toggle('active', c.dataset.mode === mode);
+  });
+  secAdmOnNetModeChange(hidden || { value: mode, closest: () => form });
+}
+window.secAdmSelectNetMode = secAdmSelectNetMode;
+
+function secAdmOnNetModeChange(el) {
+  const form = el && typeof el.closest === 'function' ? el.closest('form') : null;
+  if (!form) return;
+  const mode = el.value || 'lan';
   const portInp = form.querySelector('input[name="net_port"]');
   const wanOpts = form.querySelector('.sec-net-wan-opts');
+  const gwOpts = form.querySelector('.sec-net-gw-opts');
+  const domTypeSel = form.querySelector('select[name="net_domain_type"]');
   if (portInp) {
-    if (mode === 'internet' && (portInp.value === '' || portInp.value === '8088')) portInp.value = '443';
+    if ((mode === 'internet' || mode === 'gateway') && (portInp.value === '' || portInp.value === '8088')) portInp.value = '443';
     if (mode === 'lan' && (portInp.value === '' || portInp.value === '443')) portInp.value = '8088';
   }
-  if (wanOpts) wanOpts.style.display = (mode === 'internet') ? '' : 'none';
+  if (wanOpts) wanOpts.style.display = (mode === 'internet' || mode === 'gateway') ? '' : 'none';
+  if (gwOpts) gwOpts.style.display = (mode === 'gateway') ? '' : 'none';
+  if (domTypeSel && !form.dataset.domTypeTouched) {
+    domTypeSel.value = (mode === 'lan') ? 'local' : 'internet';
+    secAdmOnDomainTypeChange(domTypeSel);
+  }
 }
+window.secAdmOnNetModeChange = secAdmOnNetModeChange;
+
+function secAdmOnDomainTypeChange(sel) {
+  const form = sel && sel.closest('form');
+  if (!form) return;
+  form.dataset.domTypeTouched = '1';
+  const isLocal = sel.value === 'local';
+  const domInp = form.querySelector('input[name="net_domain"]');
+  const caRow = form.querySelector('.sec-net-local-ca-row');
+  if (domInp) {
+    domInp.placeholder = isLocal ? 'isrbox.local / box.maison.lan' : 'box.mondomaine.com';
+  }
+  if (caRow) caRow.style.display = isLocal ? '' : 'none';
+}
+window.secAdmOnDomainTypeChange = secAdmOnDomainTypeChange;
+
+function secAdmToggleDhcpPanel(cb) {
+  const form = cb && cb.closest('form');
+  if (!form) return;
+  const box = form.querySelector('.sec-net-dhcp-fields');
+  if (box) box.style.display = cb.checked ? 'flex' : 'none';
+}
+window.secAdmToggleDhcpPanel = secAdmToggleDhcpPanel;
+
+async function secAdmCheckDomainDns(btn) {
+  const form = btn && btn.closest('form');
+  const dom = (form?.querySelector('input[name="net_domain"]')?.value || '').trim();
+  const out = form?.querySelector('.net-dns-result');
+  if (!dom) {
+    showToast(fwTri('Enter a domain name first.', 'Saisissez d\'abord un nom de domaine.', 'Introduce primero un dominio.'), 'err');
+    return;
+  }
+  if (out) {
+    out.style.display = '';
+    out.textContent = fwTri('Checking DNS...', 'Vérification DNS en cours...', 'Comprobando DNS...');
+  }
+  try {
+    const fd = new FormData();
+    fd.append('csrf', CSRF_TOKEN);
+    fd.append('sub_action', 'sec_dns_check');
+    fd.append('domain', dom);
+    const r = await fetch('/api/admin.php', { method: 'POST', body: fd });
+    const j = await r.json();
+    if (!j.ok || !j.dns) {
+      if (out) out.innerHTML = `<span style="color:var(--danger)">❌ ${escHtml(j.error || 'DNS error')}</span>`;
+      return;
+    }
+    const d = j.dns;
+    if (d.ok) {
+      const matchPub = d.matches_public ? ' · ✅ ' + fwTri('Matches server public IP', 'Correspond à l\'IP publique du serveur', 'Coincide con la IP pública') : '';
+      const matchLan = d.matches_lan ? ' · ✅ ' + fwTri('Matches server LAN IP', 'Correspond à l\'IP LAN du serveur', 'Coincide con la IP LAN') : '';
+      const warnDiff = (!d.matches_public && !d.matches_lan)
+        ? ` · ⚠️ ${fwTri('Server IP:', 'IP serveur :', 'IP servidor:')} ${d.public_ip || d.lan_ip || '?'}`
+        : '';
+      if (out) out.innerHTML = `✅ <strong>${escHtml(d.domain)}</strong> → <code>${escHtml((d.ips || []).join(', '))}</code>${escHtml(matchPub + matchLan + warnDiff)}`;
+    } else {
+      if (out) out.innerHTML = `⚠️ <strong>${escHtml(d.domain)}</strong> : ${escHtml(fwTri('Not resolved yet', 'Non résolu pour l\'instant', 'Aún no resuelve'))} (${escHtml(d.error || 'NXDOMAIN')})`;
+    }
+  } catch (e) {
+    if (out) out.innerHTML = `<span style="color:var(--danger)">❌ ${escHtml(String(e))}</span>`;
+  }
+}
+window.secAdmCheckDomainDns = secAdmCheckDomainDns;
+
+async function secAdmIssueLocalCa(btn, domInputSelector = '') {
+  let dom = '';
+  if (domInputSelector) {
+    const el = document.querySelector(domInputSelector);
+    if (el) dom = (el.value || '').trim();
+  }
+  const origTxt = btn ? btn.innerHTML : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ ' + fwTri('Signing...', 'Signature...', 'Firmando...');
+  }
+  try {
+    const fd = new FormData();
+    fd.append('csrf', CSRF_TOKEN);
+    fd.append('sub_action', 'sec_local_ca_issue');
+    fd.append('domain', dom);
+    const r = await fetch('/api/admin.php', { method: 'POST', body: fd });
+    const j = await r.json();
+    if (!j.ok) {
+      showToast(j.error || 'Error', 'err');
+      return;
+    }
+    showToast(j.message || fwTri('Local CA certificate signed!', 'Certificat signé par la CA Locale !', '¡Certificado firmado por la CA Local!'), 'ok');
+    const meta = Array.from(windowsRegistry.values()).find(m => m.type === 'admin');
+    setTimeout(() => { if (meta) refreshAdminStatus(meta); }, 1800);
+  } catch (e) {
+    showToast(String(e), 'err');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = origTxt;
+    }
+  }
+}
+window.secAdmIssueLocalCa = secAdmIssueLocalCa;
 
 function secAdmSwitchNetworkMode(e, formEl) {
   e.preventDefault();
-  const mode = (formEl.querySelector('select[name="net_mode"]')?.value || 'lan');
+  const mode = (formEl.querySelector('input[name="net_mode"]')?.value || formEl.querySelector('select[name="net_mode"]')?.value || 'lan');
   const port = (formEl.querySelector('input[name="net_port"]')?.value || '').trim();
   const curPort = String(formEl.dataset.curPort || '8088');
   const portChanged = (port && port !== curPort);
-  const msg = mode === 'internet'
-    ? fwTri(
-        `Switch server to INTERNET mode (HTTPS port ${port || '443'}, strict firewall blocking WAN SMB 445, WebDAV HTTPS enabled, WireGuard public endpoint)?${portChanged ? '\n\nYour browser will automatically redirect to the new port.' : ''}`,
-        `Passer le serveur en mode INTERNET (port HTTPS ${port || '443'}, pare-feu strict bloquant SMB 445 sur WAN, WebDAV HTTPS activé, endpoint WireGuard public) ?${portChanged ? '\n\nVotre navigateur sera automatiquement redirigé vers le nouveau port.' : ''}`,
-        `¿Cambiar el servidor a modo INTERNET (puerto HTTPS ${port || '443'}, cortafuegos estricto bloqueando SMB 445 en WAN, WebDAV HTTPS activado)?${portChanged ? '\n\nTu navegador se redirigirá automáticamente al nuevo puerto.' : ''}`
-      )
-    : fwTri(
-        `Switch server to LAN mode (HTTPS port ${port || '8088'}, standard LAN firewall with local SMB 445 open, WireGuard LAN endpoint)?${portChanged ? '\n\nYour browser will automatically redirect to the new port.' : ''}`,
-        `Passer le serveur en mode LAN (port HTTPS ${port || '8088'}, pare-feu standard LAN avec SMB 445 local ouvert, endpoint WireGuard LAN) ?${portChanged ? '\n\nVotre navigateur sera automatiquement redirigé vers le nouveau port.' : ''}`,
-        `¿Cambiar el servidor a modo LAN (puerto HTTPS ${port || '8088'}, cortafuegos estándar LAN con SMB 445 abierto)?${portChanged ? '\n\nTu navegador se redirigirá automáticamente al nuevo puerto.' : ''}`
-      );
+  const redirNote = portChanged
+    ? fwTri('\n\nYour browser will automatically redirect to the new port.', '\n\nVotre navigateur sera automatiquement redirigé vers le nouveau port.', '\n\nTu navegador se redirigirá automáticamente al nuevo puerto.')
+    : '';
+  let msg = '';
+  if (mode === 'gateway') {
+    const wan = formEl.querySelector('select[name="net_wan_iface"]')?.value || '';
+    const lan = formEl.querySelector('select[name="net_lan_iface"]')?.value || '';
+    if (wan && lan && wan === lan) {
+      showToast(fwTri('WAN and LAN interfaces must be different.', 'Les interfaces WAN et LAN doivent être différentes.', 'Las interfaces WAN y LAN deben ser distintas.'), 'err');
+      return;
+    }
+    msg = fwTri(
+      `Switch server to GATEWAY mode (HTTPS :${port || '443'}, strict WAN firewall on ${wan || 'WAN'}, trusted LAN on ${lan || 'LAN'}, NAT routing + optional DHCP/DNS)?${redirNote}`,
+      `Passer le serveur en mode GATEWAY (HTTPS :${port || '443'}, pare-feu strict sur ${wan || 'WAN'}, LAN autorisé sur ${lan || 'LAN'}, routage NAT + DHCP/DNS) ?${redirNote}`,
+      `¿Cambiar a modo GATEWAY (HTTPS :${port || '443'}, cortafuegos en ${wan || 'WAN'}, LAN en ${lan || 'LAN'}, NAT + DHCP/DNS)?${redirNote}`
+    );
+  } else if (mode === 'internet') {
+    msg = fwTri(
+      `Switch server to INTERNET mode (HTTPS :${port || '443'}, strict firewall blocking WAN SMB 445, WebDAV HTTPS ON)?${redirNote}`,
+      `Passer le serveur en mode INTERNET (HTTPS :${port || '443'}, pare-feu strict bloquant SMB 445 sur WAN, WebDAV HTTPS activé) ?${redirNote}`,
+      `¿Cambiar a modo INTERNET (HTTPS :${port || '443'}, cortafuegos estricto, WebDAV HTTPS activado)?${redirNote}`
+    );
+  } else {
+    msg = fwTri(
+      `Switch server to LAN ONLY mode (HTTPS :${port || '8088'}, firewall disabled / ACCEPT all, SMB open on LAN)?${redirNote}`,
+      `Passer le serveur en mode LAN UNIQUEMENT (HTTPS :${port || '8088'}, sans pare-feu / ACCEPT, SMB ouvert sur le LAN) ?${redirNote}`,
+      `¿Cambiar a modo SOLO LAN (HTTPS :${port || '8088'}, sin cortafuegos / ACCEPT, SMB abierto en LAN)?${redirNote}`
+    );
+  }
   if (!confirm(msg)) return;
   handleAdminForm(e, formEl);
 }
+window.secAdmSwitchNetworkMode = secAdmSwitchNetworkMode;
 
 function secBuildToggleRow(name, checked, title, sub = '') {
   return `
@@ -2819,12 +2958,69 @@ function renderSecurityAdminTab(d, meta = null) {
   const fwActive = (fwPolicy === 'DROP');
   const det = fw.detected_ports || { web: 8088, ssh: 22, wg: 51820 };
   const net = d.network || { mode: (Number(det.web) === 443 ? 'internet' : 'lan'), web_port: det.web || 8088, lan_ip: '', public_domain: cfg.le_domain || '' };
-  const isInternetMode = (net.mode === 'internet');
+  const netMode = ['lan', 'internet', 'gateway'].includes(String(net.mode || '').toLowerCase()) ? String(net.mode).toLowerCase() : 'lan';
+  const isWanMode = (netMode === 'internet' || netMode === 'gateway');
+  const isGwMode = (netMode === 'gateway');
+  const netModeLabel = isGwMode ? '🛡️ GATEWAY' : (netMode === 'internet' ? '🌍 INTERNET' : '🏠 LAN');
   const curWebPort = Number(net.web_port || det.web || 8088);
+  const domType = (net.domain_type === 'local' || net.domain_type === 'internet') ? net.domain_type : (netMode === 'lan' ? 'local' : 'internet');
+  const curDomain = net.domain || net.public_domain || cfg.le_domain || '';
+  const localCa = net.local_ca || {};
+  const dnsmasq = net.dnsmasq || {};
+  const nics = Array.isArray(net.interfaces) ? net.interfaces : [];
   const secSub = (meta && ['network', 'policy', 'ssl', 'firewall'].includes(meta.secSubTab)) ? meta.secSubTab : 'network';
   const kpiActiveStyle = (key) => (secSub === key
     ? 'border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 22%,transparent)'
     : '');
+
+  const sslBadgeLabel = tls.is_letsencrypt
+    ? '✅ Let\'s Encrypt'
+    : (localCa.server_cert_signed ? '✅ Local CA' : '⚠️ Self-Signed');
+
+  const localCaCardHtml = `
+    <div class="sec-card" style="margin-top:14px">
+      <div class="sec-card-head">
+        <h3>🏛️ ${escHtml(fwTri('IsrBox Local Root CA (Remove LAN HTTPS Warning)', 'Autorité de Certification Locale (Supprimer l\'avertissement HTTPS)', 'CA Raíz Local IsrBox (Eliminar aviso HTTPS)'))}</h3>
+        <span class="sec-pill ${localCa.server_cert_signed ? 'ok' : (localCa.exists ? 'warn' : '')}">
+          ${localCa.server_cert_signed
+            ? '✅ ' + escHtml(fwTri('Active on Apache', 'Actif sur Apache', 'Activo en Apache'))
+            : (localCa.exists ? '⏳ ' + escHtml(fwTri('CA Ready', 'CA prête', 'CA lista')) : escHtml(fwTri('Not generated', 'Non générée', 'No generada')))}
+        </span>
+      </div>
+      <p style="margin:0 0 10px;font-size:.81rem;color:var(--win-muted)">
+        ${escHtml(fwTri(
+          'Generates a private Root CA on your server and signs Apache\'s HTTPS certificate for your local domain & LAN IP. Import IsrBox-Local-CA.crt once on your PC/phone to get a clean padlock with zero browser warnings.',
+          'Génère une Autorité de Certification privée sur votre serveur et signe le certificat HTTPS Apache pour votre domaine local et votre IP LAN. Importez IsrBox-Local-CA.crt une seule fois sur votre PC/téléphone pour obtenir un cadenas sans aucun avertissement.',
+          'Genera una CA raíz privada en tu servidor y firma el certificado HTTPS de Apache para tu dominio local e IP LAN. Importa IsrBox-Local-CA.crt una vez en tu PC/móvil para eliminar los avisos del navegador.'
+        ))}
+      </p>
+      ${localCa.exists ? `
+        <div class="sec-cert-box" style="margin-bottom:10px">
+          <div><strong>SHA-256 :</strong> <code style="font-size:.72rem">${escHtml(localCa.fingerprint || '—')}</code></div>
+          <div><strong>${escHtml(fwTri('CA Expires:', 'Expiration CA :', 'Expira CA:'))}</strong> ${escHtml(localCa.not_after || '—')}</div>
+        </div>` : ''}
+      <div class="act-row" style="gap:8px;flex-wrap:wrap;justify-content:space-between">
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn-win" onclick="secAdmIssueLocalCa(this, '#sec-net-domain-inp')">
+            🔐 ${escHtml(fwTri('Sign HTTPS Cert with Local CA', 'Signer le certificat avec la CA Locale', 'Firmar certificado con CA Local'))}
+          </button>
+          <a class="btn-win sec" href="/api/admin.php?download_local_ca=1" download="IsrBox-Local-CA.crt" style="text-decoration:none;display:inline-flex;align-items:center;gap:5px">
+            ⬇️ ${escHtml(fwTri('Download IsrBox-Local-CA.crt', 'Télécharger IsrBox-Local-CA.crt', 'Descargar IsrBox-Local-CA.crt'))}
+          </a>
+        </div>
+      </div>
+      <details style="margin-top:8px">
+        <summary style="cursor:pointer;font-size:.78rem;font-weight:700;color:var(--win-accent)">
+          📖 ${escHtml(fwTri('How to trust IsrBox-Local-CA.crt (Windows, macOS, Linux, Mobile)', 'Comment installer IsrBox-Local-CA.crt (Windows, macOS, Linux, Mobile)', 'Cómo instalar IsrBox-Local-CA.crt (Windows, macOS, Linux, Móvil)'))}
+        </summary>
+        <div class="net-ca-guide">
+          <div><strong>🪟 Windows :</strong> ${escHtml(fwTri('Double-click IsrBox-Local-CA.crt → Install Certificate → Local Machine → Trusted Root Certification Authorities.', 'Double-clic sur IsrBox-Local-CA.crt → Installer le certificat → Ordinateur local → Autorités de certification racines de confiance.', 'Doble clic en IsrBox-Local-CA.crt → Instalar certificado → Equipo local → Entidades de certificación raíz de confianza.'))}</div>
+          <div><strong>🍎 macOS :</strong> ${escHtml(fwTri('Double-click → Keychain Access (System) → Trust → Always Trust.', 'Double-clic → Trousseau d\'accès (Système) → Se fier → Toujours approuver.', 'Doble clic → Acceso a Llaveros (Sistema) → Confiar siempre.'))}</div>
+          <div><strong>🐧 Linux :</strong> <code>sudo cp IsrBox-Local-CA.crt /usr/local/share/ca-certificates/ && sudo update-ca-certificates</code></div>
+          <div><strong>📱 Android / iOS :</strong> ${escHtml(fwTri('Android: Settings → Security → Install CA cert. iOS: Install Profile → Settings → General → About → Certificate Trust Settings.', 'Android : Paramètres → Sécurité → Installer un certificat CA. iOS : Installer le profil → Réglages → Général → Informations → Réglages des certificats.', 'Android: Ajustes → Seguridad → Instalar certificado CA. iOS: Instalar perfil → Ajustes → General → Información → Confianza en certificados.'))}</div>
+        </div>
+      </details>
+    </div>`;
 
   const user2faRows = u2fa.map(u => `<tr>
     <td><strong>👤 ${escHtml(u.username)}</strong></td>
@@ -2842,8 +3038,8 @@ function renderSecurityAdminTab(d, meta = null) {
     <div class="kpi-grid" style="margin-bottom:14px">
       <button type="button" class="kpi sec-kpi-btn" style="${kpiActiveStyle('network')}" onclick="admSwitchSecSubTab('network')">
         <span>🌍 ${escHtml(fwTri('Network Mode', 'Mode réseau', 'Modo de red'))}</span>
-        <strong>${isInternetMode ? '🌍 INTERNET' : '🏠 LAN'}</strong>
-        <small style="color:var(--win-muted)">HTTPS :${escHtml(String(curWebPort))} · ${tls.hardened ? (tls.hsts_enabled ? 'TLS 1.2+ & HSTS' : 'TLS 1.2+') : 'Standard'}</small>
+        <strong>${netModeLabel}</strong>
+        <small style="color:var(--win-muted)">HTTPS :${escHtml(String(curWebPort))}${curDomain ? ' · ' + escHtml(curDomain) : ''}</small>
       </button>
       <button type="button" class="kpi sec-kpi-btn" style="${kpiActiveStyle('policy')}" onclick="admSwitchSecSubTab('policy')">
         <span>🔐 ${escHtml(fwTri('Policy, 2FA & Fail2ban', 'Politique, 2FA & Fail2ban', 'Política, 2FA y Fail2ban'))}</span>
@@ -2852,12 +3048,12 @@ function renderSecurityAdminTab(d, meta = null) {
       </button>
       <button type="button" class="kpi sec-kpi-btn" style="${kpiActiveStyle('ssl')}" onclick="admSwitchSecSubTab('ssl')">
         <span>🔒 ${escHtml(fwTri('SSL Certificate', 'Certificat SSL', 'Certificado SSL'))}</span>
-        <strong>${tls.is_letsencrypt ? '✅ Let\'s Encrypt' : '⚠️ Self-Signed'}</strong>
+        <strong>${sslBadgeLabel}</strong>
         <small style="color:var(--win-muted)">${tls.days_left !== null && tls.days_left !== undefined ? `${tls.days_left} ${escHtml(fwTri('days left', 'jours restants', 'días restantes'))}` : escHtml(tls.server_name || 'Local')}</small>
       </button>
       <button type="button" class="kpi sec-kpi-btn" style="${kpiActiveStyle('firewall')}" onclick="admSwitchSecSubTab('firewall')">
         <span>🔥 ${escHtml(fwTri('Firewall (iptables)', 'Pare-feu (Firewall)', 'Cortafuegos'))}</span>
-        <strong>${fwActive ? '✅ ' + escHtml(fwTri('Protected', 'Protégé', 'Protegido')) : '🔓 ' + escHtml(fwTri('Open', 'Ouvert', 'Abierto'))}</strong>
+        <strong>${fwActive ? '✅ ' + escHtml(fwTri('Protected', 'Protégé', 'Protegido')) : '🔓 ' + escHtml(fwTri('Disabled / Open', 'Désactivé / Ouvert', 'Desactivado / Abierto'))}</strong>
         <small style="color:var(--win-muted)">INPUT: ${escHtml(fwPolicy)} · ${fwRuleCount} ${escHtml(fwTri('rule(s)', 'règle(s)', 'regla(s)'))}</small>
       </button>
     </div>`;
@@ -2867,58 +3063,193 @@ function renderSecurityAdminTab(d, meta = null) {
   }
 
   if (secSub === 'network') {
+    const nicOptions = (selectedVal) => {
+      const opts = nics.map(n => {
+        const lbl = `${n.name} (${n.ipv4 || n.state}${n.is_default_wan ? ' · WAN' : ''})`;
+        return `<option value="${escHtml(n.name)}" ${n.name === selectedVal ? 'selected' : ''}>${escHtml(lbl)}</option>`;
+      });
+      if (selectedVal && !nics.some(n => n.name === selectedVal)) {
+        opts.unshift(`<option value="${escHtml(selectedVal)}" selected>${escHtml(selectedVal)}</option>`);
+      }
+      if (!opts.length) opts.push(`<option value="">—</option>`);
+      return opts.join('');
+    };
+    const recLines = (net.local_dns_records || []).map(r => `${r.host}=${r.ip}`).join('\n');
+    const leaseRows = (dnsmasq.leases || []).map(l => `<tr>
+      <td><strong>${escHtml(l.hostname)}</strong></td>
+      <td><code>${escHtml(l.ip)}</code></td>
+      <td><code>${escHtml(l.mac)}</code></td>
+      <td><small style="color:var(--win-muted)">${escHtml(l.expires)}</small></td>
+    </tr>`).join('') || `<tr><td colspan="4" style="text-align:center;color:var(--win-muted)">${escHtml(fwTri('No active DHCP leases.', 'Aucun bail DHCP actif.', 'Sin concesiones DHCP activas.'))}</td></tr>`;
+
     return headerHtml + `
-      <div class="sec-card" style="margin-bottom:14px">
+      <div class="sec-card">
         <div class="sec-card-head">
-          <h3>🌍 ${escHtml(fwTri('Network Mode: LAN ↔ Internet', 'Mode d\'exposition réseau : LAN ↔ Internet', 'Modo de red: LAN ↔ Internet'))}</h3>
+          <h3>🌍 ${escHtml(fwTri('Network Mode, Gateway & Domain', 'Mode réseau, Passerelle (Gateway) & Domaine', 'Modo de red, Puerta de enlace y Dominio'))}</h3>
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-            <span class="sec-pill ${isInternetMode ? 'ok' : ''}">${isInternetMode ? '🌍 INTERNET' : '🏠 LAN'}</span>
+            <span class="sec-pill ${isWanMode ? 'ok' : ''}">${netModeLabel}</span>
             <span class="sec-pill">HTTPS :${escHtml(String(curWebPort))}</span>
+            ${dnsmasq.active ? `<span class="sec-pill ok">🧭 DHCP/DNS ON</span>` : ''}
             ${net.wg_endpoint ? `<span class="sec-pill">VPN: ${escHtml(net.wg_endpoint)}</span>` : ''}
           </div>
         </div>
-        <p style="margin:0 0 10px;font-size:.82rem;color:var(--win-muted)">
-          ${escHtml(fwTri(
-            'Switch your server between Local Network (LAN) and Public Internet exposure anytime. Automatically adjusts Apache HTTPS port, iptables firewall profile, WebDAV HTTPS, Fail2ban and WireGuard endpoint.',
-            'Basculez votre serveur entre Réseau Local (LAN) et exposition Internet à tout moment. Ajuste automatiquement le port HTTPS Apache, le profil pare-feu (standard/strict), WebDAV HTTPS, Fail2ban et l\'endpoint WireGuard.',
-            'Cambia tu servidor entre Red Local (LAN) e Internet en cualquier momento. Ajusta automáticamente el puerto HTTPS Apache, cortafuegos (estándar/estricto), WebDAV HTTPS, Fail2ban y el endpoint WireGuard.'
-          ))}
-        </p>
-        <form onsubmit="secAdmSwitchNetworkMode(event, this)" data-cur-port="${escHtml(String(curWebPort))}" class="act-stack" style="gap:10px">
+
+        <form onsubmit="secAdmSwitchNetworkMode(event, this)" data-cur-port="${escHtml(String(curWebPort))}" class="act-stack" style="gap:12px">
           <input type="hidden" name="sub_action" value="sec_switch_mode">
-          <div class="sec-num-grid" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr))">
-            <label class="sec-field">
-              <span>${escHtml(fwTri('Deployment Mode', 'Mode de déploiement', 'Modo de despliegue'))}</span>
-              <select name="net_mode" onchange="secAdmOnNetModeChange(this)">
-                <option value="lan" ${!isInternetMode ? 'selected' : ''}>🏠 ${escHtml(fwTri('LAN — Local network (SMB open)', 'LAN — Réseau local (SMB ouvert)', 'LAN — Red local (SMB abierto)'))}</option>
-                <option value="internet" ${isInternetMode ? 'selected' : ''}>🌍 ${escHtml(fwTri('Internet — Public (Strict FW + WebDAV)', 'Internet — Public (FW strict + WebDAV)', 'Internet — Público (FW estricto + WebDAV)'))}</option>
-              </select>
-            </label>
-            <label class="sec-field">
-              <span>${escHtml(fwTri('Web HTTPS Port', 'Port HTTPS Web', 'Puerto HTTPS Web'))}</span>
-              <input type="number" name="net_port" min="1" max="65535" value="${escHtml(String(curWebPort))}" required>
-            </label>
-            <label class="sec-field">
-              <span>${escHtml(fwTri('Public Domain (optional)', 'Domaine public (optionnel)', 'Dominio público (opcional)'))}</span>
-              <input type="text" name="net_domain" value="${escHtml(net.public_domain || cfg.le_domain || '')}" placeholder="box.mondomaine.com">
-            </label>
+          <input type="hidden" name="net_mode" value="${escHtml(netMode)}">
+          <input type="hidden" name="net_require_2fa_admins_present" value="1">
+
+          <!-- 3 Visual Mode Cards -->
+          <div class="net-mode-grid">
+            <button type="button" class="net-mode-card ${netMode === 'lan' ? 'active' : ''}" data-mode="lan" onclick="secAdmSelectNetMode(this, 'lan')">
+              <div class="net-mode-top">
+                <span class="net-mode-title">🏠 ${escHtml(fwTri('1. LAN Only', '1. LAN uniquement', '1. Solo LAN'))}</span>
+                <span class="sec-pill">${escHtml(fwTri('No Firewall', 'Sans Firewall', 'Sin Firewall'))}</span>
+              </div>
+              <div class="net-mode-desc">${escHtml(fwTri('Local network server behind your router. Firewall disabled (ACCEPT), port 8088, SMB & mDNS open.', 'Serveur interne derrière votre box. Pas de pare-feu (ACCEPT), port 8088, SMB & découverte locale ouverts.', 'Servidor local detrás del router. Sin cortafuegos (ACCEPT), puerto 8088, SMB abierto.'))}</div>
+            </button>
+
+            <button type="button" class="net-mode-card ${netMode === 'internet' ? 'active' : ''}" data-mode="internet" onclick="secAdmSelectNetMode(this, 'internet')">
+              <div class="net-mode-top">
+                <span class="net-mode-title">🌍 ${escHtml(fwTri('2. Web Internet', '2. Web Internet', '2. Web Internet'))}</span>
+                <span class="sec-pill ok">${escHtml(fwTri('Firewall', 'Firewall', 'Firewall'))}</span>
+              </div>
+              <div class="net-mode-desc">${escHtml(fwTri('Publicly exposed server. Strict iptables firewall (SMB blocked on WAN), port 443, WebDAV HTTPS & Fail2ban.', 'Serveur exposé sur Internet. Pare-feu strict (SMB bloqué sur WAN), port 443, WebDAV HTTPS & Fail2ban.', 'Servidor expuesto a Internet. Cortafuegos estricto (SMB bloqueado en WAN), puerto 443 y WebDAV.'))}</div>
+            </button>
+
+            <button type="button" class="net-mode-card ${netMode === 'gateway' ? 'active' : ''}" data-mode="gateway" onclick="secAdmSelectNetMode(this, 'gateway')">
+              <div class="net-mode-top">
+                <span class="net-mode-title">🛡️ ${escHtml(fwTri('3. Internet + LAN', '3. Internet + LAN', '3. Internet + LAN'))}</span>
+                <span class="sec-pill ok">FW + Gateway</span>
+              </div>
+              <div class="net-mode-desc">${escHtml(fwTri('WAN Internet + LAN Router. Strict WAN firewall, NAT Masquerade for LAN PCs, built-in DHCP & Split-DNS.', 'Exposé Internet + connecté à un LAN. Pare-feu WAN strict, passerelle NAT pour les PC du LAN, DHCP & DNS local.', 'Internet + Router LAN. Cortafuegos WAN, NAT para PCs LAN, DHCP y DNS local.'))}</div>
+            </button>
           </div>
-          <div class="sec-net-wan-opts" style="${isInternetMode ? '' : 'display:none'}">
+
+          <!-- Domain & HTTPS Port Configuration -->
+          <div class="net-subbox">
+            <div class="net-subbox-head">
+              <span>🌐 ${escHtml(fwTri('Domain Name (Internet or Local) & HTTPS Port', 'Nom de domaine (Internet ou Local) & Port HTTPS', 'Nombre de dominio (Internet o Local) y Puerto HTTPS'))}</span>
+              <span class="sec-pill">${domType === 'local' ? '🏠 Local' : '🌍 Internet'}</span>
+            </div>
+            <div class="sec-num-grid" style="grid-template-columns:repeat(auto-fit,minmax(175px,1fr))">
+              <label class="sec-field">
+                <span>${escHtml(fwTri('Domain Type', 'Type de domaine', 'Tipo de dominio'))}</span>
+                <select name="net_domain_type" onchange="secAdmOnDomainTypeChange(this)">
+                  <option value="local" ${domType === 'local' ? 'selected' : ''}>🏠 ${escHtml(fwTri('Local (.local / .lan)', 'Local (.local / .lan)', 'Local (.local / .lan)'))}</option>
+                  <option value="internet" ${domType === 'internet' ? 'selected' : ''}>🌍 ${escHtml(fwTri('Internet (Public DNS)', 'Internet (DNS public)', 'Internet (DNS público)'))}</option>
+                </select>
+              </label>
+              <label class="sec-field">
+                <span>${escHtml(fwTri('Domain Name', 'Nom de domaine', 'Nombre de dominio'))}</span>
+                <div style="display:flex;gap:6px">
+                  <input id="sec-net-domain-inp" type="text" name="net_domain" value="${escHtml(curDomain)}" placeholder="${domType === 'local' ? 'isrbox.local / box.maison.lan' : 'box.mondomaine.com'}" style="flex:1;min-width:120px">
+                  <button type="button" class="btn-win sec" style="padding:5px 9px;white-space:nowrap" onclick="secAdmCheckDomainDns(this)">🔍 DNS</button>
+                </div>
+              </label>
+              <label class="sec-field">
+                <span>${escHtml(fwTri('Web HTTPS Port', 'Port HTTPS Web', 'Puerto HTTPS Web'))}</span>
+                <input type="number" name="net_port" min="1" max="65535" value="${escHtml(String(curWebPort))}" required>
+              </label>
+            </div>
+            <div class="net-dns-result" style="display:none"></div>
+            <div class="sec-net-local-ca-row" style="${domType === 'local' ? '' : 'display:none'}">
+              ${secBuildToggleRow('net_issue_local_ca', false,
+                fwTri('Sign HTTPS certificate with IsrBox Local Root CA when applying', 'Signer le certificat HTTPS avec la CA Locale IsrBox lors de l\'application', 'Firmar el certificado HTTPS con la CA Local al aplicar'),
+                fwTri('Includes the local domain & LAN IP in SANs so browsers show a trusted padlock once IsrBox-Local-CA.crt is imported.', 'Inclut le domaine local et l\'IP LAN dans le certificat pour supprimer l\'alerte HTTPS une fois IsrBox-Local-CA.crt importé.', 'Incluye el dominio local e IP LAN en el certificado para eliminar alertas HTTPS.'))}
+            </div>
+          </div>
+
+          <!-- Mode 3: Gateway Interfaces + DHCP & DNS (dnsmasq) -->
+          <div class="net-subbox sec-net-gw-opts" style="${isGwMode ? '' : 'display:none'}">
+            <div class="net-subbox-head">
+              <span>🔀 ${escHtml(fwTri('Gateway Routing (WAN ↔ LAN) & DHCP / DNS Server', 'Passerelle (WAN ↔ LAN) & Serveur DHCP / DNS', 'Puerta de enlace (WAN ↔ LAN) y Servidor DHCP / DNS'))}</span>
+              <span class="sec-pill ${nics.length >= 2 ? 'ok' : 'warn'}">${nics.length} ${escHtml(fwTri('NIC(s) detected', 'carte(s) détectée(s)', 'tarjeta(s) detectadas'))}</span>
+            </div>
+            ${nics.length < 2 ? `<div style="font-size:.78rem;color:var(--warn)">⚠️ ${escHtml(fwTri('Only 1 network interface detected. Add a second NIC (or USB/VLAN adapter) for full WAN + LAN gateway routing.', 'Une seule carte réseau détectée. Ajoutez une 2e carte réseau (ou adaptateur USB/VLAN) pour le routage WAN + LAN complet.', 'Solo se detectó 1 tarjeta de red. Añade una segunda tarjeta para el enrutamiento WAN + LAN completo.'))}</div>` : ''}
+            <div class="sec-num-grid" style="grid-template-columns:repeat(auto-fit,minmax(175px,1fr))">
+              <label class="sec-field">
+                <span>🌍 ${escHtml(fwTri('WAN Interface (Internet)', 'Interface WAN (Internet)', 'Interfaz WAN (Internet)'))}</span>
+                <select name="net_wan_iface">${nicOptions(net.wan_iface || net.default_wan || '')}</select>
+              </label>
+              <label class="sec-field">
+                <span>🏠 ${escHtml(fwTri('LAN Interface (Local Network)', 'Interface LAN (Réseau local)', 'Interfaz LAN (Red local)'))}</span>
+                <select name="net_lan_iface">${nicOptions(net.lan_iface || '')}</select>
+              </label>
+              <label class="sec-field">
+                <span>🔢 ${escHtml(fwTri('LAN Gateway IP / CIDR', 'IP Passerelle LAN / CIDR', 'IP Puerta de enlace LAN / CIDR'))}</span>
+                <input type="text" name="net_lan_cidr" value="${escHtml(net.lan_cidr || '192.168.50.1/24')}" placeholder="192.168.50.1/24">
+              </label>
+            </div>
+
+            <label class="sec-toggle-row">
+              <div class="sec-toggle-info">
+                <span class="sec-toggle-title">🧭 ${escHtml(fwTri('Enable built-in DHCP & Local/Split-DNS server (dnsmasq)', 'Activer le serveur DHCP & DNS local / Split-DNS (dnsmasq)', 'Activar servidor DHCP y DNS local / Split-DNS (dnsmasq)'))}</span>
+                <span class="sec-toggle-sub">${escHtml(fwTri('Automatically assigns LAN IPs, sets IsrBox as gateway, and resolves your local/public domain directly on the LAN.', 'Attribue automatiquement les IP aux PC du LAN, définit IsrBox comme passerelle et résout votre domaine local/public directement sur le LAN.', 'Asigna IPs LAN automáticamente, establece IsrBox como puerta de enlace y resuelve tu dominio en la LAN.'))}</span>
+              </div>
+              <span class="sec-switch">
+                <input type="checkbox" name="net_dhcp_enabled" value="1" ${net.dhcp_enabled ? 'checked' : ''} onchange="secAdmToggleDhcpPanel(this)">
+                <span class="sec-switch-slider"></span>
+              </span>
+            </label>
+
+            <div class="sec-net-dhcp-fields" style="${net.dhcp_enabled ? '' : 'display:none'};display:${net.dhcp_enabled ? 'flex' : 'none'};flex-direction:column;gap:9px">
+              <div class="sec-num-grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">
+                <label class="sec-field">
+                  <span>${escHtml(fwTri('DHCP Start IP', 'Début plage DHCP', 'Inicio DHCP'))}</span>
+                  <input type="text" name="net_dhcp_start" value="${escHtml(net.dhcp_start || '')}" placeholder="192.168.50.100">
+                </label>
+                <label class="sec-field">
+                  <span>${escHtml(fwTri('DHCP End IP', 'Fin plage DHCP', 'Fin DHCP'))}</span>
+                  <input type="text" name="net_dhcp_end" value="${escHtml(net.dhcp_end || '')}" placeholder="192.168.50.240">
+                </label>
+                <label class="sec-field">
+                  <span>${escHtml(fwTri('Lease Time', 'Durée bail', 'Duración'))}</span>
+                  <input type="text" name="net_dhcp_lease" value="${escHtml(net.dhcp_lease || '24h')}" placeholder="24h">
+                </label>
+                <label class="sec-field">
+                  <span>${escHtml(fwTri('Upstream DNS', 'DNS amont', 'DNS externo'))}</span>
+                  <input type="text" name="net_dns_upstream" value="${escHtml(net.dns_upstream || '1.1.1.1,9.9.9.9')}" placeholder="1.1.1.1,9.9.9.9">
+                </label>
+              </div>
+              <label class="sec-field">
+                <span>📋 ${escHtml(fwTri('Custom Local DNS Entries (optional, one per line: host=ip)', 'Entrées DNS locales personnalisées (optionnel, 1 par ligne : nom=ip)', 'Entradas DNS locales (opcional, una por línea: host=ip)'))}</span>
+                <textarea name="net_local_dns_records" rows="2" placeholder="printer.maison.lan=192.168.50.20&#10;cam.maison.lan=192.168.50.21" style="font-family:monospace;font-size:.78rem">${escHtml(recLines)}</textarea>
+              </label>
+            </div>
+          </div>
+
+          <div class="sec-net-wan-opts" style="${isWanMode ? '' : 'display:none'}">
             ${secBuildToggleRow('net_require_2fa_admins', cfg.require_2fa_admins,
-              fwTri('Require 2FA for administrators (recommended for Internet)', 'Exiger la 2FA pour les administrateurs (recommandé sur Internet)', 'Exigir 2FA para administradores (recomendado en Internet)'),
-              fwTri('After switching to Internet, open SSL Certificates on the left to issue a free Let\'s Encrypt certificate.', 'Une fois en mode Internet, ouvrez « Certificats SSL » dans le menu de gauche pour activer Let\'s Encrypt.', 'Tras cambiar a Internet, abre «Certificados SSL» a la izquierda para emitir Let\'s Encrypt.'))}
+              fwTri('Require 2FA for administrators (recommended for Internet / Gateway)', 'Exiger la 2FA pour les administrateurs (recommandé sur Internet / Gateway)', 'Exigir 2FA para administradores (recomendado en Internet / Gateway)'),
+              fwTri('For public domains, open SSL Certificates on the left to issue a free Let\'s Encrypt certificate.', 'Pour un domaine public, ouvrez « Certificats SSL » à gauche pour générer un certificat Let\'s Encrypt gratuit.', 'Para dominios públicos, abre «Certificados SSL» a la izquierda para emitir Let\'s Encrypt.'))}
           </div>
+
           <div class="act-row" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
             <div style="display:flex;gap:8px;flex-wrap:wrap">
               <button type="button" class="btn-win sec" onclick="admSwitchSecSubTab('ssl')">🔒 ${escHtml(fwTri('SSL Certificates', 'Certificats SSL', 'Certificados SSL'))}</button>
               <button type="button" class="btn-win sec" onclick="admSwitchSecSubTab('firewall')">🔥 ${escHtml(fwTri('Firewall Rules', 'Règles Pare-feu', 'Reglas Cortafuegos'))}</button>
             </div>
             <button type="submit" class="btn-win">
-              🔄 ${escHtml(fwTri('Apply Network Mode', 'Appliquer le mode réseau', 'Aplicar modo de red'))}
+              🔄 ${escHtml(fwTri('Apply Network Configuration', 'Appliquer la configuration réseau', 'Aplicar configuración de red'))}
             </button>
           </div>
         </form>
-      </div>`;
+      </div>
+
+      ${dnsmasq.active ? `
+      <div class="sec-card" style="margin-top:14px">
+        <div class="sec-card-head">
+          <h3>🧭 ${escHtml(fwTri('Active LAN DHCP Leases (dnsmasq)', 'Baux DHCP actifs sur le LAN (dnsmasq)', 'Concesiones DHCP activas (dnsmasq)'))}</h3>
+          <span class="sec-pill ok">${(dnsmasq.leases || []).length} ${escHtml(fwTri('client(s)', 'client(s)', 'cliente(s)'))}</span>
+        </div>
+        <table class="win-table">
+          <thead><tr><th>Hostname</th><th>IP</th><th>MAC</th><th>${escHtml(fwTri('Expires', 'Expiration', 'Expira'))}</th></tr></thead>
+          <tbody>${leaseRows}</tbody>
+        </table>
+      </div>` : ''}
+
+      ${localCaCardHtml}`;
   }
 
   if (secSub === 'ssl') {
@@ -2927,10 +3258,10 @@ function renderSecurityAdminTab(d, meta = null) {
         <div class="sec-card">
           <div class="sec-card-head">
             <h3>🔒 ${escHtml(fwTri('SSL Certificate (Let\'s Encrypt)', 'Certificat SSL (Let\'s Encrypt)', 'Certificado SSL (Let\'s Encrypt)'))}</h3>
-            <span class="sec-pill ${tls.is_letsencrypt ? 'ok' : 'warn'}">${tls.is_letsencrypt ? 'Let\'s Encrypt' : escHtml(fwTri('Self-Signed', 'Auto-signé', 'Autofirmado'))}</span>
+            <span class="sec-pill ${tls.is_letsencrypt ? 'ok' : (localCa.server_cert_signed ? 'ok' : 'warn')}">${tls.is_letsencrypt ? 'Let\'s Encrypt' : (localCa.server_cert_signed ? 'Local CA' : escHtml(fwTri('Self-Signed', 'Auto-signé', 'Autofirmado')))}</span>
           </div>
           <div class="sec-cert-box">
-            <div><strong>${escHtml(fwTri('Domain:', 'Domaine :', 'Dominio:'))}</strong> <code>${escHtml(tls.server_name || cfg.le_domain || '—')}</code></div>
+            <div><strong>${escHtml(fwTri('Domain:', 'Domaine :', 'Dominio:'))}</strong> <code>${escHtml(tls.server_name || curDomain || '—')}</code></div>
             <div><strong>${escHtml(fwTri('Issuer:', 'Émetteur :', 'Emisor:'))}</strong> ${escHtml(tls.issuer || '—')}</div>
             <div><strong>${escHtml(fwTri('Expires:', 'Expiration :', 'Expira:'))}</strong> ${escHtml(tls.not_after || '—')}${tls.days_left !== null && tls.days_left !== undefined ? ` <strong>(${tls.days_left}j)</strong>` : ''}</div>
           </div>
@@ -2939,7 +3270,7 @@ function renderSecurityAdminTab(d, meta = null) {
             <div class="sec-num-grid">
               <label class="sec-field">
                 <span>${escHtml(fwTri('Domain (DNS A record)', 'Nom de domaine (DNS A)', 'Dominio (DNS A)'))}</span>
-                <input type="text" name="le_domain" value="${escHtml(cfg.le_domain || tls.server_name || '')}" placeholder="box.mondomaine.com" required>
+                <input type="text" name="le_domain" value="${escHtml(cfg.le_domain || (domType === 'internet' ? curDomain : '') || tls.server_name || '')}" placeholder="box.mondomaine.com" required>
               </label>
               <label class="sec-field">
                 <span>${escHtml(fwTri('Admin Email', 'Email de contact', 'Correo admin'))}</span>
@@ -2980,7 +3311,8 @@ function renderSecurityAdminTab(d, meta = null) {
             </button>
           </div>
         </div>
-      </div>`;
+      </div>
+      ${localCaCardHtml}`;
   }
 
   // Default / 'policy': Authentication, 2FA, Fail2ban Settings & Users 2FA Status
