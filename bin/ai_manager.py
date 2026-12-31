@@ -10,6 +10,8 @@ Features:
   - Per-user conversation history in MariaDB (ai_conversations)
   - Safe text extraction from user files (TXT, MD, Code, PDF, DOCX, ODT, EPUB, XLSX)
 """
+from datetime import datetime
+import fcntl
 import json
 import os
 import re
@@ -562,6 +564,13 @@ def get_ai_admin_status(conn):
     elif not active_model and model_names:
         active_model = model_names[0]
 
+    try:
+        adm_tasks = list_admin_tasks(conn)
+        adm_runs = list_admin_runs(conn, limit=30)
+    except Exception:
+        adm_tasks = []
+        adm_runs = []
+
     return {
         "installed": installed,
         "service_active": svc_active,
@@ -574,6 +583,10 @@ def get_ai_admin_status(conn):
         "models": models,
         "catalog": RECOMMENDED_MODELS,
         "pull": get_pull_state(),
+        "timer_active": is_ai_tasks_timer_active(),
+        "task_presets": ADMIN_TASK_PRESETS,
+        "admin_tasks": adm_tasks,
+        "admin_runs": adm_runs,
     }
 
 
@@ -839,3 +852,694 @@ def extract_text_from_file(filepath, max_chars=12000):
         text = text[:max_chars] + "\n\n[… contenu tronqué pour optimiser la vitesse sur CPU …]"
         truncated = True
     return {"text": text, "chars": len(text), "truncated": truncated}
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# ADMIN AI AUTOMATION TASKS (SCHEDULED BRIEFINGS, AUDITS, ALERT WATCHDOG)
+# ═════════════════════════════════════════════════════════════════════════════
+
+AI_INFER_LOCK_PATH = "/tmp/isrbox-ai-infer.lock"
+AI_TASKS_SERVICE_FILE = "/etc/systemd/system/isrbox-ai-tasks.service"
+AI_TASKS_TIMER_FILE = "/etc/systemd/system/isrbox-ai-tasks.timer"
+
+ADMIN_TASK_PRESETS = [
+    {
+        "task_type": "server_briefing",
+        "icon": "🛡️",
+        "default_schedule": "daily",
+        "default_time": "07:30",
+        "name": {"fr": "Briefing santé serveur", "en": "Server Health Briefing", "es": "Resumen de salud del servidor"},
+        "desc": {
+            "fr": "Synthèse claire CPU, RAM, disques, services, sauvegardes, sessions SMB et journal d'audit.",
+            "en": "Clear daily/weekly briefing of CPU, RAM, disks, services, backups, SMB sessions and audit logs.",
+            "es": "Resumen claro de CPU, RAM, discos, servicios, copias y registro de auditoría.",
+        },
+    },
+    {
+        "task_type": "security_audit",
+        "icon": "🔒",
+        "default_schedule": "daily",
+        "default_time": "08:00",
+        "name": {"fr": "Audit Sécurité & Fail2ban", "en": "Security & Fail2ban Audit", "es": "Auditoría de Seguridad y Fail2ban"},
+        "desc": {
+            "fr": "Analyse les IP bannies, le pare-feu, le 2FA des comptes, le SSL et les connexions suspectes.",
+            "en": "Reviews banned IPs, firewall rules, account 2FA coverage, SSL certs and suspicious auth events.",
+            "es": "Analiza IPs bloqueadas, cortafuegos, 2FA, SSL y accesos sospechosos.",
+        },
+    },
+    {
+        "task_type": "storage_backup_audit",
+        "icon": "💾",
+        "default_schedule": "weekly",
+        "default_time": "07:00",
+        "name": {"fr": "Contrôle Stockage & Sauvegardes", "en": "Storage, Quotas & Backups Audit", "es": "Control de Almacenamiento y Copias"},
+        "desc": {
+            "fr": "Vérifie l'espace disque, les comptes proches de leur quota et la fraîcheur des sauvegardes.",
+            "en": "Checks disk usage, accounts nearing quota limits and backup freshness / retention.",
+            "es": "Verifica espacio en disco, cuotas de usuarios y estado de las copias de seguridad.",
+        },
+    },
+    {
+        "task_type": "alert_watchdog",
+        "icon": "⚠️",
+        "default_schedule": "hourly",
+        "default_time": "00:00",
+        "name": {"fr": "Sentinelle Diagnostic sur Alerte", "en": "Smart Alert Watchdog", "es": "Vigilante de Alertas IA"},
+        "desc": {
+            "fr": "0 % CPU si tout va bien : ne réveille l'IA que si un service tombe, un disque dépasse le seuil ou une sauvegarde manque.",
+            "en": "0% CPU when healthy: wakes the AI only if a service is down, disk exceeds threshold, or backups fail.",
+            "es": "0 % CPU si todo va bien: solo activa la IA ante fallos de servicio, disco lleno o copias atrasadas.",
+        },
+    },
+    {
+        "task_type": "custom_admin",
+        "icon": "✍️",
+        "default_schedule": "daily",
+        "default_time": "08:30",
+        "name": {"fr": "Tâche Admin personnalisée", "en": "Custom Admin AI Task", "es": "Tarea Admin personalizada"},
+        "desc": {
+            "fr": "Exécute automatiquement votre propre consigne d'analyse sur les données temps réel du serveur.",
+            "en": "Automatically runs your custom prompt against live read-only server telemetry.",
+            "es": "Ejecuta automáticamente tus propias instrucciones sobre las métricas del servidor.",
+        },
+    },
+]
+
+VALID_ADMIN_TASK_TYPES = {p["task_type"] for p in ADMIN_TASK_PRESETS}
+VALID_SCHED_KINDS = ("manual", "hourly", "interval_6h", "daily", "weekly")
+
+
+def ensure_ai_admin_tables(conn):
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS ai_admin_tasks (
+              id VARCHAR(40) PRIMARY KEY,
+              name VARCHAR(160) NOT NULL,
+              task_type VARCHAR(40) NOT NULL,
+              enabled TINYINT(1) NOT NULL DEFAULT 1,
+              schedule_kind VARCHAR(20) NOT NULL DEFAULT 'daily',
+              schedule_time VARCHAR(5) NOT NULL DEFAULT '07:30',
+              schedule_dow TINYINT NOT NULL DEFAULT 0,
+              model VARCHAR(80) NOT NULL DEFAULT '',
+              custom_prompt TEXT,
+              threshold_disk_pct INT NOT NULL DEFAULT 85,
+              save_to_home TINYINT(1) NOT NULL DEFAULT 1,
+              save_owner VARCHAR(64) NOT NULL DEFAULT '',
+              last_run_at DATETIME NULL,
+              last_status VARCHAR(24) NOT NULL DEFAULT '',
+              last_duration_s INT NOT NULL DEFAULT 0,
+              created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            """
+        )
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS ai_admin_runs (
+              id VARCHAR(40) PRIMARY KEY,
+              task_id VARCHAR(40) NOT NULL,
+              task_name VARCHAR(160) NOT NULL,
+              task_type VARCHAR(40) NOT NULL,
+              status VARCHAR(24) NOT NULL DEFAULT 'ok',
+              model VARCHAR(80) NOT NULL DEFAULT '',
+              summary VARCHAR(280) NOT NULL DEFAULT '',
+              report_md MEDIUMTEXT NOT NULL,
+              saved_path VARCHAR(255) NOT NULL DEFAULT '',
+              duration_s INT NOT NULL DEFAULT 0,
+              error_msg TEXT,
+              created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              INDEX idx_ai_runs_created (created_at),
+              INDEX idx_ai_runs_task (task_id, created_at)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            """
+        )
+    conn.commit()
+
+
+def _norm_task_row(r):
+    if not r:
+        return None
+    return {
+        "id": str(r.get("id") or ""),
+        "name": str(r.get("name") or ""),
+        "task_type": str(r.get("task_type") or "server_briefing"),
+        "enabled": bool(r.get("enabled")),
+        "schedule_kind": str(r.get("schedule_kind") or "daily"),
+        "schedule_time": str(r.get("schedule_time") or "07:30"),
+        "schedule_dow": int(r.get("schedule_dow") or 0),
+        "model": str(r.get("model") or ""),
+        "custom_prompt": str(r.get("custom_prompt") or ""),
+        "threshold_disk_pct": int(r.get("threshold_disk_pct") or 85),
+        "save_to_home": bool(r.get("save_to_home")),
+        "save_owner": str(r.get("save_owner") or ""),
+        "last_run_at": str(r["last_run_at"]) if r.get("last_run_at") else "",
+        "last_status": str(r.get("last_status") or ""),
+        "last_duration_s": int(r.get("last_duration_s") or 0),
+    }
+
+
+def list_admin_tasks(conn):
+    ensure_ai_admin_tables(conn)
+    with conn.cursor() as cur:
+        cur.execute("SELECT * FROM ai_admin_tasks ORDER BY created_at ASC")
+        return [_norm_task_row(r) for r in (cur.fetchall() or [])]
+
+
+def get_admin_task(conn, task_id):
+    ensure_ai_admin_tables(conn)
+    tid = str(task_id or "").strip()
+    if not tid:
+        return None
+    with conn.cursor() as cur:
+        cur.execute("SELECT * FROM ai_admin_tasks WHERE id=%s", (tid,))
+        return _norm_task_row(cur.fetchone())
+
+
+def save_admin_task(conn, payload, default_owner=""):
+    ensure_ai_admin_tables(conn)
+    d = payload if isinstance(payload, dict) else {}
+    tid = str(d.get("id") or "").strip()
+    if tid and not re.match(r"^[a-zA-Z0-9_-]{4,40}$", tid):
+        raise ValueError("Invalid task ID.")
+    if not tid:
+        tid = "aitask_" + uuid.uuid4().hex[:12]
+
+    ttype = str(d.get("task_type") or "server_briefing").strip().lower()
+    if ttype not in VALID_ADMIN_TASK_TYPES:
+        raise ValueError(f"Unknown admin AI task type: {ttype}")
+
+    preset = next((p for p in ADMIN_TASK_PRESETS if p["task_type"] == ttype), ADMIN_TASK_PRESETS[0])
+    name = str(d.get("name") or "").strip()[:160] or preset["name"]["fr"]
+
+    enabled = 1 if d.get("enabled", True) else 0
+    skind = str(d.get("schedule_kind") or preset["default_schedule"]).strip().lower()
+    if skind not in VALID_SCHED_KINDS:
+        skind = "daily"
+
+    stime = str(d.get("schedule_time") or preset["default_time"]).strip()
+    if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", stime):
+        stime = "07:30"
+
+    try:
+        sdow = max(0, min(6, int(d.get("schedule_dow", 0) or 0)))
+    except Exception:
+        sdow = 0
+
+    model = str(d.get("model") or "").strip()
+    if model and not MODEL_NAME_RE.match(model):
+        model = ""
+
+    cprompt = str(d.get("custom_prompt") or "").strip()[:3000]
+    try:
+        thresh = max(50, min(98, int(d.get("threshold_disk_pct", 85) or 85)))
+    except Exception:
+        thresh = 85
+
+    save_home = 1 if d.get("save_to_home", True) else 0
+    owner = re.sub(r"[^a-zA-Z0-9._-]", "", str(d.get("save_owner") or default_owner or "").strip())[:64]
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO ai_admin_tasks
+              (id, name, task_type, enabled, schedule_kind, schedule_time, schedule_dow,
+               model, custom_prompt, threshold_disk_pct, save_to_home, save_owner)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON DUPLICATE KEY UPDATE
+              name = VALUES(name),
+              task_type = VALUES(task_type),
+              enabled = VALUES(enabled),
+              schedule_kind = VALUES(schedule_kind),
+              schedule_time = VALUES(schedule_time),
+              schedule_dow = VALUES(schedule_dow),
+              model = VALUES(model),
+              custom_prompt = VALUES(custom_prompt),
+              threshold_disk_pct = VALUES(threshold_disk_pct),
+              save_to_home = VALUES(save_to_home),
+              save_owner = VALUES(save_owner),
+              updated_at = CURRENT_TIMESTAMP
+            """,
+            (tid, name, ttype, enabled, skind, stime, sdow, model, cprompt, thresh, save_home, owner),
+        )
+    conn.commit()
+    return get_admin_task(conn, tid)
+
+
+def toggle_admin_task(conn, task_id, enabled):
+    ensure_ai_admin_tables(conn)
+    with conn.cursor() as cur:
+        cur.execute("UPDATE ai_admin_tasks SET enabled=%s WHERE id=%s", (1 if enabled else 0, str(task_id or "").strip()))
+    conn.commit()
+    return get_admin_task(conn, task_id)
+
+
+def delete_admin_task(conn, task_id):
+    ensure_ai_admin_tables(conn)
+    tid = str(task_id or "").strip()
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM ai_admin_tasks WHERE id=%s", (tid,))
+    conn.commit()
+    return True
+
+
+def list_admin_runs(conn, limit=30):
+    ensure_ai_admin_tables(conn)
+    out = []
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT id, task_id, task_name, task_type, status, model, summary, saved_path, duration_s, error_msg, created_at "
+            "FROM ai_admin_runs ORDER BY created_at DESC LIMIT %s",
+            (int(limit),),
+        )
+        for r in cur.fetchall() or []:
+            out.append({
+                "id": str(r["id"]),
+                "task_id": str(r["task_id"]),
+                "task_name": str(r["task_name"]),
+                "task_type": str(r["task_type"]),
+                "status": str(r["status"]),
+                "model": str(r["model"] or ""),
+                "summary": str(r["summary"] or ""),
+                "saved_path": str(r["saved_path"] or ""),
+                "duration_s": int(r["duration_s"] or 0),
+                "error_msg": str(r["error_msg"] or ""),
+                "created_at": str(r["created_at"] or ""),
+            })
+    return out
+
+
+def get_admin_run(conn, run_id):
+    ensure_ai_admin_tables(conn)
+    rid = str(run_id or "").strip()
+    if not rid:
+        return None
+    with conn.cursor() as cur:
+        cur.execute("SELECT * FROM ai_admin_runs WHERE id=%s", (rid,))
+        r = cur.fetchone()
+        if not r:
+            return None
+        return {
+            "id": str(r["id"]),
+            "task_id": str(r["task_id"]),
+            "task_name": str(r["task_name"]),
+            "task_type": str(r["task_type"]),
+            "status": str(r["status"]),
+            "model": str(r["model"] or ""),
+            "summary": str(r["summary"] or ""),
+            "report_md": str(r["report_md"] or ""),
+            "saved_path": str(r["saved_path"] or ""),
+            "duration_s": int(r["duration_s"] or 0),
+            "error_msg": str(r["error_msg"] or ""),
+            "created_at": str(r["created_at"] or ""),
+        }
+
+
+def delete_admin_run(conn, run_id):
+    ensure_ai_admin_tables(conn)
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM ai_admin_runs WHERE id=%s", (str(run_id or "").strip(),))
+    conn.commit()
+    return True
+
+
+def _parse_dt(val):
+    if not val:
+        return None
+    if isinstance(val, datetime):
+        return val
+    s = str(val).strip()[:19]
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
+        try:
+            return datetime.strptime(s, fmt)
+        except Exception:
+            continue
+    return None
+
+
+def is_task_due(task, now_dt=None):
+    if not task or not task.get("enabled"):
+        return False
+    kind = str(task.get("schedule_kind") or "manual")
+    if kind == "manual":
+        return False
+    if str(task.get("last_status") or "") == "running":
+        # Avoid double-triggering if currently running (unless stuck > 30 min)
+        last_dt = _parse_dt(task.get("last_run_at"))
+        if last_dt and ((now_dt or datetime.now()) - last_dt).total_seconds() < 1800:
+            return False
+
+    now = now_dt or datetime.now()
+    last = _parse_dt(task.get("last_run_at"))
+
+    if kind == "hourly":
+        return (last is None) or ((now - last).total_seconds() >= 3300)
+
+    if kind == "interval_6h":
+        return (last is None) or ((now - last).total_seconds() >= 21300)
+
+    hh, mm = 7, 30
+    try:
+        p = str(task.get("schedule_time") or "07:30").split(":")
+        hh, mm = int(p[0]), int(p[1])
+    except Exception:
+        pass
+    sched_today = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+
+    if kind == "daily":
+        if now < sched_today:
+            return False
+        return (last is None) or (last < sched_today)
+
+    if kind == "weekly":
+        target_dow = int(task.get("schedule_dow") or 0)
+        if now.weekday() != target_dow or now < sched_today:
+            return False
+        return (last is None) or (last < sched_today)
+
+    return False
+
+
+def detect_server_alerts(snap, disk_threshold_pct=85):
+    alerts = []
+    mon = snap.get("monitoring") or {}
+    disk = snap.get("disk") or {}
+    bk_disk = snap.get("backup_disk") or {}
+
+    try:
+        d_pct = int(disk.get("used_pct") or 0)
+        if d_pct >= int(disk_threshold_pct or 85):
+            alerts.append(f"Disque Données saturé à {d_pct}% (seuil : {disk_threshold_pct}%).")
+    except Exception:
+        pass
+    try:
+        b_pct = int(bk_disk.get("used_pct") or 0)
+        if b_pct >= int(disk_threshold_pct or 85):
+            alerts.append(f"Disque Sauvegardes saturé à {b_pct}% (seuil : {disk_threshold_pct}%).")
+    except Exception:
+        pass
+    try:
+        ram_pct = float((mon.get("ram") or {}).get("pct") or 0)
+        if ram_pct >= 90.0:
+            alerts.append(f"Mémoire RAM très élevée : {ram_pct:.1f}%.")
+    except Exception:
+        pass
+
+    svcs = snap.get("services") or {}
+    for svc_key, label in (("smbd", "Samba (smbd)"), ("apache", "Apache HTTPS"), ("mariadb", "MariaDB")):
+        if svc_key in svcs and not svcs.get(svc_key):
+            alerts.append(f"Service critique arrêté : {label}.")
+
+    sec = snap.get("security") or {}
+    f2b = sec.get("fail2ban") or {}
+    try:
+        banned_total = int(f2b.get("total_banned") or len(f2b.get("banned_ips") or []))
+        if banned_total >= 10:
+            alerts.append(f"Activité suspecte Fail2ban : {banned_total} IP actuellement bannies.")
+    except Exception:
+        pass
+
+    backups = snap.get("backups") or []
+    if not backups:
+        alerts.append("Aucune sauvegarde enregistrée sur le serveur.")
+    else:
+        latest_dt = _parse_dt(backups[0].get("created_at") or backups[0].get("date"))
+        if latest_dt and (datetime.now() - latest_dt).total_seconds() > 48 * 3600:
+            alerts.append(f"Dernière sauvegarde ancienne (> 48h) : {backups[0].get('created_at') or backups[0].get('date')}.")
+
+    return alerts
+
+
+def build_admin_task_prompt(task, snap, alerts=None):
+    ttype = str(task.get("task_type") or "server_briefing")
+    mon = snap.get("monitoring") or {}
+    disk = snap.get("disk") or {}
+    bk_disk = snap.get("backup_disk") or {}
+    users = snap.get("users") or []
+    groups = snap.get("groups") or []
+    backups = snap.get("backups") or []
+    logs = (snap.get("logs") or [])[:20]
+    sec = snap.get("security") or {}
+    fw = snap.get("firewall") or {}
+    net = snap.get("network") or {}
+    svcs = snap.get("services") or {}
+
+    cpu_pct = (mon.get("cpu") or {}).get("pct", "?")
+    ram = mon.get("ram") or {}
+    load = mon.get("load") or {}
+    uptime = mon.get("uptime") or "?"
+
+    lines = [
+        f"Serveur : {snap.get('hostname', 'IsrBox')} (IsrBox v{snap.get('version', '?')}) · Date : {datetime.now().strftime('%Y-%m-%d %H:%M')}",
+        f"Uptime : {uptime} · CPU : {cpu_pct}% (load {load.get('1m','?')}/{load.get('5m','?')}/{load.get('15m','?')}) · RAM : {ram.get('used_gb','?')}/{ram.get('total_gb','?')} Go ({ram.get('pct','?')}%)",
+        f"Disque Données : {disk.get('used_pct','?')}% utilisé ({disk.get('used','?')}/{disk.get('total','?')}) · Disque Sauvegardes : {bk_disk.get('used_pct','?')}%",
+        f"Services : " + ", ".join(f"{k}={'OK' if v else 'STOP'}" for k, v in svcs.items()),
+        f"Comptes : {len(users)} utilisateurs, {len(groups)} groupes · Sessions SMB actives : {len(mon.get('smb_sessions') or [])}",
+    ]
+
+    if ttype in ("server_briefing", "storage_backup_audit", "alert_watchdog", "custom_admin"):
+        top_users = []
+        for u in users[:15]:
+            q = u.get("quota_gb", 0)
+            used = u.get("used_gb", 0)
+            top_users.append(f"{u.get('name')} ({used}Go/{'∞' if not q else str(q)+'Go'})")
+        lines.append("Quotas utilisateurs : " + (", ".join(top_users) or "aucun"))
+        if backups:
+            b0 = backups[0]
+            lines.append(f"Sauvegardes ({len(backups)} total) : dernière = {b0.get('name','?')} le {b0.get('created_at') or b0.get('date','?')} ({b0.get('size_h') or b0.get('size','?')})")
+        else:
+            lines.append("Sauvegardes : AUCUNE sauvegarde trouvée.")
+
+    if ttype in ("server_briefing", "security_audit", "alert_watchdog", "custom_admin"):
+        f2b = sec.get("fail2ban") or {}
+        sec_st = sec.get("settings") or {}
+        ssl_info = sec.get("ssl") or {}
+        fw_in = ((fw.get("chains") or {}).get("INPUT") or {}).get("policy") or fw.get("policy") or "?"
+        tfa_users = sec.get("users_2fa") or {}
+        no_2fa = [u.get("name") for u in users if not (tfa_users.get(u.get("name")) or {}).get("enabled")]
+        lines.append(f"Réseau & Pare-feu : mode={net.get('mode','?')}, domaine={net.get('domain') or 'aucun'}, INPUT policy={fw_in}")
+        lines.append(f"SSL : émetteur={ssl_info.get('issuer','?')}, expiration={ssl_info.get('not_after','?')}, HSTS={sec_st.get('hsts_enabled')}")
+        lines.append(f"Fail2ban : actif={f2b.get('active')}, IP bannies={f2b.get('total_banned', len(f2b.get('banned_ips') or []))}")
+        lines.append(f"2FA : comptes sans 2FA ({len(no_2fa)}/{len(users)}) = {', '.join(no_2fa[:12]) if no_2fa else 'tous protégés'}")
+
+    if logs:
+        log_lines = [f"- [{lg.get('created_at') or lg.get('ts','')}] {lg.get('action','')} {lg.get('target','')}: {str(lg.get('details',''))[:100]}" for lg in logs[:12]]
+        lines.append("Derniers événements d'audit :\n" + "\n".join(log_lines))
+
+    if alerts:
+        lines.append("ALERTES DÉTECTÉES :\n" + "\n".join(f"- {a}" for a in alerts))
+
+    telemetry = "\n".join(lines)
+
+    instructions = {
+        "server_briefing": (
+            "Rédige un briefing administrateur clair et concis en français (format Markdown) avec exactement ces 4 sections :\n"
+            "### 1. État global (Sain / À surveiller / Critique)\n"
+            "### 2. Points positifs\n"
+            "### 3. Points d'attention\n"
+            "### 4. Actions recommandées\n"
+            "Appuie-toi strictement sur les données fournies sans rien inventer."
+        ),
+        "security_audit": (
+            "Rédige un audit de sécurité administrateur clair en français (format Markdown) avec :\n"
+            "### Niveau de risque global (Faible / Modéré / Élevé)\n"
+            "### Analyse Pare-feu, SSL & Réseau\n"
+            "### Analyse 2FA, Comptes & Fail2ban\n"
+            "### Recommandations prioritaires\n"
+            "Sois factuel et concret."
+        ),
+        "storage_backup_audit": (
+            "Rédige un rapport stockage, quotas & sauvegardes en français (format Markdown) avec :\n"
+            "### État des disques\n"
+            "### Quotas utilisateurs à surveiller\n"
+            "### Fiabilité des sauvegardes\n"
+            "### Actions recommandées"
+        ),
+        "alert_watchdog": (
+            "Des alertes serveur viennent d'être détectées. Rédige un diagnostic d'urgence clair et structuré en français (format Markdown) :\n"
+            "### Résumé des alertes\n"
+            "### Causes probables\n"
+            "### Plan d'action immédiat étape par étape (dans l'interface IsrBox)"
+        ),
+        "custom_admin": str(task.get("custom_prompt") or "").strip() or "Analyse l'état du serveur et résume les points essentiels en français.",
+    }
+    instr = instructions.get(ttype, instructions["server_briefing"])
+    if ttype != "custom_admin" and task.get("custom_prompt"):
+        instr += "\n\nConsigne supplémentaire de l'administrateur :\n" + str(task["custom_prompt"]).strip()
+
+    return f"{instr}\n\n=== DONNÉES SERVEUR (LECTURE SEULE) ===\n{telemetry}"
+
+
+def execute_admin_task(conn, task_id, status_snapshot, save_file_cb=None, force=False):
+    ensure_ai_admin_tables(conn)
+    task = get_admin_task(conn, task_id)
+    if not task:
+        raise RuntimeError(f"Admin AI task not found: {task_id}")
+
+    t0 = time.time()
+    ttype = task["task_type"]
+
+    # Smart watchdog: 0% CPU when everything is healthy (unless forced manually for test!)
+    alerts = detect_server_alerts(status_snapshot, task.get("threshold_disk_pct", 85)) if ttype == "alert_watchdog" else []
+    if ttype == "alert_watchdog" and not alerts and not force:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE ai_admin_tasks SET last_run_at=NOW(), last_status='skipped_ok', last_duration_s=0 WHERE id=%s",
+                (task["id"],),
+            )
+        conn.commit()
+        return {"ok": True, "skipped": True, "reason": "No server alerts detected (0% AI CPU used)."}
+
+    st_ai = get_ai_admin_status(conn)
+    cfg = st_ai["config"]
+    if not st_ai["reachable"]:
+        raise RuntimeError("Local AI engine (Ollama) is not reachable.")
+    model_names = [m["name"] for m in st_ai["models"]]
+    if not model_names:
+        raise RuntimeError("No AI model installed yet.")
+    model = task["model"] if (task["model"] and task["model"] in model_names) else (st_ai["active_model"] or model_names[0])
+
+    with conn.cursor() as cur:
+        cur.execute("UPDATE ai_admin_tasks SET last_status='running', last_run_at=NOW() WHERE id=%s", (task["id"],))
+    conn.commit()
+
+    prompt = build_admin_task_prompt(task, status_snapshot, alerts=alerts)
+    threads = int(cfg.get("cpu_threads") or 0) or int(st_ai["hardware"].get("recommended_threads") or 2)
+    payload = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": cfg.get("system_prompt") or DEFAULT_SYSTEM_PROMPT},
+            {"role": "user", "content": prompt},
+        ],
+        "stream": False,
+        "options": {
+            "num_thread": threads,
+            "num_predict": int(cfg.get("max_tokens") or 1024),
+            "temperature": 0.25,
+        },
+    }
+
+    run_id = "airun_" + uuid.uuid4().hex[:12]
+    report_md = ""
+    err_msg = ""
+    saved_path = ""
+    status = "ok"
+
+    lock_fp = None
+    try:
+        try:
+            lock_fp = open(AI_INFER_LOCK_PATH, "a+")
+            fcntl.flock(lock_fp.fileno(), fcntl.LOCK_EX)
+        except Exception:
+            lock_fp = None
+
+        res = _ollama_http_json(st_ai["endpoint"], "/api/chat", method="POST", payload=payload, timeout=540)
+        report_md = str((res.get("message") or {}).get("content") or "").strip()
+        if not report_md:
+            raise RuntimeError("Ollama returned an empty response.")
+
+        header = (
+            f"# {task['name']}\n"
+            f"_Généré automatiquement par IsrBox AI ({model}) le {datetime.now().strftime('%Y-%m-%d %H:%M')}_\n\n"
+        )
+        full_md = header + report_md
+
+        if task.get("save_to_home") and save_file_cb and task.get("save_owner"):
+            slug = re.sub(r"[^a-z0-9_-]+", "-", task["task_type"].lower()).strip("-") or "rapport"
+            fname = f"{slug}-{datetime.now().strftime('%Y-%m-%d_%H%M')}.md"
+            rel_out = f"Rapports-IA/{fname}"
+            try:
+                saved_path = str(save_file_cb(task["save_owner"], rel_out, full_md) or rel_out)
+            except Exception as se:
+                saved_path = f"(erreur export fichier: {str(se)[:80]})"
+        report_md = full_md
+    except Exception as e:
+        status = "error"
+        err_msg = str(e)[:400]
+        report_md = f"⚠️ Échec de la tâche automatique : {err_msg}"
+    finally:
+        if lock_fp:
+            try:
+                fcntl.flock(lock_fp.fileno(), fcntl.LOCK_UN)
+                lock_fp.close()
+            except Exception:
+                pass
+
+    dur = max(1, int(time.time() - t0))
+    first_lines = [ln.strip("#*-_ ") for ln in report_md.splitlines() if ln.strip() and not ln.startswith("#") and not ln.startswith("_Généré")]
+    summary = (first_lines[0][:240] if first_lines else (err_msg[:240] or task["name"]))
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO ai_admin_runs
+              (id, task_id, task_name, task_type, status, model, summary, report_md, saved_path, duration_s, error_msg)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (run_id, task["id"], task["name"], ttype, status, model, summary, report_md, saved_path, dur, err_msg),
+        )
+        cur.execute(
+            "UPDATE ai_admin_tasks SET last_run_at=NOW(), last_status=%s, last_duration_s=%s WHERE id=%s",
+            (status, dur, task["id"]),
+        )
+        # Retain latest 60 reports
+        cur.execute(
+            "DELETE FROM ai_admin_runs WHERE id NOT IN "
+            "(SELECT id FROM (SELECT id FROM ai_admin_runs ORDER BY created_at DESC LIMIT 60) t)"
+        )
+    conn.commit()
+    return get_admin_run(conn, run_id)
+
+
+def is_ai_tasks_timer_active():
+    if not shutil.which("systemctl") or not os.path.isdir("/run/systemd/system"):
+        return False
+    try:
+        r = subprocess.run(["systemctl", "is-active", "isrbox-ai-tasks.timer"], capture_output=True, text=True, timeout=5)
+        return r.stdout.strip() == "active"
+    except Exception:
+        return False
+
+
+def ensure_ai_tasks_timer(bin_dir):
+    if not shutil.which("systemctl") or not os.path.isdir("/run/systemd/system"):
+        return False
+    script_path = os.path.join(bin_dir, "samba-manager-db.py")
+    svc_txt = (
+        "[Unit]\n"
+        "Description=IsrBox Admin AI Scheduled Tasks Runner\n"
+        "After=network.target mariadb.service\n\n"
+        "[Service]\n"
+        "Type=oneshot\n"
+        "Nice=15\n"
+        "IOSchedulingClass=idle\n"
+        f"ExecStart=/usr/bin/python3 {script_path} --cron-ai-tasks\n"
+    )
+    tmr_txt = (
+        "[Unit]\n"
+        "Description=Run IsrBox Admin AI Scheduled Tasks every 5 minutes\n\n"
+        "[Timer]\n"
+        "OnBootSec=3min\n"
+        "OnUnitActiveSec=5min\n"
+        "Persistent=true\n\n"
+        "[Install]\n"
+        "WantedBy=timers.target\n"
+    )
+    changed = False
+    for path, content in ((AI_TASKS_SERVICE_FILE, svc_txt), (AI_TASKS_TIMER_FILE, tmr_txt)):
+        prev = ""
+        if os.path.isfile(path):
+            try:
+                prev = open(path, encoding="utf-8").read()
+            except Exception:
+                pass
+        if prev != content:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(content)
+            changed = True
+    if changed:
+        subprocess.run(["systemctl", "daemon-reload"], capture_output=True, text=True, timeout=15)
+    if not is_ai_tasks_timer_active():
+        subprocess.run(["systemctl", "enable", "--now", "isrbox-ai-tasks.timer"], capture_output=True, text=True, timeout=15)
+    return is_ai_tasks_timer_active()
+

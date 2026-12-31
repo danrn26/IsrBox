@@ -34,6 +34,7 @@ MUTATING_CMDS = {
     "--api-office-install", "--api-office-set", "--api-office-create",
     "--api-store-admin-save", "--api-store-admin-bulk", "--api-store-user-toggle",
     "--api-ai-admin-install", "--api-ai-admin-start", "--api-ai-admin-stop", "--api-ai-admin-save", "--api-ai-admin-delete-model",
+    "--api-ai-task-save", "--api-ai-task-toggle", "--api-ai-task-del", "--api-ai-run-del",
 }
 
 MUTATE_LOCK = threading.Lock()
@@ -129,6 +130,11 @@ def main():
                     om.restart_coolwsd_if_active()
                 if not om.check_apache_proxy_configured():
                     om.ensure_apache_proxy()
+        except Exception:
+            pass
+        try:
+            import ai_manager as aim
+            aim.ensure_ai_tasks_timer(bin_dir)
         except Exception:
             pass
 

@@ -3657,6 +3657,28 @@ def dispatch_command(argv, conn):
     elif cmd == "--cron-backup":
         run_full_backup(conn, "auto")
         return "OK"
+    elif cmd == "--cron-ai-tasks":
+        aim = _get_ai_mod()
+        st_ai = aim.get_ai_admin_status(conn)
+        if not st_ai.get("config", {}).get("enabled") or not st_ai.get("reachable"):
+            return "SKIP_AI_DISABLED"
+        tasks = aim.list_admin_tasks(conn)
+        due = [t for t in tasks if aim.is_task_due(t)]
+        if not due:
+            return "NO_DUE_TASKS"
+        snap = api_status(conn)
+        def _save_cb(owner, rel_path, md_txt):
+            b64 = base64.b64encode(md_txt.encode("utf-8")).decode("ascii")
+            res = api_files_write(conn, owner, "home", rel_path, b64)
+            return f"home/{res.get('rel') or rel_path}"
+        ran = 0
+        for t in due:
+            try:
+                aim.execute_admin_task(conn, t["id"], snap, save_file_cb=_save_cb, force=False)
+                ran += 1
+            except Exception as e:
+                log_audit(conn, "AI_TASK_ERR", t.get("name", t["id"]), str(e)[:200])
+        return f"OK ({ran} task(s))"
     elif cmd == "--api-auth":
         res = auth_samba_user(conn, argv[2], argv[3])
         if res.get("ok"):
@@ -4077,6 +4099,76 @@ def dispatch_command(argv, conn):
             m_name = argv[2] if len(argv) > 2 else ""
             aim.delete_model(conn, m_name)
             log_audit(conn, "AI_MODEL_DEL", m_name, "Deleted Ollama model")
+            return json.dumps({"ok": True, **aim.get_ai_admin_status(conn)})
+        elif cmd == "--api-ai-task-save":
+            owner = argv[2] if len(argv) > 2 else ""
+            payload = json.loads(argv[3]) if len(argv) > 3 else {}
+            aim.ensure_ai_tasks_timer(BIN_DIR)
+            saved = aim.save_admin_task(conn, payload, default_owner=owner)
+            log_audit(conn, "AI_TASK_SAVE", saved["name"], f"type={saved['task_type']} sched={saved['schedule_kind']}@{saved['schedule_time']}")
+            return json.dumps({"ok": True, "task": saved, **aim.get_ai_admin_status(conn)})
+        elif cmd == "--api-ai-task-toggle":
+            tid = argv[2] if len(argv) > 2 else ""
+            en = str(argv[3] if len(argv) > 3 else "1").strip().lower() in ("1", "true", "yes", "on")
+            t_upd = aim.toggle_admin_task(conn, tid, en)
+            log_audit(conn, "AI_TASK_TOGGLE", tid, f"enabled={en}")
+            return json.dumps({"ok": True, "task": t_upd, **aim.get_ai_admin_status(conn)})
+        elif cmd == "--api-ai-task-del":
+            tid = argv[2] if len(argv) > 2 else ""
+            aim.delete_admin_task(conn, tid)
+            log_audit(conn, "AI_TASK_DEL", tid, "Deleted admin AI task")
+            return json.dumps({"ok": True, **aim.get_ai_admin_status(conn)})
+        elif cmd == "--api-ai-task-run":
+            tid = argv[2] if len(argv) > 2 else ""
+            t_obj = aim.get_admin_task(conn, tid)
+            if not t_obj:
+                raise RuntimeError("Admin AI task not found.")
+            st_now = aim.get_ai_admin_status(conn)
+            if not st_now.get("reachable"):
+                raise RuntimeError("Local AI engine (Ollama) is not running.")
+            if not st_now.get("models"):
+                raise RuntimeError("No AI model installed yet.")
+            # Mark running immediately and execute in background thread so HTTP returns right away
+            with conn.cursor() as cur:
+                cur.execute("UPDATE ai_admin_tasks SET last_status='running', last_run_at=NOW() WHERE id=%s", (tid,))
+            conn.commit()
+            def _bg_worker(task_id):
+                bg_conn = None
+                try:
+                    bg_conn = get_db()
+                    snap = api_status(bg_conn)
+                    def _save_cb(owner, rel_path, md_txt):
+                        b64 = base64.b64encode(md_txt.encode("utf-8")).decode("ascii")
+                        res_w = api_files_write(bg_conn, owner, "home", rel_path, b64)
+                        return f"home/{res_w.get('rel') or rel_path}"
+                    aim.execute_admin_task(bg_conn, task_id, snap, save_file_cb=_save_cb, force=True)
+                    log_audit(bg_conn, "AI_TASK_RUN", task_id, "Manual admin AI task completed")
+                except Exception as exc:
+                    try:
+                        if bg_conn:
+                            with bg_conn.cursor() as c2:
+                                c2.execute("UPDATE ai_admin_tasks SET last_status='error' WHERE id=%s", (task_id,))
+                            bg_conn.commit()
+                            log_audit(bg_conn, "AI_TASK_ERR", task_id, str(exc)[:200])
+                    except Exception:
+                        pass
+                finally:
+                    if bg_conn:
+                        try:
+                            bg_conn.close()
+                        except Exception:
+                            pass
+            threading.Thread(target=_bg_worker, args=(tid,), daemon=True).start()
+            return json.dumps({"ok": True, "started": True, **aim.get_ai_admin_status(conn)})
+        elif cmd == "--api-ai-run-get":
+            rid = argv[2] if len(argv) > 2 else ""
+            run_obj = aim.get_admin_run(conn, rid)
+            if not run_obj:
+                raise RuntimeError("AI report not found.")
+            return json.dumps({"ok": True, "run": run_obj})
+        elif cmd == "--api-ai-run-del":
+            rid = argv[2] if len(argv) > 2 else ""
+            aim.delete_admin_run(conn, rid)
             return json.dumps({"ok": True, **aim.get_ai_admin_status(conn)})
         raise RuntimeError(f"Unknown AI command: {cmd}")
     elif cmd.startswith("--api-qc-"):

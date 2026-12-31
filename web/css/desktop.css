@@ -3882,6 +3882,102 @@ body:not(.theme-light) .mon-svc-state.warn { color:#fbbf24; }
   border-radius:5px;
 }
 
+/* ── Admin AI Tasks & Reports Sub-tabs ────────────────────────────────────── */
+.adm-ai-subtabs {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  flex-wrap:wrap;
+  margin-bottom:14px;
+  padding-bottom:10px;
+  border-bottom:1px solid var(--win-border-strong);
+}
+.adm-ai-subtab {
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+  padding:7px 14px;
+  border-radius:10px;
+  border:1px solid var(--win-border-strong);
+  background:var(--win-card);
+  color:var(--win-text);
+  font-size:.82rem;
+  font-weight:700;
+  cursor:pointer;
+  transition:all .14s ease;
+}
+.adm-ai-subtab:hover { border-color:var(--accent); transform:translateY(-1px); }
+.adm-ai-subtab.active {
+  background:var(--accent);
+  border-color:var(--accent);
+  color:#ffffff;
+}
+.adm-ai-subtab .cnt {
+  font-size:.71rem;
+  padding:1px 6px;
+  border-radius:999px;
+  background:rgba(128,128,128,.22);
+}
+.adm-ai-subtab.active .cnt { background:rgba(255,255,255,.25); }
+.adm-ai-timer-banner {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  flex-wrap:wrap;
+  padding:10px 14px;
+  border-radius:10px;
+  margin-bottom:14px;
+  font-size:.78rem;
+  font-weight:600;
+  border:1px solid var(--win-border-strong);
+  background:var(--win-card);
+}
+.adm-ai-timer-banner.is-ok {
+  border-color:rgba(16,185,129,.45);
+  background:rgba(16,185,129,.1);
+}
+.adm-ai-timer-banner.is-warn {
+  border-color:rgba(245,158,11,.45);
+  background:rgba(245,158,11,.1);
+}
+.adm-ai-task-editor {
+  border-color:var(--accent) !important;
+}
+.adm-ai-rep-modal {
+  display:flex;
+  flex-direction:column;
+  height:100%;
+  background:var(--win-bg);
+  color:var(--win-text);
+}
+.adm-ai-rep-bar {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  flex-wrap:wrap;
+  padding:10px 16px;
+  background:var(--win-layer);
+  border-bottom:1px solid var(--win-border-strong);
+}
+.adm-ai-rep-meta {
+  display:flex;
+  align-items:center;
+  gap:10px;
+  flex-wrap:wrap;
+  font-size:.78rem;
+  color:var(--win-muted);
+}
+.adm-ai-rep-body {
+  flex:1 1 auto;
+  overflow:auto;
+  padding:18px 22px;
+  font-size:.88rem;
+  line-height:1.6;
+}
+
+
 
 
 

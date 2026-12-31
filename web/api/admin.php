@@ -912,6 +912,69 @@ if ($sub === 'add_user') {
         [$rc, $msg] = call_mgr(['--api-ai-admin-delete-model', $model], 30);
         $okMsg = "Modèle « {$model} » supprimé.";
     }
+} elseif ($sub === 'ai_task_save') {
+    $payload = [
+        'id' => trim((string)($_POST['task_id'] ?? '')),
+        'name' => trim((string)($_POST['name'] ?? '')),
+        'task_type' => trim((string)($_POST['task_type'] ?? 'server_briefing')),
+        'enabled' => in_array(strtolower(trim((string)($_POST['enabled'] ?? '1'))), ['1', 'true', 'yes', 'on'], true),
+        'schedule_kind' => trim((string)($_POST['schedule_kind'] ?? 'daily')),
+        'schedule_time' => trim((string)($_POST['schedule_time'] ?? '07:30')),
+        'schedule_dow' => (int)($_POST['schedule_dow'] ?? 0),
+        'model' => trim((string)($_POST['model'] ?? '')),
+        'custom_prompt' => trim((string)($_POST['custom_prompt'] ?? '')),
+        'threshold_disk_pct' => (int)($_POST['threshold_disk_pct'] ?? 85),
+        'save_to_home' => in_array(strtolower(trim((string)($_POST['save_to_home'] ?? '1'))), ['1', 'true', 'yes', 'on'], true),
+        'save_owner' => trim((string)($_POST['save_owner'] ?? $cur_user)),
+    ];
+    [$rc, $msg] = call_mgr(['--api-ai-task-save', $cur_user, json_encode($payload, JSON_UNESCAPED_UNICODE)], 25);
+    $okMsg = 'Tâche automatique IA enregistrée.';
+} elseif ($sub === 'ai_task_toggle') {
+    $tid = trim((string)($_POST['task_id'] ?? ''));
+    $en = in_array(strtolower(trim((string)($_POST['enabled'] ?? '1'))), ['1', 'true', 'yes', 'on'], true) ? '1' : '0';
+    if ($tid === '' || !preg_match('/^[a-zA-Z0-9_-]{4,40}$/', $tid)) {
+        $msg = 'Invalid task ID.';
+    } else {
+        [$rc, $msg] = call_mgr(['--api-ai-task-toggle', $tid, $en], 15);
+        $okMsg = $en === '1' ? 'Tâche automatique activée.' : 'Tâche automatique mise en pause.';
+    }
+} elseif ($sub === 'ai_task_del') {
+    $tid = trim((string)($_POST['task_id'] ?? ''));
+    if ($tid === '' || !preg_match('/^[a-zA-Z0-9_-]{4,40}$/', $tid)) {
+        $msg = 'Invalid task ID.';
+    } else {
+        [$rc, $msg] = call_mgr(['--api-ai-task-del', $tid], 15);
+        $okMsg = 'Tâche automatique supprimée.';
+    }
+} elseif ($sub === 'ai_task_run') {
+    $tid = trim((string)($_POST['task_id'] ?? ''));
+    if ($tid === '' || !preg_match('/^[a-zA-Z0-9_-]{4,40}$/', $tid)) {
+        $msg = 'Invalid task ID.';
+    } else {
+        [$rc, $msg] = call_mgr(['--api-ai-task-run', $tid], 20);
+        $okMsg = 'Tâche IA lancée en arrière-plan… Le rapport apparaîtra automatiquement dès la fin.';
+    }
+} elseif ($sub === 'ai_run_get') {
+    $refreshStatus = false;
+    $rid = trim((string)($_POST['run_id'] ?? ''));
+    if ($rid === '' || !preg_match('/^[a-zA-Z0-9_-]{4,40}$/', $rid)) {
+        api_json(['ok' => false, 'error' => 'Invalid report ID.']);
+    }
+    [$rc, $out] = call_mgr(['--api-ai-run-get', $rid], 15);
+    if ($rc !== 0) {
+        api_json(['ok' => false, 'error' => $out]);
+    }
+    $dec = json_decode($out, true) ?: [];
+    $dec['ok'] = true;
+    api_json($dec);
+} elseif ($sub === 'ai_run_del') {
+    $rid = trim((string)($_POST['run_id'] ?? ''));
+    if ($rid === '' || !preg_match('/^[a-zA-Z0-9_-]{4,40}$/', $rid)) {
+        $msg = 'Invalid report ID.';
+    } else {
+        [$rc, $msg] = call_mgr(['--api-ai-run-del', $rid], 15);
+        $okMsg = 'Rapport supprimé.';
+    }
 }
 
 $statusObj = null;

@@ -4334,12 +4334,21 @@ window.admStoreSaveAcl = admStoreSaveAcl;
    ADMIN LOCAL AI PANEL (OLLAMA CPU-READY + MODELS + LIVE PULL PROGRESS)
    ═══════════════════════════════════════════════════════════════════════════ */
 window.__admAiPullTimer = null;
+window.__admAiSubTab = 'engine'; // 'engine' | 'tasks' | 'reports'
+window.__admAiEditTask = null;
 
 function _admAiStopPullPoll() {
   if (window.__admAiPullTimer) {
     clearInterval(window.__admAiPullTimer);
     window.__admAiPullTimer = null;
   }
+}
+
+function _admAiHasActiveBgWork(aiObj) {
+  if (!aiObj) return false;
+  if (aiObj.pull && aiObj.pull.running) return true;
+  if (Array.isArray(aiObj.admin_tasks) && aiObj.admin_tasks.some(t => t.last_status === 'running')) return true;
+  return false;
 }
 
 function _admAiEnsurePullPoll() {
@@ -4358,7 +4367,7 @@ function _admAiEnsurePullPoll() {
         if (!adminStatusData || typeof adminStatusData !== 'object') adminStatusData = {};
         adminStatusData.ai = res;
         _admStoreRerender();
-        if (!res.pull || !res.pull.running) {
+        if (!_admAiHasActiveBgWork(res)) {
           _admAiStopPullPoll();
           if (typeof window.refreshUserAppStore === 'function') window.refreshUserAppStore();
         }
@@ -4369,10 +4378,15 @@ function _admAiEnsurePullPoll() {
 
 async function admAiPost(payload, busyMsg = null) {
   const res = await admStorePost(payload, busyMsg);
-  if (res && res.ok && (payload.sub_action === 'ai_pull' || payload.sub_action === 'ai_install')) {
+  if (res && res.ok && ['ai_pull', 'ai_install', 'ai_task_run'].includes(payload.sub_action)) {
     _admAiEnsurePullPoll();
   }
   return res;
+}
+
+function admAiSetSubTab(sub) {
+  window.__admAiSubTab = sub || 'engine';
+  _admStoreRerender();
 }
 
 function admAiInstall(btnEl) {
@@ -4438,6 +4452,214 @@ function admAiOnModeChange(sel) {
   if (row) row.style.display = sel.value === 'remote' ? '' : 'none';
 }
 
+/* ── Admin AI Scheduled Tasks & Reports Handlers ─────────────────────────── */
+function admAiAddPresetTask(taskType) {
+  const ai = adminStatusData?.ai || {};
+  const presets = Array.isArray(ai.task_presets) ? ai.task_presets : [];
+  const pr = presets.find(p => p.task_type === taskType);
+  if (!pr) return;
+  if (taskType === 'custom_admin') {
+    window.__admAiEditTask = {
+      id: '',
+      name: _admStoreLoc(pr.name, 'Tâche Admin IA'),
+      task_type: 'custom_admin',
+      enabled: true,
+      schedule_kind: pr.default_schedule || 'daily',
+      schedule_time: pr.default_time || '08:30',
+      schedule_dow: 0,
+      model: '',
+      custom_prompt: '',
+      threshold_disk_pct: 85,
+      save_to_home: true,
+      save_owner: typeof CUR_USER !== 'undefined' ? CUR_USER : '',
+    };
+    _admStoreRerender();
+    return;
+  }
+  admAiPost({
+    sub_action: 'ai_task_save',
+    name: _admStoreLoc(pr.name, taskType),
+    task_type: taskType,
+    enabled: '1',
+    schedule_kind: pr.default_schedule || 'daily',
+    schedule_time: pr.default_time || '07:30',
+    schedule_dow: '0',
+    threshold_disk_pct: '85',
+    save_to_home: '1',
+    save_owner: typeof CUR_USER !== 'undefined' ? CUR_USER : '',
+  });
+}
+
+function admAiEditTask(taskId) {
+  const tasks = adminStatusData?.ai?.admin_tasks || [];
+  const found = tasks.find(t => t.id === taskId);
+  window.__admAiEditTask = found ? { ...found } : {
+    id: '',
+    name: fwTri('Server Health Briefing', 'Briefing santé serveur', 'Resumen del servidor'),
+    task_type: 'server_briefing',
+    enabled: true,
+    schedule_kind: 'daily',
+    schedule_time: '07:30',
+    schedule_dow: 0,
+    model: '',
+    custom_prompt: '',
+    threshold_disk_pct: 85,
+    save_to_home: true,
+    save_owner: typeof CUR_USER !== 'undefined' ? CUR_USER : '',
+  };
+  _admStoreRerender();
+}
+
+function admAiCancelEditTask() {
+  window.__admAiEditTask = null;
+  _admStoreRerender();
+}
+
+async function admAiSaveTaskForm(formEl) {
+  if (!formEl) return;
+  const payload = {
+    sub_action: 'ai_task_save',
+    task_id: formEl.querySelector('[name="task_id"]')?.value || '',
+    name: formEl.querySelector('[name="name"]')?.value || '',
+    task_type: formEl.querySelector('[name="task_type"]')?.value || 'server_briefing',
+    enabled: formEl.querySelector('[name="enabled"]')?.checked ? '1' : '0',
+    schedule_kind: formEl.querySelector('[name="schedule_kind"]')?.value || 'daily',
+    schedule_time: formEl.querySelector('[name="schedule_time"]')?.value || '07:30',
+    schedule_dow: formEl.querySelector('[name="schedule_dow"]')?.value || '0',
+    model: formEl.querySelector('[name="model"]')?.value || '',
+    threshold_disk_pct: formEl.querySelector('[name="threshold_disk_pct"]')?.value || '85',
+    custom_prompt: formEl.querySelector('[name="custom_prompt"]')?.value || '',
+    save_to_home: formEl.querySelector('[name="save_to_home"]')?.checked ? '1' : '0',
+    save_owner: formEl.querySelector('[name="save_owner"]')?.value || (typeof CUR_USER !== 'undefined' ? CUR_USER : ''),
+  };
+  const res = await admAiPost(payload);
+  if (res && res.ok) {
+    window.__admAiEditTask = null;
+    _admStoreRerender();
+  }
+}
+
+function admAiTaskToggle(taskId, checked) {
+  admAiPost({ sub_action: 'ai_task_toggle', task_id: taskId, enabled: checked ? '1' : '0' });
+}
+
+function admAiTaskDelete(taskId) {
+  if (!confirm(fwTri('Delete this scheduled AI task?', 'Supprimer cette tâche automatique IA ?', '¿Eliminar esta tarea automática?'))) return;
+  admAiPost({ sub_action: 'ai_task_del', task_id: taskId });
+}
+
+function admAiTaskRunNow(taskId) {
+  admAiPost(
+    { sub_action: 'ai_task_run', task_id: taskId },
+    '🤖 ' + fwTri('Running Admin AI task in background…', 'Exécution de la tâche IA en arrière-plan…', 'Ejecutando tarea IA…')
+  );
+}
+
+function admAiDeleteRun(runId) {
+  if (!confirm(fwTri('Delete this AI report?', 'Supprimer ce rapport IA ?', '¿Eliminar este informe?'))) return;
+  admAiPost({ sub_action: 'ai_run_del', run_id: runId });
+}
+
+function _admRenderSimpleMd(raw) {
+  let s = escHtml(String(raw || ''));
+  s = s.replace(/`([^`\n]+)`/g, '<code class="ai-inline-code">$1</code>');
+  s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/(^|[\s(])_([^_\n]+)_(?=[\s).,!?:;]|$)/g, '$1<em>$2</em>');
+  s = s.replace(/^###\s+(.+)$/gm, '<h4>$1</h4>');
+  s = s.replace(/^##\s+(.+)$/gm, '<h3>$1</h3>');
+  s = s.replace(/^#\s+(.+)$/gm, '<h2 style="margin:0 0 8px">$1</h2>');
+  s = s.replace(/^(?:[-•*])\s+(.+)$/gm, '<li>$1</li>');
+  s = s.replace(/(<li>[\s\S]*?<\/li>)(?=\n|$)/g, '<ul>$1</ul>');
+  s = s.replace(/<\/ul>\n<ul>/g, '');
+  return s.replace(/\n/g, '<br>');
+}
+
+async function admAiOpenReport(runId) {
+  try {
+    const fd = new FormData();
+    fd.append('action', 'ajax_admin');
+    fd.append('sub_action', 'ai_run_get');
+    fd.append('run_id', runId);
+    fd.append('csrf', typeof CSRF_TOKEN !== 'undefined' ? CSRF_TOKEN : '');
+    const resp = await fetch('/api/admin.php', { method: 'POST', body: fd });
+    const res = await resp.json();
+    if (!res || !res.ok || !res.run) {
+      if (typeof showToast === 'function') showToast((res && res.error) || 'Report unavailable', 'err');
+      return;
+    }
+    const r = res.run;
+    const w = createOSWindow({
+      title: `📋 ${r.task_name} — ${r.created_at}`,
+      icon: '🤖',
+      width: 780,
+      height: 600,
+      type: 'ai',
+    });
+    const body = w.bodyEl;
+    if (!body) return;
+    body.style.padding = '0';
+    body.style.overflow = 'hidden';
+    body.innerHTML = `
+      <div class="adm-ai-rep-modal">
+        <div class="adm-ai-rep-bar">
+          <div class="adm-ai-rep-meta">
+            <span class="adm-ai-pill ${r.status === 'ok' ? 'ok' : 'err'}">${r.status === 'ok' ? '✓ OK' : '⚠️ Erreur'}</span>
+            <span>🧠 ${escHtml(r.model || '—')}</span>
+            <span>⏱️ ${Number(r.duration_s || 0)}s</span>
+            ${r.saved_path ? `<span>💾 ${escHtml(r.saved_path)}</span>` : ''}
+          </div>
+          <div class="act-row">
+            <button type="button" class="btn-win sec sm rep-copy">📋 ${escHtml(fwTri('Copy', 'Copier', 'Copiar'))}</button>
+            <button type="button" class="btn-win sec sm rep-np">📝 ${escHtml(fwTri('Notepad', 'Bloc-notes', 'Bloc de notas'))}</button>
+          </div>
+        </div>
+        <div class="adm-ai-rep-body ai-msg-md">${_admRenderSimpleMd(r.report_md)}</div>
+      </div>
+    `;
+    body.querySelector('.rep-copy').onclick = () => {
+      navigator.clipboard?.writeText(r.report_md || '').then(() => {
+        if (typeof showToast === 'function') showToast('📋 ' + fwTri('Copied!', 'Copié !', '¡Copiado!'), 'ok');
+      }).catch(() => {});
+    };
+    body.querySelector('.rep-np').onclick = () => {
+      if (typeof openNotepadWindow === 'function') {
+        const np = openNotepadWindow();
+        setTimeout(() => {
+          const ta = np?.bodyEl?.querySelector('textarea');
+          if (ta) { ta.value = r.report_md || ''; ta.dispatchEvent(new Event('input', { bubbles: true })); }
+        }, 120);
+      }
+    };
+  } catch (e) {
+    if (typeof showToast === 'function') showToast(String(e.message || e), 'err');
+  }
+}
+
+function _admAiSchedLabel(t) {
+  const days = [
+    fwTri('Mon', 'Lun', 'Lun'), fwTri('Tue', 'Mar', 'Mar'), fwTri('Wed', 'Mer', 'Mié'),
+    fwTri('Thu', 'Jeu', 'Jue'), fwTri('Fri', 'Ven', 'Vie'), fwTri('Sat', 'Sam', 'Sáb'), fwTri('Sun', 'Dim', 'Dom')
+  ];
+  const k = t.schedule_kind || 'daily';
+  if (k === 'manual') return fwTri('Manual only', 'Manuel uniquement', 'Solo manual');
+  if (k === 'hourly') return fwTri('Every hour', 'Toutes les heures', 'Cada hora');
+  if (k === 'interval_6h') return fwTri('Every 6 hours', 'Toutes les 6 heures', 'Cada 6 horas');
+  if (k === 'weekly') return `${fwTri('Weekly', 'Hebdo', 'Semanal')} · ${days[Number(t.schedule_dow || 0)] || days[0]} ${t.schedule_time || '07:00'}`;
+  return `${fwTri('Daily', 'Tous les jours', 'Diario')} · ${t.schedule_time || '07:30'}`;
+}
+
+function admAiOnTaskFormChange(formEl) {
+  if (!formEl) return;
+  const sk = formEl.querySelector('[name="schedule_kind"]')?.value || 'daily';
+  const tt = formEl.querySelector('[name="task_type"]')?.value || 'server_briefing';
+  const timeRow = formEl.querySelector('.adm-task-time-fld');
+  const dowRow = formEl.querySelector('.adm-task-dow-fld');
+  const thrRow = formEl.querySelector('.adm-task-thr-fld');
+  if (timeRow) timeRow.style.display = (sk === 'daily' || sk === 'weekly') ? '' : 'none';
+  if (dowRow) dowRow.style.display = (sk === 'weekly') ? '' : 'none';
+  if (thrRow) thrRow.style.display = (tt === 'alert_watchdog') ? '' : 'none';
+}
+
 function renderAdminAiTab(d, meta) {
   const ai = d.ai || null;
   if (!ai || !ai.hardware) {
@@ -4450,9 +4672,15 @@ function renderAdminAiTab(d, meta) {
   const models = Array.isArray(ai.models) ? ai.models : [];
   const catalog = Array.isArray(ai.catalog) ? ai.catalog : [];
   const pull = ai.pull || {};
+  const tasks = Array.isArray(ai.admin_tasks) ? ai.admin_tasks : [];
+  const runs = Array.isArray(ai.admin_runs) ? ai.admin_runs : [];
+  const presets = Array.isArray(ai.task_presets) ? ai.task_presets : [];
   const installedSet = new Set(models.map(m => m.name));
+  const sub = window.__admAiSubTab || 'engine';
+  const users = Array.isArray(d.users) ? d.users : [];
+  const activeTasksCnt = tasks.filter(t => t.enabled).length;
 
-  if (pull.running) {
+  if (_admAiHasActiveBgWork(ai)) {
     setTimeout(_admAiEnsurePullPoll, 50);
   } else {
     _admAiStopPullPoll();
@@ -4481,44 +4709,367 @@ function renderAdminAiTab(d, meta) {
       <div class="adm-ai-pull-track"><div class="adm-ai-pull-fill" style="width:${Math.max(4, Number(pull.pct || 0))}%"></div></div>
     </div>` : (pull.error ? `<div class="adm-ai-pull-box is-err">⚠️ ${escHtml(pull.error)}</div>` : '');
 
-  const installedRows = models.length ? models.map(m => `
-    <tr>
-      <td><strong>${escHtml(m.name)}</strong> ${m.name === ai.active_model ? `<span class="adm-ai-pill ok" style="margin-left:6px">★ ${escHtml(fwTri('Default', 'Par défaut', 'Por defecto'))}</span>` : ''}</td>
-      <td>${m.size_gb ? `${m.size_gb} Go` : '—'}</td>
-      <td>${escHtml([m.parameter_size, m.quantization].filter(Boolean).join(' · ') || '—')}</td>
-      <td style="text-align:right">
-        ${m.name !== ai.active_model ? `<button type="button" class="btn-win sec sm" onclick="admAiPost({sub_action:'ai_save',default_model:'${escHtml(m.name)}'})">★ ${escHtml(fwTri('Set default', 'Définir par défaut', 'Por defecto'))}</button>` : ''}
-        <button type="button" class="btn-win danger sm" onclick="admAiDeleteModel('${escHtml(m.name)}')">🗑️</button>
-      </td>
-    </tr>
-  `).join('') : `<tr><td colspan="4" style="opacity:.7;text-align:center;padding:12px">${escHtml(fwTri('No models downloaded yet. Pick one from the CPU catalog below!', 'Aucun modèle installé. Choisissez-en un dans le catalogue CPU ci-dessous !', 'Ningún modelo instalado aún.'))}</td></tr>`;
+  const subTabsBar = `
+    <div class="adm-ai-subtabs">
+      <button type="button" class="adm-ai-subtab ${sub === 'engine' ? 'active' : ''}" onclick="admAiSetSubTab('engine')">⚙️ ${escHtml(fwTri('Engine & Models', 'Moteur & Modèles', 'Motor y Modelos'))}</button>
+      <button type="button" class="adm-ai-subtab ${sub === 'tasks' ? 'active' : ''}" onclick="admAiSetSubTab('tasks')">🤖 ${escHtml(fwTri('Admin Auto-Tasks', 'Tâches automatiques', 'Tareas automáticas'))} <span class="cnt">${activeTasksCnt}/${tasks.length}</span></button>
+      <button type="button" class="adm-ai-subtab ${sub === 'reports' ? 'active' : ''}" onclick="admAiSetSubTab('reports')">📋 ${escHtml(fwTri('AI Reports', 'Rapports IA', 'Informes IA'))} <span class="cnt">${runs.length}</span></button>
+    </div>
+  `;
 
-  const catCards = catalog.map(cm => {
-    const isInst = installedSet.has(cm.id) || installedSet.has(cm.id + ':latest');
-    const isRec = cm.id === hw.recommended_model;
-    const tooHeavy = !hw.has_gpu && (Number(hw.ram_total_gb || 0) > 0) && (Number(hw.ram_total_gb) < Number(cm.min_ram_gb || 0));
-    const speedTxt = _admStoreLoc(cm.speed, '');
-    const descTxt = _admStoreLoc(cm.desc, '');
-    return `
-      <div class="adm-ai-cat-card ${isRec ? 'is-rec' : ''} ${tooHeavy ? 'is-heavy' : ''}">
+  let bodyHtml = '';
+
+  if (sub === 'tasks') {
+    const typeIcons = {
+      server_briefing: '🛡️',
+      security_audit: '🔒',
+      storage_backup_audit: '💾',
+      alert_watchdog: '⚠️',
+      custom_admin: '✍️',
+    };
+    const editObj = window.__admAiEditTask;
+    const taskRows = tasks.length ? tasks.map(t => {
+      const ico = typeIcons[t.task_type] || '🤖';
+      const isRunning = t.last_status === 'running';
+      let stBadge = `<span class="adm-ai-pill">— ${escHtml(fwTri('Never run', 'Jamais lancée', 'Sin ejecutar'))}</span>`;
+      if (isRunning) stBadge = `<span class="adm-ai-pill warn">⏳ ${escHtml(fwTri('Running…', 'En cours…', 'Ejecutando…'))}</span>`;
+      else if (t.last_status === 'ok') stBadge = `<span class="adm-ai-pill ok">✓ OK (${Number(t.last_duration_s || 0)}s)</span>`;
+      else if (t.last_status === 'skipped_ok') stBadge = `<span class="adm-ai-pill ok">✅ ${escHtml(fwTri('Healthy (0% AI)', 'RAS (0 % CPU)', 'OK (0 % CPU)'))}</span>`;
+      else if (t.last_status === 'error') stBadge = `<span class="adm-ai-pill err">🔴 ${escHtml(fwTri('Error', 'Erreur', 'Error'))}</span>`;
+
+      return `
+        <tr>
+          <td>
+            <label class="adm-store-switch">
+              <input type="checkbox" ${t.enabled ? 'checked' : ''} onchange="admAiTaskToggle('${escHtml(t.id)}',this.checked)">
+              <span><strong>${ico} ${escHtml(t.name)}</strong></span>
+            </label>
+            <div style="font-size:.72rem;opacity:.72;margin-left:22px">${t.save_to_home ? `💾 ${escHtml(t.save_owner || CUR_USER)}/Rapports-IA/` : escHtml(fwTri('Admin DB only', 'Base Admin uniquement', 'Solo BD Admin'))}${t.model ? ` · 🧠 ${escHtml(t.model)}` : ''}</div>
+          </td>
+          <td><span style="font-size:.78rem">${escHtml(_admAiSchedLabel(t))}</span></td>
+          <td>
+            ${stBadge}
+            ${t.last_run_at ? `<div style="font-size:.7rem;opacity:.68;margin-top:2px">${escHtml(t.last_run_at)}</div>` : ''}
+          </td>
+          <td style="text-align:right;white-space:nowrap">
+            <button type="button" class="btn-win sm" ${(!ai.ready || isRunning) ? 'disabled' : ''} onclick="admAiTaskRunNow('${escHtml(t.id)}')" title="${escHtml(fwTri('Run now', 'Exécuter maintenant', 'Ejecutar ahora'))}">${isRunning ? '⏳' : '▶️ ' + escHtml(fwTri('Run', 'Tester', 'Probar'))}</button>
+            <button type="button" class="btn-win sec sm" onclick="admAiEditTask('${escHtml(t.id)}')" title="${escHtml(fwTri('Edit', 'Modifier', 'Editar'))}">✏️</button>
+            <button type="button" class="btn-win danger sm" onclick="admAiTaskDelete('${escHtml(t.id)}')" title="${escHtml(fwTri('Delete', 'Supprimer', 'Eliminar'))}">🗑️</button>
+          </td>
+        </tr>
+      `;
+    }).join('') : `<tr><td colspan="4" style="text-align:center;opacity:.72;padding:16px">${escHtml(fwTri('No scheduled Admin AI tasks yet. Add one from the ready-made templates below!', 'Aucune tâche automatique configurée. Ajoutez-en une en 1 clic ci-dessous !', 'Sin tareas automáticas aún.'))}</td></tr>`;
+
+    const presetCards = presets.map(p => `
+      <div class="adm-ai-cat-card">
         <div class="adm-ai-cat-top">
-          <div>
-            <strong>${escHtml(cm.label)}</strong>
-            ${isRec ? `<span class="adm-ai-pill ok">⭐ ${escHtml(fwTri('Recommended for your PC', 'Recommandé pour ce PC', 'Recomendado'))}</span>` : ''}
-          </div>
-          <span class="adm-ai-size-pill">${cm.size_gb} Go · RAM ≥ ${cm.min_ram_gb} Go</span>
+          <strong>${p.icon || '🤖'} ${escHtml(_admStoreLoc(p.name, p.task_type))}</strong>
+          <span class="adm-ai-size-pill">${escHtml(p.default_schedule)}${p.default_schedule === 'daily' || p.default_schedule === 'weekly' ? ' · ' + escHtml(p.default_time) : ''}</span>
         </div>
-        <div class="adm-ai-cat-speed">${escHtml(speedTxt)}</div>
-        <p>${escHtml(descTxt)}</p>
+        <p>${escHtml(_admStoreLoc(p.desc, ''))}</p>
         <div class="adm-ai-cat-foot">
-          <code>${escHtml(cm.id)}</code>
-          ${isInst
-            ? `<span class="adm-ai-pill ok">✓ ${escHtml(fwTri('Installed', 'Installé', 'Instalado'))}</span>`
-            : `<button type="button" class="btn-win sm" ${(!ai.reachable || pull.running) ? 'disabled' : ''} onclick="admAiPullModel('${escHtml(cm.id)}')">⬇️ ${escHtml(fwTri('Download', 'Télécharger', 'Descargar'))}</button>`}
+          <small style="opacity:.7">${p.task_type === 'alert_watchdog' ? '⚡ 0 % CPU si RAS' : '📄 Rapport Markdown'}</small>
+          <button type="button" class="btn-win sm" onclick="admAiAddPresetTask('${escHtml(p.task_type)}')">➕ ${escHtml(fwTri('Add', 'Ajouter', 'Añadir'))}</button>
         </div>
       </div>
+    `).join('');
+
+    const editorCard = editObj ? `
+      <div class="card adm-ai-task-editor">
+        <div class="card-header">
+          <h2>${editObj.id ? '✏️ ' + escHtml(fwTri('Edit Admin AI Task', 'Modifier la tâche IA', 'Editar tarea IA')) : '➕ ' + escHtml(fwTri('New Admin AI Task', 'Nouvelle tâche automatique IA', 'Nueva tarea IA'))}</h2>
+          <button type="button" class="btn-win sec sm" onclick="admAiCancelEditTask()">✕ ${escHtml(fwTri('Cancel', 'Annuler', 'Cancelar'))}</button>
+        </div>
+        <form onsubmit="event.preventDefault(); admAiSaveTaskForm(this)" onchange="admAiOnTaskFormChange(this)">
+          <input type="hidden" name="task_id" value="${escHtml(editObj.id || '')}">
+          <div class="adm-ai-form-grid">
+            <label class="sec-field">
+              <span>${escHtml(fwTri('Task Name', 'Nom de la tâche', 'Nombre'))}</span>
+              <input type="text" name="name" value="${escHtml(editObj.name || '')}" required>
+            </label>
+            <label class="sec-field">
+              <span>${escHtml(fwTri('Task Type', 'Type d\'analyse', 'Tipo de tarea'))}</span>
+              <select name="task_type">
+                ${presets.map(p => `<option value="${escHtml(p.task_type)}" ${editObj.task_type === p.task_type ? 'selected' : ''}>${p.icon || ''} ${escHtml(_admStoreLoc(p.name, p.task_type))}</option>`).join('')}
+              </select>
+            </label>
+            <label class="sec-field">
+              <span>${escHtml(fwTri('Schedule', 'Fréquence', 'Frecuencia'))}</span>
+              <select name="schedule_kind">
+                <option value="daily" ${editObj.schedule_kind === 'daily' ? 'selected' : ''}>📅 ${escHtml(fwTri('Daily', 'Chaque jour', 'Diario'))}</option>
+                <option value="weekly" ${editObj.schedule_kind === 'weekly' ? 'selected' : ''}>🗓️ ${escHtml(fwTri('Weekly', 'Chaque semaine', 'Semanal'))}</option>
+                <option value="hourly" ${editObj.schedule_kind === 'hourly' ? 'selected' : ''}>⏱️ ${escHtml(fwTri('Every hour', 'Toutes les heures', 'Cada hora'))}</option>
+                <option value="interval_6h" ${editObj.schedule_kind === 'interval_6h' ? 'selected' : ''}>🕕 ${escHtml(fwTri('Every 6 hours', 'Toutes les 6 heures', 'Cada 6 horas'))}</option>
+                <option value="manual" ${editObj.schedule_kind === 'manual' ? 'selected' : ''}>▶️ ${escHtml(fwTri('Manual only', 'Manuel uniquement', 'Solo manual'))}</option>
+              </select>
+            </label>
+            <label class="sec-field adm-task-time-fld" ${(editObj.schedule_kind === 'daily' || editObj.schedule_kind === 'weekly') ? '' : 'style="display:none"'}>
+              <span>${escHtml(fwTri('Run Time (HH:MM)', 'Heure d\'exécution (HH:MM)', 'Hora (HH:MM)'))}</span>
+              <input type="time" name="schedule_time" value="${escHtml(editObj.schedule_time || '07:30')}">
+            </label>
+            <label class="sec-field adm-task-dow-fld" ${editObj.schedule_kind === 'weekly' ? '' : 'style="display:none"'}>
+              <span>${escHtml(fwTri('Day of Week', 'Jour de la semaine', 'Día'))}</span>
+              <select name="schedule_dow">
+                ${[
+                  [0, fwTri('Monday', 'Lundi', 'Lunes')], [1, fwTri('Tuesday', 'Mardi', 'Martes')],
+                  [2, fwTri('Wednesday', 'Mercredi', 'Miércoles')], [3, fwTri('Thursday', 'Jeudi', 'Jueves')],
+                  [4, fwTri('Friday', 'Vendredi', 'Viernes')], [5, fwTri('Saturday', 'Samedi', 'Sábado')],
+                  [6, fwTri('Sunday', 'Dimanche', 'Domingo')]
+                ].map(([v, l]) => `<option value="${v}" ${Number(editObj.schedule_dow || 0) === v ? 'selected' : ''}>${escHtml(l)}</option>`).join('')}
+              </select>
+            </label>
+            <label class="sec-field adm-task-thr-fld" ${editObj.task_type === 'alert_watchdog' ? '' : 'style="display:none"'}>
+              <span>${escHtml(fwTri('Disk Alert Threshold (%)', 'Seuil d\'alerte disque (%)', 'Umbral disco (%)'))}</span>
+              <input type="number" name="threshold_disk_pct" min="50" max="98" value="${Number(editObj.threshold_disk_pct || 85)}">
+            </label>
+            <label class="sec-field">
+              <span>${escHtml(fwTri('AI Model', 'Modèle IA', 'Modelo IA'))}</span>
+              <select name="model">
+                <option value="">${escHtml(fwTri('Default model', 'Modèle par défaut', 'Modelo por defecto'))}</option>
+                ${models.map(m => `<option value="${escHtml(m.name)}" ${editObj.model === m.name ? 'selected' : ''}>${escHtml(m.name)}</option>`).join('')}
+              </select>
+            </label>
+            <label class="sec-field">
+              <span>${escHtml(fwTri('Save .md report into Home of:', 'Enregistrer le rapport .md dans le Home de :', 'Guardar informe en Home de:'))}</span>
+              <select name="save_owner">
+                ${users.map(u => `<option value="${escHtml(u.name)}" ${(editObj.save_owner || CUR_USER) === u.name ? 'selected' : ''}>👤 ${escHtml(u.name)}</option>`).join('') || `<option value="${escHtml(CUR_USER)}">${escHtml(CUR_USER)}</option>`}
+              </select>
+            </label>
+            <label class="adm-store-switch">
+              <input type="checkbox" name="enabled" ${editObj.enabled !== false ? 'checked' : ''}>
+              <span>${escHtml(fwTri('Task active', 'Tâche active', 'Tarea activa'))}</span>
+            </label>
+            <label class="adm-store-switch">
+              <input type="checkbox" name="save_to_home" ${editObj.save_to_home !== false ? 'checked' : ''}>
+              <span>${escHtml(fwTri('Export .md file to Rapports-IA/', 'Exporter aussi en fichier .md dans Rapports-IA/', 'Exportar archivo .md'))}</span>
+            </label>
+            <label class="sec-field" style="grid-column:1 / -1">
+              <span>${escHtml(fwTri('Custom / Extra AI Instructions', 'Consigne personnalisée ou complémentaire pour l\'IA', 'Instrucciones personalizadas'))}</span>
+              <textarea name="custom_prompt" rows="3" placeholder="${escHtml(fwTri('Optional: e.g. "Highlight any SSH/Fail2ban activity and list users above 80% quota."', 'Optionnel : ex. « Insiste sur l\'activité Fail2ban et liste les utilisateurs au-dessus de 80 % de quota. »', 'Opcional…'))}" style="width:100%;resize:vertical">${escHtml(editObj.custom_prompt || '')}</textarea>
+            </label>
+          </div>
+          <div class="act-row" style="justify-content:flex-end;margin-top:10px">
+            <button type="button" class="btn-win sec" onclick="admAiCancelEditTask()">${escHtml(fwTri('Cancel', 'Annuler', 'Cancelar'))}</button>
+            <button type="submit" class="btn-win">💾 ${escHtml(fwTri('Save Task', 'Enregistrer la tâche', 'Guardar tarea'))}</button>
+          </div>
+        </form>
+      </div>
+    ` : '';
+
+    bodyHtml = `
+      <div class="adm-ai-timer-banner ${ai.timer_active ? 'is-ok' : 'is-warn'}">
+        <span>${ai.timer_active
+          ? '🟢 ' + escHtml(fwTri('Scheduler active (systemd timer every 5 min · low CPU priority Nice=15 · 1 AI job at a time)', 'Planificateur actif (vérification toutes les 5 min · priorité CPU basse Nice=15 · file d\'attente partagée avec le chat)', 'Planificador activo (cada 5 min)'))
+          : '⏸️ ' + escHtml(fwTri('Scheduler timer inactive — save a task to activate automatically.', 'Planificateur en attente — enregistrez une tâche pour l\'activer automatiquement.', 'Planificador en espera.'))}</span>
+        <span>🔒 ${escHtml(fwTri('Read-only analysis (no autonomous destructive changes)', 'Analyse en lecture seule (aucune action destructive autonome)', 'Solo lectura'))}</span>
+      </div>
+
+      ${editorCard}
+
+      <div class="card">
+        <div class="card-header">
+          <h2>🤖 ${escHtml(fwTri('Configured Admin AI Tasks', 'Tâches automatiques Administrateur', 'Tareas automáticas Admin'))} <span class="sec-pill">${tasks.length}</span></h2>
+          <button type="button" class="btn-win sm" onclick="admAiEditTask('')">➕ ${escHtml(fwTri('New custom task', 'Nouvelle tâche', 'Nueva tarea'))}</button>
+        </div>
+        <table class="win-table">
+          <thead>
+            <tr>
+              <th>${escHtml(fwTri('Task', 'Tâche', 'Tarea'))}</th>
+              <th>${escHtml(fwTri('Schedule', 'Planification', 'Frecuencia'))}</th>
+              <th>${escHtml(fwTri('Last Run', 'Dernière exécution', 'Última ejecución'))}</th>
+              <th style="text-align:right">Action</th>
+            </tr>
+          </thead>
+          <tbody>${taskRows}</tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>⚡ ${escHtml(fwTri('1-Click Admin AI Task Templates', 'Modèles de tâches prêts à l\'emploi (1 clic)', 'Plantillas listas en 1 clic'))}</h2>
+        </div>
+        <div class="adm-ai-cat-grid">${presetCards}</div>
+      </div>
     `;
-  }).join('');
+  } else if (sub === 'reports') {
+    const runRows = runs.length ? runs.map(r => `
+      <tr>
+        <td>
+          <strong>${escHtml(r.task_name)}</strong>
+          <div style="font-size:.74rem;opacity:.75;margin-top:2px;max-width:440px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(r.summary || r.error_msg || '')}</div>
+          ${r.saved_path ? `<div style="font-size:.7rem;opacity:.65">💾 ${escHtml(r.saved_path)}</div>` : ''}
+        </td>
+        <td>
+          <span class="adm-ai-pill ${r.status === 'ok' ? 'ok' : 'err'}">${r.status === 'ok' ? '✓ OK' : '⚠️ Err'}</span>
+          <div style="font-size:.7rem;opacity:.7;margin-top:2px">${escHtml(r.model || '—')} · ${Number(r.duration_s || 0)}s</div>
+        </td>
+        <td style="font-size:.76rem;white-space:nowrap">${escHtml(r.created_at || '')}</td>
+        <td style="text-align:right;white-space:nowrap">
+          <button type="button" class="btn-win sm" onclick="admAiOpenReport('${escHtml(r.id)}')">👁️ ${escHtml(fwTri('Read', 'Lire', 'Leer'))}</button>
+          <button type="button" class="btn-win danger sm" onclick="admAiDeleteRun('${escHtml(r.id)}')">🗑️</button>
+        </td>
+      </tr>
+    `).join('') : `<tr><td colspan="4" style="text-align:center;opacity:.72;padding:18px">${escHtml(fwTri('No AI reports generated yet. Create a task and click ▶️ Run to generate your first server report!', 'Aucun rapport généré pour l\'instant. Créez une tâche dans « Tâches automatiques » et cliquez sur ▶️ Tester !', 'Sin informes generados aún.'))}</td></tr>`;
+
+    bodyHtml = `
+      <div class="card">
+        <div class="card-header">
+          <h2>📋 ${escHtml(fwTri('Generated Admin AI Reports', 'Rapports générés par IsrBox AI', 'Informes generados por IA'))} <span class="sec-pill">${runs.length}</span></h2>
+          <button type="button" class="btn-win sec sm" onclick="admAiSetSubTab('tasks')">🤖 ${escHtml(fwTri('Manage tasks', 'Gérer les tâches', 'Gestionar tareas'))}</button>
+        </div>
+        <table class="win-table">
+          <thead>
+            <tr>
+              <th>${escHtml(fwTri('Report / Summary', 'Rapport & Aperçu', 'Informe'))}</th>
+              <th>${escHtml(fwTri('Status', 'Statut', 'Estado'))}</th>
+              <th>Date</th>
+              <th style="text-align:right">Action</th>
+            </tr>
+          </thead>
+          <tbody>${runRows}</tbody>
+        </table>
+      </div>
+    `;
+  } else {
+    const installedRows = models.length ? models.map(m => `
+      <tr>
+        <td><strong>${escHtml(m.name)}</strong> ${m.name === ai.active_model ? `<span class="adm-ai-pill ok" style="margin-left:6px">★ ${escHtml(fwTri('Default', 'Par défaut', 'Por defecto'))}</span>` : ''}</td>
+        <td>${m.size_gb ? `${m.size_gb} Go` : '—'}</td>
+        <td>${escHtml([m.parameter_size, m.quantization].filter(Boolean).join(' · ') || '—')}</td>
+        <td style="text-align:right">
+          ${m.name !== ai.active_model ? `<button type="button" class="btn-win sec sm" onclick="admAiPost({sub_action:'ai_save',default_model:'${escHtml(m.name)}'})">★ ${escHtml(fwTri('Set default', 'Définir par défaut', 'Por defecto'))}</button>` : ''}
+          <button type="button" class="btn-win danger sm" onclick="admAiDeleteModel('${escHtml(m.name)}')">🗑️</button>
+        </td>
+      </tr>
+    `).join('') : `<tr><td colspan="4" style="opacity:.7;text-align:center;padding:12px">${escHtml(fwTri('No models downloaded yet. Pick one from the CPU catalog below!', 'Aucun modèle installé. Choisissez-en un dans le catalogue CPU ci-dessous !', 'Ningún modelo instalado aún.'))}</td></tr>`;
+
+    const catCards = catalog.map(cm => {
+      const isInst = installedSet.has(cm.id) || installedSet.has(cm.id + ':latest');
+      const isRec = cm.id === hw.recommended_model;
+      const tooHeavy = !hw.has_gpu && (Number(hw.ram_total_gb || 0) > 0) && (Number(hw.ram_total_gb) < Number(cm.min_ram_gb || 0));
+      const speedTxt = _admStoreLoc(cm.speed, '');
+      const descTxt = _admStoreLoc(cm.desc, '');
+      return `
+        <div class="adm-ai-cat-card ${isRec ? 'is-rec' : ''} ${tooHeavy ? 'is-heavy' : ''}">
+          <div class="adm-ai-cat-top">
+            <div>
+              <strong>${escHtml(cm.label)}</strong>
+              ${isRec ? `<span class="adm-ai-pill ok">⭐ ${escHtml(fwTri('Recommended for your PC', 'Recommandé pour ce PC', 'Recomendado'))}</span>` : ''}
+            </div>
+            <span class="adm-ai-size-pill">${cm.size_gb} Go · RAM ≥ ${cm.min_ram_gb} Go</span>
+          </div>
+          <div class="adm-ai-cat-speed">${escHtml(speedTxt)}</div>
+          <p>${escHtml(descTxt)}</p>
+          <div class="adm-ai-cat-foot">
+            <code>${escHtml(cm.id)}</code>
+            ${isInst
+              ? `<span class="adm-ai-pill ok">✓ ${escHtml(fwTri('Installed', 'Installé', 'Instalado'))}</span>`
+              : `<button type="button" class="btn-win sm" ${(!ai.reachable || pull.running) ? 'disabled' : ''} onclick="admAiPullModel('${escHtml(cm.id)}')">⬇️ ${escHtml(fwTri('Download', 'Télécharger', 'Descargar'))}</button>`}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    bodyHtml = `
+      <div class="card">
+        <div class="card-header">
+          <h2>⚙️ ${escHtml(fwTri('Engine, CPU Protection & Access', 'Moteur Ollama, Protection CPU & Paramètres', 'Motor Ollama, Protección CPU y Ajustes'))}</h2>
+          <div class="act-row">
+            ${ai.installed ? (ai.service_active
+              ? `<button type="button" class="btn-win sec sm" onclick="admAiService('stop')">⏹️ ${escHtml(fwTri('Stop Ollama', 'Arrêter Ollama', 'Detener'))}</button>`
+              : `<button type="button" class="btn-win sm" onclick="admAiService('start')">▶️ ${escHtml(fwTri('Start Ollama', 'Démarrer Ollama', 'Iniciar'))}</button>`) : ''}
+            <button type="button" class="btn-win sec sm" onclick="admNavTo('store')">👥 ${escHtml(fwTri('User / Group Permissions', 'Droits Groupes / Utilisateurs', 'Permisos'))}</button>
+          </div>
+        </div>
+
+        <form onsubmit="event.preventDefault(); admAiSaveConfig(this)">
+          <div class="adm-ai-form-grid">
+            <label class="adm-store-switch" style="grid-column:1 / -1">
+              <input type="checkbox" name="enabled" ${cfg.enabled ? 'checked' : ''}>
+              <span>${escHtml(fwTri('Enable IsrBox AI for authorized users (also synced with App Store)', 'Activer IsrBox AI pour les utilisateurs autorisés (synchronisé avec l\'App Store)', 'Activar IsrBox AI para usuarios autorizados'))}</span>
+            </label>
+
+            <label class="sec-field">
+              <span>${escHtml(fwTri('Execution Mode', 'Mode d\'exécution', 'Modo de ejecución'))}</span>
+              <select name="mode" onchange="admAiOnModeChange(this)">
+                <option value="local" ${cfg.mode !== 'remote' ? 'selected' : ''}>🖥️ ${escHtml(fwTri('Local on this IsrBox (127.0.0.1:11434 — 100% private)', 'Local sur ce serveur IsrBox (127.0.0.1:11434 — 100 % privé)', 'Local en este servidor'))}</option>
+                <option value="remote" ${cfg.mode === 'remote' ? 'selected' : ''}>🌐 ${escHtml(fwTri('Remote Ollama server on LAN (e.g. PC with GPU)', 'Serveur Ollama distant sur le LAN (ex : PC fixe avec GPU)', 'Servidor Ollama remoto en LAN'))}</option>
+              </select>
+            </label>
+
+            <label class="sec-field adm-ai-remote-row" ${cfg.mode === 'remote' ? '' : 'style="display:none"'}>
+              <span>${escHtml(fwTri('Remote Ollama URL', 'URL du serveur Ollama LAN', 'URL servidor Ollama LAN'))}</span>
+              <input type="url" name="remote_url" value="${escHtml(cfg.remote_url || '')}" placeholder="http://192.168.1.50:11434">
+            </label>
+
+            <label class="sec-field">
+              <span>${escHtml(fwTri('Default Model', 'Modèle par défaut', 'Modelo por defecto'))}</span>
+              <select name="default_model">
+                <option value="">${escHtml(fwTri('Auto (first available)', 'Automatique', 'Automático'))}</option>
+                ${models.map(m => `<option value="${escHtml(m.name)}" ${m.name === (cfg.default_model || ai.active_model) ? 'selected' : ''}>${escHtml(m.name)}</option>`).join('')}
+              </select>
+            </label>
+
+            <label class="sec-field">
+              <span>${escHtml(fwTri(`CPU Threads Limit (0 = Auto: ${hw.recommended_threads || 2})`, `Limite threads CPU (0 = Auto : ${hw.recommended_threads || 2} cœurs)`, `Límite hilos CPU (0 = Auto)`))}</span>
+              <input type="number" name="cpu_threads" min="0" max="${hw.cpu_cores || 32}" value="${Number(cfg.cpu_threads || 0)}">
+            </label>
+
+            <label class="sec-field">
+              <span>${escHtml(fwTri('Max Reply Length (tokens)', 'Longueur max des réponses (tokens)', 'Longitud máx. (tokens)'))}</span>
+              <input type="number" name="max_tokens" min="128" max="4096" step="128" value="${Number(cfg.max_tokens || 1024)}">
+            </label>
+
+            <label class="sec-field">
+              <span>${escHtml(fwTri('Max File Text Context (chars)', 'Limite lecture fichiers joints (caractères)', 'Límite contexto archivos'))}</span>
+              <input type="number" name="context_chars" min="2000" max="40000" step="1000" value="${Number(cfg.context_chars || 12000)}">
+            </label>
+
+            <label class="sec-field">
+              <span>${escHtml(fwTri('Creativity (Temperature 0.0 – 1.2)', 'Créativité (Température 0.0 – 1.2)', 'Temperatura (0.0 – 1.2)'))}</span>
+              <input type="number" name="temperature" min="0" max="1.2" step="0.1" value="${Number(cfg.temperature ?? 0.4)}">
+            </label>
+
+            <label class="sec-field" style="grid-column:1 / -1">
+              <span>${escHtml(fwTri('System Instructions (Assistant Personality)', 'Consignes système de l\'assistant IsrBox', 'Instrucciones del sistema'))}</span>
+              <textarea name="system_prompt" rows="2" style="width:100%;resize:vertical">${escHtml(cfg.system_prompt || '')}</textarea>
+            </label>
+          </div>
+          <div class="act-row" style="justify-content:flex-end;margin-top:10px">
+            <button type="submit" class="btn-win">💾 ${escHtml(fwTri('Save AI Configuration', 'Enregistrer la configuration IA', 'Guardar configuración IA'))}</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>📦 ${escHtml(fwTri('Installed Models on Server', 'Modèles installés sur ce serveur', 'Modelos instalados'))} <span class="sec-pill">${models.length}</span></h2>
+          <form class="act-row" onsubmit="event.preventDefault(); admAiPullCustom(this)">
+            <input type="text" name="custom_model" placeholder="ex: phi3:mini" style="width:160px;padding:5px 9px;font-size:.78rem">
+            <button type="submit" class="btn-win sec sm" ${(!ai.reachable || pull.running) ? 'disabled' : ''}>⬇️ ${escHtml(fwTri('Pull custom', 'Télécharger', 'Descargar'))}</button>
+          </form>
+        </div>
+        <table class="win-table">
+          <thead>
+            <tr>
+              <th>${escHtml(fwTri('Model', 'Modèle', 'Modelo'))}</th>
+              <th>${escHtml(fwTri('Size', 'Taille', 'Tamaño'))}</th>
+              <th>${escHtml(fwTri('Details', 'Détails', 'Detalles'))}</th>
+              <th style="text-align:right">Action</th>
+            </tr>
+          </thead>
+          <tbody>${installedRows}</tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>🧠 ${escHtml(fwTri('Recommended CPU-Friendly Models Catalog', 'Catalogue de modèles optimisés sans carte graphique', 'Catálogo de modelos optimizados CPU'))}</h2>
+        </div>
+        <div class="adm-ai-cat-grid">${catCards}</div>
+      </div>
+    `;
+  }
 
   return `
     <div class="adm-store-kpis">
@@ -4531,8 +5082,8 @@ function renderAdminAiTab(d, meta) {
         <span class="kpi-lbl">${escHtml(fwTri('Installed models', 'Modèles installés', 'Modelos instalados'))}</span>
       </div>
       <div class="adm-store-kpi-card">
-        <span class="kpi-val" style="font-size:1rem">${escHtml(ai.active_model || hw.recommended_model || '—')}</span>
-        <span class="kpi-lbl">${escHtml(fwTri('Active / recommended model', 'Modèle actif / recommandé', 'Modelo activo'))}</span>
+        <span class="kpi-val">${activeTasksCnt} / ${tasks.length}</span>
+        <span class="kpi-lbl">${escHtml(fwTri('Active auto-tasks', 'Tâches auto actives', 'Tareas auto activas'))}</span>
       </div>
       <div class="adm-store-kpi-card is-action">
         ${ai.ready
@@ -4545,104 +5096,8 @@ function renderAdminAiTab(d, meta) {
     </div>
 
     ${pullBarHtml}
-
-    <div class="card">
-      <div class="card-header">
-        <h2>⚙️ ${escHtml(fwTri('Engine, CPU Protection & Access', 'Moteur Ollama, Protection CPU & Paramètres', 'Motor Ollama, Protección CPU y Ajustes'))}</h2>
-        <div class="act-row">
-          ${ai.installed ? (ai.service_active
-            ? `<button type="button" class="btn-win sec sm" onclick="admAiService('stop')">⏹️ ${escHtml(fwTri('Stop Ollama', 'Arrêter Ollama', 'Detener'))}</button>`
-            : `<button type="button" class="btn-win sm" onclick="admAiService('start')">▶️ ${escHtml(fwTri('Start Ollama', 'Démarrer Ollama', 'Iniciar'))}</button>`) : ''}
-          <button type="button" class="btn-win sec sm" onclick="admNavTo('store')">👥 ${escHtml(fwTri('User / Group Permissions', 'Droits Groupes / Utilisateurs', 'Permisos'))}</button>
-        </div>
-      </div>
-
-      <form onsubmit="event.preventDefault(); admAiSaveConfig(this)">
-        <div class="adm-ai-form-grid">
-          <label class="adm-store-switch" style="grid-column:1 / -1">
-            <input type="checkbox" name="enabled" ${cfg.enabled ? 'checked' : ''}>
-            <span>${escHtml(fwTri('Enable IsrBox AI for authorized users (also synced with App Store)', 'Activer IsrBox AI pour les utilisateurs autorisés (synchronisé avec l\'App Store)', 'Activar IsrBox AI para usuarios autorizados'))}</span>
-          </label>
-
-          <label class="sec-field">
-            <span>${escHtml(fwTri('Execution Mode', 'Mode d\'exécution', 'Modo de ejecución'))}</span>
-            <select name="mode" onchange="admAiOnModeChange(this)">
-              <option value="local" ${cfg.mode !== 'remote' ? 'selected' : ''}>🖥️ ${escHtml(fwTri('Local on this IsrBox (127.0.0.1:11434 — 100% private)', 'Local sur ce serveur IsrBox (127.0.0.1:11434 — 100 % privé)', 'Local en este servidor'))}</option>
-              <option value="remote" ${cfg.mode === 'remote' ? 'selected' : ''}>🌐 ${escHtml(fwTri('Remote Ollama server on LAN (e.g. PC with GPU)', 'Serveur Ollama distant sur le LAN (ex : PC fixe avec GPU)', 'Servidor Ollama remoto en LAN'))}</option>
-            </select>
-          </label>
-
-          <label class="sec-field adm-ai-remote-row" ${cfg.mode === 'remote' ? '' : 'style="display:none"'}>
-            <span>${escHtml(fwTri('Remote Ollama URL', 'URL du serveur Ollama LAN', 'URL servidor Ollama LAN'))}</span>
-            <input type="url" name="remote_url" value="${escHtml(cfg.remote_url || '')}" placeholder="http://192.168.1.50:11434">
-          </label>
-
-          <label class="sec-field">
-            <span>${escHtml(fwTri('Default Model', 'Modèle par défaut', 'Modelo por defecto'))}</span>
-            <select name="default_model">
-              <option value="">${escHtml(fwTri('Auto (first available)', 'Automatique', 'Automático'))}</option>
-              ${models.map(m => `<option value="${escHtml(m.name)}" ${m.name === (cfg.default_model || ai.active_model) ? 'selected' : ''}>${escHtml(m.name)}</option>`).join('')}
-            </select>
-          </label>
-
-          <label class="sec-field">
-            <span>${escHtml(fwTri(`CPU Threads Limit (0 = Auto: ${hw.recommended_threads || 2})`, `Limite threads CPU (0 = Auto : ${hw.recommended_threads || 2} cœurs)`, `Límite hilos CPU (0 = Auto)`))}</span>
-            <input type="number" name="cpu_threads" min="0" max="${hw.cpu_cores || 32}" value="${Number(cfg.cpu_threads || 0)}">
-          </label>
-
-          <label class="sec-field">
-            <span>${escHtml(fwTri('Max Reply Length (tokens)', 'Longueur max des réponses (tokens)', 'Longitud máx. (tokens)'))}</span>
-            <input type="number" name="max_tokens" min="128" max="4096" step="128" value="${Number(cfg.max_tokens || 1024)}">
-          </label>
-
-          <label class="sec-field">
-            <span>${escHtml(fwTri('Max File Text Context (chars)', 'Limite lecture fichiers joints (caractères)', 'Límite contexto archivos'))}</span>
-            <input type="number" name="context_chars" min="2000" max="40000" step="1000" value="${Number(cfg.context_chars || 12000)}">
-          </label>
-
-          <label class="sec-field">
-            <span>${escHtml(fwTri('Creativity (Temperature 0.0 – 1.2)', 'Créativité (Température 0.0 – 1.2)', 'Temperatura (0.0 – 1.2)'))}</span>
-            <input type="number" name="temperature" min="0" max="1.2" step="0.1" value="${Number(cfg.temperature ?? 0.4)}">
-          </label>
-
-          <label class="sec-field" style="grid-column:1 / -1">
-            <span>${escHtml(fwTri('System Instructions (Assistant Personality)', 'Consignes système de l\'assistant IsrBox', 'Instrucciones del sistema'))}</span>
-            <textarea name="system_prompt" rows="2" style="width:100%;resize:vertical">${escHtml(cfg.system_prompt || '')}</textarea>
-          </label>
-        </div>
-        <div class="act-row" style="justify-content:flex-end;margin-top:10px">
-          <button type="submit" class="btn-win">💾 ${escHtml(fwTri('Save AI Configuration', 'Enregistrer la configuration IA', 'Guardar configuración IA'))}</button>
-        </div>
-      </form>
-    </div>
-
-    <div class="card">
-      <div class="card-header">
-        <h2>📦 ${escHtml(fwTri('Installed Models on Server', 'Modèles installés sur ce serveur', 'Modelos instalados'))} <span class="sec-pill">${models.length}</span></h2>
-        <form class="act-row" onsubmit="event.preventDefault(); admAiPullCustom(this)">
-          <input type="text" name="custom_model" placeholder="ex: phi3:mini" style="width:160px;padding:5px 9px;font-size:.78rem">
-          <button type="submit" class="btn-win sec sm" ${(!ai.reachable || pull.running) ? 'disabled' : ''}>⬇️ ${escHtml(fwTri('Pull custom', 'Télécharger', 'Descargar'))}</button>
-        </form>
-      </div>
-      <table class="win-table">
-        <thead>
-          <tr>
-            <th>${escHtml(fwTri('Model', 'Modèle', 'Modelo'))}</th>
-            <th>${escHtml(fwTri('Size', 'Taille', 'Tamaño'))}</th>
-            <th>${escHtml(fwTri('Details', 'Détails', 'Detalles'))}</th>
-            <th style="text-align:right">Action</th>
-          </tr>
-        </thead>
-        <tbody>${installedRows}</tbody>
-      </table>
-    </div>
-
-    <div class="card">
-      <div class="card-header">
-        <h2>🧠 ${escHtml(fwTri('Recommended CPU-Friendly Models Catalog', 'Catalogue de modèles optimisés sans carte graphique', 'Catálogo de modelos optimizados CPU'))}</h2>
-      </div>
-      <div class="adm-ai-cat-grid">${catCards}</div>
-    </div>
+    ${subTabsBar}
+    ${bodyHtml}
   `;
 }
 
@@ -4654,6 +5109,18 @@ window.admAiDeleteModel = admAiDeleteModel;
 window.admAiSaveConfig = admAiSaveConfig;
 window.admAiOnModeChange = admAiOnModeChange;
 window.admAiPost = admAiPost;
+window.admAiSetSubTab = admAiSetSubTab;
+window.admAiAddPresetTask = admAiAddPresetTask;
+window.admAiEditTask = admAiEditTask;
+window.admAiCancelEditTask = admAiCancelEditTask;
+window.admAiSaveTaskForm = admAiSaveTaskForm;
+window.admAiTaskToggle = admAiTaskToggle;
+window.admAiTaskDelete = admAiTaskDelete;
+window.admAiTaskRunNow = admAiTaskRunNow;
+window.admAiOpenReport = admAiOpenReport;
+window.admAiDeleteRun = admAiDeleteRun;
+window.admAiOnTaskFormChange = admAiOnTaskFormChange;
+
 
 
 
