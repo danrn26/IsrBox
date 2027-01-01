@@ -780,149 +780,10 @@ function renderAdminHub(meta, opts = {}) {
         </table>
       </div>`;
   } else if (tab === 'backups') {
-    const curDays = (d.schedule?.days || '*') === '*' ? WEEK_DAYS.map(x => x[0]) : String(d.schedule.days).split(',');
-    const dayChecks = WEEK_DAYS.map(([en]) => `<label class="day-chk"><input type="checkbox" name="sched_days[]" value="${en}" ${curDays.includes(en) ? 'checked' : ''}> ${escHtml(t('day_' + en.toLowerCase()))}</label>`).join('');
-    const rows = backups.map(bk => {
-      const bId = parseInt(bk.id, 10);
-      const uList = bk.saved_users || [];
-      const gList = bk.saved_groups || [];
-      const comps = Array.isArray(bk.components) ? bk.components : [];
-      const isV2 = !!bk.is_v2;
-      const hasDb = !!bk.has_db;
-      const hasSys = !!bk.has_sys;
-      const safeName = escHtml(bk.name || '');
-
-      const compBadges = [];
-      if (hasDb) {
-        compBadges.push(`<span class="tip-badge" style="margin-top:4px">🗄️ SQL<span class="tip-box">MariaDB (${escHtml(String(bk.db_tables || '?'))} tables · ${escHtml(String(bk.db_size_kb || 0))} KB) — Mails, Contacts, Calendrier, Préfs, 2FA, App Store, IA</span></span>`);
-      }
-      if (comps.includes('wireguard')) compBadges.push(`<span class="tip-badge" style="margin-top:4px">🔒 VPN<span class="tip-box">WireGuard (/etc/wireguard)</span></span>`);
-      if (comps.includes('firewall')) compBadges.push(`<span class="tip-badge" style="margin-top:4px">🛡️ FW<span class="tip-box">Firewall (/etc/iptables)</span></span>`);
-      if (comps.includes('ssl')) compBadges.push(`<span class="tip-badge" style="margin-top:4px">🔐 SSL<span class="tip-box">Certificats SSL / CA locale / Let's Encrypt</span></span>`);
-      if (comps.includes('modules')) compBadges.push(`<span class="tip-badge" style="margin-top:4px">🧩 Mod.<span class="tip-box">Configs modules (WebDAV, Office, QuickConnect, Firefox, IA)</span></span>`);
-
-      const uBtns = uList.map(su => `<form onsubmit="return admConfirmRestore(event, this, 'user', '${escHtml(su)}', '${safeName}')" style="display:inline"><input type="hidden" name="sub_action" value="restore"><input type="hidden" name="backup_id" value="${bId}"><input type="hidden" name="restore_scope" value="user:${escHtml(su)}"><button type="submit" class="restore-item-btn">👤 ${escHtml(su)}</button></form>`).join('');
-      const gBtns = gList.map(sg => `<form onsubmit="return admConfirmRestore(event, this, 'group', '${escHtml(sg)}', '${safeName}')" style="display:inline"><input type="hidden" name="sub_action" value="restore"><input type="hidden" name="backup_id" value="${bId}"><input type="hidden" name="restore_scope" value="group:${escHtml(sg)}"><button type="submit" class="restore-item-btn">👥 ${escHtml(sg)}</button></form>`).join('');
-
-      const sysDrawerBtn = (hasDb || hasSys)
-        ? `<button type="button" class="btn-win sec" onclick="toggleDrawer(this, 'b-sys-${bId}')">⚙️ ${escHtml(fwTri('DB / System', 'SQL / Système', 'SQL / Sistema'))}</button>`
-        : '';
-      const sysDrawerHtml = (hasDb || hasSys) ? `
-        <div class="drawer drawer-b-sys-${bId}">
-          <div class="restore-list">
-            <form onsubmit="return admConfirmRestore(event, this, 'all_with_sys', '', '${safeName}')" style="display:inline">
-              <input type="hidden" name="sub_action" value="restore"><input type="hidden" name="backup_id" value="${bId}"><input type="hidden" name="restore_scope" value="all_with_sys">
-              <button type="submit" class="restore-item-btn" title="${escHtml(fwTri('Restore Files + Samba + MariaDB + WireGuard/Firewall/SSL/Modules', 'Restaurer Fichiers + Samba + MariaDB + WireGuard/Firewall/SSL/Modules', 'Restaurar Todo + Sistema'))}">🔥 ${escHtml(fwTri('100% Full (+ System)', '100 % Complet (+ Système)', '100 % Completo (+ Sistema)'))}</button>
-            </form>
-            ${hasDb ? `<form onsubmit="return admConfirmRestore(event, this, 'db_only', '', '${safeName}')" style="display:inline">
-              <input type="hidden" name="sub_action" value="restore"><input type="hidden" name="backup_id" value="${bId}"><input type="hidden" name="restore_scope" value="db_only">
-              <button type="submit" class="restore-item-btn" title="${escHtml(fwTri('Restore Mail, Contacts, Calendar, Prefs, 2FA, App Store & AI without touching files', 'Restaurer Mails, Contacts, Calendrier, Préfs, 2FA, App Store & IA sans toucher aux fichiers', 'Restaurar solo base de datos MariaDB'))}">🗄️ ${escHtml(fwTri('MariaDB only', 'Base MariaDB seule', 'Solo MariaDB'))}</button>
-            </form>` : ''}
-            ${hasSys ? `<form onsubmit="return admConfirmRestore(event, this, 'sys_only', '', '${safeName}')" style="display:inline">
-              <input type="hidden" name="sub_action" value="restore"><input type="hidden" name="backup_id" value="${bId}"><input type="hidden" name="restore_scope" value="sys_only">
-              <button type="submit" class="restore-item-btn" title="${escHtml(fwTri('Restore WireGuard, Firewall, SSL/CA & Module configs without touching files', 'Restaurer WireGuard, Firewall, SSL/CA & configs modules sans toucher aux fichiers', 'Restaurar solo configs sistema'))}">🔧 ${escHtml(fwTri('System config only', 'Config système seule', 'Solo config sistema'))}</button>
-            </form>` : ''}
-          </div>
-        </div>` : '';
-
-      const dlLabel = isV2
-        ? `📦 ${fwTri('Full Bundle', 'Bundle complet', 'Paquete completo')} (.tar.gz)`
-        : 'Conf (.tar.gz)';
-      const dlTitle = isV2
-        ? fwTri('Download complete disaster-recovery bundle (MariaDB SQL dump + Samba + WireGuard + Firewall + SSL + Modules)', 'Télécharger l’archive complète de reprise (dump SQL MariaDB + Samba + WireGuard + Firewall + SSL + Modules)', 'Descargar paquete completo (SQL + Samba + VPN + SSL + Módulos)')
-        : '';
-
-      return `<tr>
-        <td><strong>${safeName}</strong>${isV2 ? ' <span class="tag" style="font-size:.66rem;padding:1px 5px">v2</span>' : ''}<br><small style="color:var(--win-muted)">${escHtml(bk.snap_base || '')}</small></td>
-        <td><span class="tag ${bk.is_auto ? 'plan' : ''}">${escHtml(bk.is_auto ? t('bkp_auto') : t('bkp_man'))}</span></td>
-        <td>
-          <span class="tip-badge">👤 ${uList.length}${uList.length ? `<span class="tip-box">${escHtml(uList.join(', '))}</span>` : ''}</span>
-          <span class="tip-badge">👥 ${gList.length}${gList.length ? `<span class="tip-box">${escHtml(gList.join(', '))}</span>` : ''}</span>
-          ${compBadges.length ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px">${compBadges.join('')}</div>` : ''}
-        </td>
-        <td><small>${isV2 ? 'Bundle' : 'Conf'}: ${escHtml(bk.conf_kb)} KB<br>Data: ${escHtml(bk.data_size)}</small></td>
-        <td>
-          <div class="act-stack">
-            <div class="act-row">
-              <form onsubmit="return admConfirmRestore(event, this, 'all', '', '${safeName}')" style="display:inline">
-                <input type="hidden" name="sub_action" value="restore"><input type="hidden" name="backup_id" value="${bId}"><input type="hidden" name="restore_scope" value="all">
-                <button type="submit" class="btn-win" title="${escHtml(fwTri('Restore Files + Samba Accounts/Groups + MariaDB Apps', 'Restaurer Fichiers + Comptes/Groupes Samba + Base MariaDB des apps', 'Restaurar Archivos + Samba + MariaDB'))}">${escHtml(t('btn_rest_all'))}</button>
-              </form>
-              <button type="button" class="btn-win sec" onclick="toggleDrawer(this, 'b-users-${bId}')">${escHtml(t('btn_user'))}</button>
-              <button type="button" class="btn-win sec" onclick="toggleDrawer(this, 'b-shares-${bId}')">${escHtml(t('btn_share'))}</button>
-              ${sysDrawerBtn}
-            </div>
-            <div class="drawer drawer-b-users-${bId}"><div class="restore-list">${uBtns}</div></div>
-            <div class="drawer drawer-b-shares-${bId}">
-              <div class="restore-list">
-                <form onsubmit="return admConfirmRestore(event, this, 'public', 'Public', '${safeName}')" style="display:inline">
-                  <input type="hidden" name="sub_action" value="restore"><input type="hidden" name="backup_id" value="${bId}"><input type="hidden" name="restore_scope" value="public">
-                  <button type="submit" class="restore-item-btn">🌐 Public</button>
-                </form>
-                ${gBtns}
-              </div>
-            </div>
-            ${sysDrawerHtml}
-            <div class="act-row">
-              <a class="btn-win sec" href="?download_id=${bId}" title="${escHtml(dlTitle)}">${escHtml(dlLabel)}</a>
-              <form onsubmit="if(!confirm('${escHtml(fwTri('Delete this backup permanently?', 'Supprimer définitivement cette sauvegarde ?', '¿Eliminar esta copia?'))}')) return false; handleAdminForm(event, this)" style="display:inline">
-                <input type="hidden" name="sub_action" value="del_backup"><input type="hidden" name="backup_id" value="${bId}">
-                <button type="submit" class="btn-win danger">${escHtml(t('cmd_del'))}</button>
-              </form>
-            </div>
-          </div>
-        </td>
-      </tr>`;
-    }).join('');
-
-    box.innerHTML = `
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h2>${escHtml(t('adm_bkp_h'))}</h2>
-            <small style="color:var(--win-muted)">Path: <strong>${escHtml(d.backup_disk?.path || '/mnt/backup-data')}</strong></small>
-          </div>
-          <form onsubmit="handleAdminForm(event, this)">
-            <input type="hidden" name="sub_action" value="backup_manual">
-            <button type="submit" class="btn-win">${escHtml(t('btn_bkp_now'))}</button>
-          </form>
-        </div>
-        <div style="margin:0 0 12px;padding:10px 12px;border-radius:8px;border:1px solid var(--win-border);background:var(--win-surface-2, rgba(127,127,127,.08));font-size:.82rem;line-height:1.45">
-          <strong>✅ ${escHtml(fwTri('100% Complete Backup (v2)', 'Sauvegarde 100 % complète (v2)', 'Copia 100 % completa (v2)'))} :</strong>
-          ${escHtml(fwTri(
-            'Includes all Files (Users, Groups, Public, Mail attachments), Samba accounts/quotas, full MariaDB SQL dump (Mail, Contacts, Calendar, Preferences, 2FA, App Store, AI), and System/Network configs (WireGuard VPN, Firewall, SSL/CA, Modules) — also saved standalone in .isrbox-system/ on the backup disk.',
-            'Inclut tous les Fichiers (Utilisateurs, Groupes, Public, PJ mail), comptes/quotas Samba, le dump SQL complet MariaDB (Mails, Contacts, Calendrier, Préférences, 2FA, App Store, IA) et les configs Système/Réseau (WireGuard VPN, Firewall, SSL/CA, Modules) — sauvegardés aussi en autonome dans .isrbox-system/ sur le disque de sauvegarde.',
-            'Incluye todos los Archivos, cuentas/cuotas Samba, volcado SQL completo de MariaDB (Correo, Contactos, Calendario, Preferencias, 2FA, App Store, IA) y configuraciones del Sistema (WireGuard, Firewall, SSL/CA, Módulos).'
-          ))}
-        </div>
-        <table class="win-table">
-          <colgroup><col style="width:22%"><col style="width:9%"><col style="width:22%"><col style="width:12%"><col style="width:35%"></colgroup>
-          <thead><tr><th>${escHtml(t('th_bkp'))}</th><th>Type</th><th>${escHtml(t('th_inc'))}</th><th>${escHtml(t('col_size'))}</th><th>${escHtml(t('th_rest'))}</th></tr></thead>
-          <tbody>${rows}</tbody>
-        </table>
-      </div>
-      <div class="two-col" style="margin-top:14px">
-        <div class="card">
-          <div class="card-header"><h2>${escHtml(t('adm_sch_h'))}</h2></div>
-          <form onsubmit="handleAdminForm(event, this)">
-            <input type="hidden" name="sub_action" value="set_schedule">
-            <div class="day-grid">${dayChecks}</div>
-            <div class="act-row" style="margin-top:12px">
-              <input type="time" name="sched_time" value="${escHtml(d.schedule?.time || '02:30')}" required style="width:120px">
-              <button type="submit" class="btn-win">${escHtml(t('btn_save'))}</button>
-            </div>
-          </form>
-        </div>
-        <div class="card">
-          <div class="card-header"><h2>${escHtml(t('adm_ret_h'))}</h2></div>
-          <form onsubmit="handleAdminForm(event, this)" class="act-row">
-            <input type="hidden" name="sub_action" value="set_retention">
-            <label style="font-size:.86rem">${escHtml(t('lbl_ret'))}</label>
-            <input type="number" name="count" min="1" max="365" value="${parseInt(d.retention?.count || 10, 10)}" class="w-num">
-            <button type="submit" class="btn-win">${escHtml(t('btn_apply'))}</button>
-          </form>
-        </div>
-      </div>`;
+    box.innerHTML = renderBackupsAdminTab(d, meta);
+    if (d.backup_meta && d.backup_meta.job && d.backup_meta.job.running) {
+      bkpStartProgressPoll(meta);
+    }
   } else if (tab === 'disk') {
     const mountRows = mounts.map(m => {
       const base = m.mount === '/' ? '/mnt' : m.mount.replace(/\/+$/, '');
@@ -5442,6 +5303,843 @@ window.admAiTaskRunNow = admAiTaskRunNow;
 window.admAiOpenReport = admAiOpenReport;
 window.admAiDeleteRun = admAiDeleteRun;
 window.admAiOnTaskFormChange = admAiOnTaskFormChange;
+
+/* ============================================================================
+   BACKUP STUDIO v3 — KPIs, Live Async Progress, Restore Assistant,
+   SHA-256 Verification, Lock/Notes, AES-256 Crypto, Import & Off-site 3-2-1
+   ============================================================================ */
+
+window._bkpFilter = window._bkpFilter || 'all';
+window._bkpPollTimer = null;
+
+function bkpFmtBytes(bytes) {
+  const b = Number(bytes || 0);
+  if (!b || b <= 0) return '0 o';
+  const units = ['o', 'Ko', 'Mo', 'Go', 'To'];
+  let idx = 0;
+  let val = b;
+  while (val >= 1024 && idx < units.length - 1) {
+    val /= 1024;
+    idx++;
+  }
+  return `${val >= 100 ? Math.round(val) : val.toFixed(1)} ${units[idx]}`;
+}
+
+function bkpRelativeTime(tsSec) {
+  const t0 = Number(tsSec || 0);
+  if (!t0) return '—';
+  const diff = Math.max(0, Math.floor(Date.now() / 1000) - t0);
+  if (diff < 60) return fwTri('Just now', 'À l’instant', 'Ahora mismo');
+  if (diff < 3600) {
+    const m = Math.floor(diff / 60);
+    return fwTri(`${m} min ago`, `Il y a ${m} min`, `Hace ${m} min`);
+  }
+  if (diff < 86400) {
+    const h = Math.floor(diff / 3600);
+    return fwTri(`${h}h ago`, `Il y a ${h} h`, `Hace ${h} h`);
+  }
+  const d = Math.floor(diff / 86400);
+  return fwTri(`${d}d ago`, `Il y a ${d} j`, `Hace ${d} d`);
+}
+
+function bkpComputeNextScheduled(sched) {
+  const timeStr = String((sched && sched.time) || '02:30');
+  const m = timeStr.match(/^(\d{1,2}):(\d{2})$/);
+  const hh = m ? parseInt(m[1], 10) : 2;
+  const mm = m ? parseInt(m[2], 10) : 30;
+  const rawDays = String((sched && sched.days) || '*');
+  const dayNamesEn = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const dayNamesFr = ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'];
+  const allowed = rawDays === '*' ? new Set(dayNamesEn) : new Set(rawDays.split(',').map(s => s.trim()).filter(Boolean));
+  if (!allowed.size) return fwTri('Disabled', 'Désactivée', 'Desactivada');
+
+  const now = new Date();
+  for (let offset = 0; offset <= 7; offset++) {
+    const cand = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset, hh, mm, 0);
+    if (cand.getTime() <= now.getTime()) continue;
+    const dow = cand.getDay();
+    if (allowed.has(dayNamesEn[dow])) {
+      const hm = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+      if (offset === 0) return fwTri(`Today at ${hm}`, `Aujourd’hui à ${hm}`, `Hoy a las ${hm}`);
+      if (offset === 1) return fwTri(`Tomorrow at ${hm}`, `Demain à ${hm}`, `Mañana a las ${hm}`);
+      return `${fwTri(dayNamesEn[dow], dayNamesFr[dow], dayNamesEn[dow])} · ${hm}`;
+    }
+  }
+  return timeStr;
+}
+
+function bkpRenderLiveJobHtml(job) {
+  if (!job) return '';
+  if (job.running) {
+    const pct = Math.max(4, Math.min(99, Number(job.pct || 8)));
+    const dur = job.started_at ? Math.max(0, Math.round(Date.now() / 1000 - Number(job.started_at))) : Math.round(Number(job.duration_sec || 0));
+    return `
+      <div class="bkp-job-bar running">
+        <div class="bkp-job-top">
+          <span>⏳ <strong>${escHtml(fwTri('Backup in progress', 'Sauvegarde en cours', 'Copia en progreso'))}</strong> — ${escHtml(job.label || '…')}</span>
+          <span>${escHtml(String(job.step_num || 1))}/${escHtml(String(job.total_steps || 5))} · ${pct}% · ${dur}s</span>
+        </div>
+        <div class="bar" style="height:8px;margin-top:6px"><div style="width:${pct}%;transition:width .35s ease"></div></div>
+      </div>`;
+  }
+  if (job.ok === false && job.error && job.finished_at && (Date.now() / 1000 - Number(job.finished_at)) < 300) {
+    return `
+      <div class="bkp-job-bar err">
+        <div class="bkp-job-top">
+          <span>❌ <strong>${escHtml(fwTri('Last backup failed', 'Dernière sauvegarde échouée', 'Última copia fallida'))} :</strong> ${escHtml(job.error)}</span>
+          <button type="button" class="btn-win sec" style="padding:2px 8px;font-size:.74rem" onclick="this.closest('.bkp-job-bar').remove()">✕</button>
+        </div>
+      </div>`;
+  }
+  return '';
+}
+
+function bkpStartProgressPoll(meta) {
+  if (window._bkpPollTimer) return;
+  window._bkpPollTimer = setInterval(async () => {
+    if (document.visibilityState === 'hidden') return;
+    try {
+      const r = await fetch('/api/admin.php?ajax_admin_backup_progress=1');
+      const j = await r.json();
+      if (!j || !j.ok || !j.job) return;
+      const job = j.job;
+      if (adminStatusData && adminStatusData.backup_meta) {
+        adminStatusData.backup_meta.job = job;
+      }
+      const slot = document.getElementById('bkp-live-job-slot');
+      if (slot) slot.innerHTML = bkpRenderLiveJobHtml(job);
+      if (!job.running) {
+        clearInterval(window._bkpPollTimer);
+        window._bkpPollTimer = null;
+        if (job.ok === true) {
+          showToast('✅ ' + (job.label || fwTri('Backup completed!', 'Sauvegarde terminée !', '¡Copia completada!')), 'ok');
+        } else if (job.ok === false && job.error) {
+          showToast('❌ ' + job.error, 'err');
+        }
+        const admWin = meta || Array.from(windowsRegistry.values()).find(m => m.type === 'admin');
+        if (admWin && typeof refreshAdminStatus === 'function') {
+          await refreshAdminStatus(admWin, { silent: true });
+        }
+      }
+    } catch (_) {}
+  }, 1200);
+}
+
+function bkpSetFilter(f) {
+  window._bkpFilter = f || 'all';
+  const admWin = Array.from(windowsRegistry.values()).find(m => m.type === 'admin');
+  if (admWin && typeof renderAdminHub === 'function') renderAdminHub(admWin);
+}
+
+function renderBackupsAdminTab(d, meta) {
+  const backups = d.backups || [];
+  const bDisk = d.backup_disk || {};
+  const bMeta = d.backup_meta || {};
+  const dedup = bMeta.dedup || {};
+  const offsite = bMeta.offsite || {};
+  const job = bMeta.job || {};
+
+  const curDays = (d.schedule?.days || '*') === '*' ? WEEK_DAYS.map(x => x[0]) : String(d.schedule.days).split(',');
+  const dayChecks = WEEK_DAYS.map(([en]) => `<label class="day-chk"><input type="checkbox" name="sched_days[]" value="${en}" ${curDays.includes(en) ? 'checked' : ''}> ${escHtml(t('day_' + en.toLowerCase()))}</label>`).join('');
+
+  const diskPct = Number(bDisk.used_pct || 0);
+  const diskCls = diskPct >= 90 ? 'crit' : (diskPct >= 75 ? 'warn' : '');
+  const realB = Number(dedup.real_bytes || 0);
+  const appB = Number(dedup.apparent_bytes || 0);
+  const savedPct = Number(dedup.saved_pct || 0);
+  const dedupVal = realB > 0 ? bkpFmtBytes(realB) : (backups[0]?.data_size || '0 o');
+  const dedupSub = appB > realB
+    ? `${fwTri('vs', 'vs', 'vs')} ${bkpFmtBytes(appB)} ${fwTri('apparent', 'apparents', 'aparentes')} · -${savedPct}%`
+    : `${backups.length} ${fwTri('snapshot(s)', 'instantané(s)', 'instantánea(s)')}`;
+
+  const latest = backups[0] || null;
+  const lastVal = latest ? bkpRelativeTime(latest.created_ts) : fwTri('None', 'Aucune', 'Ninguna');
+  const lastSub = latest
+    ? `${latest.name}${latest.duration_sec ? ` · ${latest.duration_sec}s` : ''}`
+    : fwTri('Create your first backup', 'Créez votre première sauvegarde', 'Crea tu primera copia');
+
+  const nextRun = bkpComputeNextScheduled(d.schedule);
+  const offSub = offsite.enabled
+    ? `☁️ ${fwTri('Off-site ON', 'Hors-site actif', 'Remoto ON')} (${offsite.host || ''})`
+    : fwTri('Local disk only', 'Disque local uniquement', 'Solo disco local');
+
+  // Filter counts
+  const cntAll = backups.length;
+  const cntMan = backups.filter(b => !b.is_auto).length;
+  const cntAuto = backups.filter(b => b.is_auto).length;
+  const cntLock = backups.filter(b => b.locked).length;
+  const activeFilter = window._bkpFilter || 'all';
+  const filtered = backups.filter(b => {
+    if (activeFilter === 'manual') return !b.is_auto;
+    if (activeFilter === 'auto') return !!b.is_auto;
+    if (activeFilter === 'locked') return !!b.locked;
+    return true;
+  });
+
+  const rowsHtml = filtered.map(bk => {
+    const bId = parseInt(bk.id, 10);
+    const uList = bk.saved_users || [];
+    const gList = bk.saved_groups || [];
+    const comps = Array.isArray(bk.components) ? bk.components : [];
+    const isV2 = !!bk.is_v2;
+    const hasDb = !!bk.has_db;
+    const safeName = escHtml(bk.name || '');
+
+    const compBadges = [];
+    if (hasDb) compBadges.push(`<span class="tip-badge">🗄️ SQL<span class="tip-box">MariaDB (${escHtml(String(bk.db_tables || '?'))} tables · ${escHtml(String(bk.db_size_kb || 0))} Ko)</span></span>`);
+    if (comps.includes('wireguard')) compBadges.push(`<span class="tip-badge">🔒 VPN<span class="tip-box">WireGuard (/etc/wireguard)</span></span>`);
+    if (comps.includes('firewall')) compBadges.push(`<span class="tip-badge">🛡️ FW<span class="tip-box">Firewall (/etc/iptables)</span></span>`);
+    if (comps.includes('ssl')) compBadges.push(`<span class="tip-badge">🔐 SSL<span class="tip-box">Certificats SSL / CA / Let’s Encrypt</span></span>`);
+    if (comps.includes('modules')) compBadges.push(`<span class="tip-badge">🧩 Mod.<span class="tip-box">Modules (WebDAV, Office, QuickConnect, Firefox, IA)</span></span>`);
+
+    const vBadge = bk.verify_ok === true
+      ? `<span class="bkp-mini-ok" title="${escHtml(fwTri('Verified on', 'Vérifiée le', 'Verificada el') + ' ' + (bk.verified_at || ''))}">✅ ${escHtml(fwTri('Verified', 'Vérifiée', 'OK'))}</span>`
+      : (bk.verify_ok === false
+        ? `<span class="bkp-mini-err" title="${escHtml(bk.verified_at || '')}">⚠️ ${escHtml(fwTri('Check failed', 'Erreur', 'Error'))}</span>`
+        : '');
+    const durTag = bk.duration_sec > 0 ? `<span class="bkp-mini-muted">⏱️ ${escHtml(String(bk.duration_sec))}s</span>` : '';
+    const noteHtml = bk.note
+      ? `<div class="bkp-note-line" onclick="bkpEditNote(${bId})" title="${escHtml(fwTri('Click to edit note', 'Cliquer pour modifier la note', 'Editar nota'))}">📝 ${escHtml(bk.note)}</div>`
+      : `<button type="button" class="bkp-add-note-btn" onclick="bkpEditNote(${bId})">+ ${escHtml(fwTri('note', 'note', 'nota'))}</button>`;
+
+    return `<tr class="${bk.locked ? 'bkp-row-locked' : ''}">
+      <td>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <strong>${safeName}</strong>
+          ${isV2 ? '<span class="tag" style="font-size:.66rem;padding:1px 5px">v2</span>' : ''}
+          ${bk.locked ? `<span class="tag" style="font-size:.68rem;padding:1px 6px;border-color:var(--win-accent);color:var(--win-accent)">📌 ${escHtml(fwTri('Locked', 'Verrouillée', 'Fija'))}</span>` : ''}
+        </div>
+        ${noteHtml}
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:3px">
+          ${durTag}
+          ${vBadge}
+          ${bk.sha256 ? `<span class="bkp-mini-muted" title="SHA-256: ${escHtml(bk.sha256)}">🔑 ${escHtml(bk.sha256.slice(0, 8))}…</span>` : ''}
+        </div>
+      </td>
+      <td><span class="tag ${bk.is_auto ? 'plan' : ''}">${escHtml(bk.is_auto ? t('bkp_auto') : t('bkp_man'))}</span></td>
+      <td>
+        <div style="display:flex;flex-wrap:wrap;gap:4px">
+          <span class="tip-badge">👤 ${uList.length}${uList.length ? `<span class="tip-box">${escHtml(uList.join(', '))}</span>` : ''}</span>
+          <span class="tip-badge">👥 ${gList.length}${gList.length ? `<span class="tip-box">${escHtml(gList.join(', '))}</span>` : ''}</span>
+          ${compBadges.join('')}
+        </div>
+      </td>
+      <td>
+        <small>
+          <strong>${escHtml(bk.data_size)}</strong><br>
+          <span style="color:var(--win-muted)">${isV2 ? 'Bundle' : 'Conf'}: ${escHtml(bk.conf_kb)} Ko</span>
+        </small>
+      </td>
+      <td>
+        <div class="bkp-act-row">
+          <button type="button" class="btn-win" style="padding:5px 11px;font-size:.79rem" onclick="bkpOpenRestoreModal(${bId})">🔄 ${escHtml(fwTri('Restore…', 'Restaurer…', 'Restaurar…'))}</button>
+          <button type="button" class="btn-win sec bkp-ico-btn" onclick="bkpOpenDownloadModal(${bId})" title="${escHtml(fwTri('Download bundle (.tar.gz / AES-256 encrypted)', 'Télécharger le bundle (.tar.gz ou chiffré AES-256)', 'Descargar paquete'))}">📦</button>
+          <button type="button" class="btn-win sec bkp-ico-btn" onclick="bkpVerify(${bId}, this)" title="${escHtml(fwTri('Verify integrity (SHA-256 + Archive + SQL)', 'Vérifier l’intégrité (SHA-256 + Archive + SQL)', 'Verificar integridad'))}">✅</button>
+          <button type="button" class="btn-win sec bkp-ico-btn" onclick="bkpToggleLock(${bId}, ${bk.locked ? '0' : '1'})" title="${escHtml(bk.locked ? fwTri('Unlock backup', 'Déverrouiller', 'Desbloquear') : fwTri('Lock backup (prevent deletion & rotation)', 'Verrouiller (protège contre suppression & rotation)', 'Bloquear copia'))}">${bk.locked ? '🔓' : '📌'}</button>
+          <button type="button" class="btn-win danger bkp-ico-btn" ${bk.locked ? 'disabled style="opacity:.4;cursor:not-allowed"' : `onclick="bkpDelete(${bId}, '${safeName}')"`} title="${escHtml(bk.locked ? fwTri('Unlock before deleting', 'Déverrouillez avant de supprimer', 'Desbloquea primero') : t('cmd_del'))}">🗑️</button>
+        </div>
+      </td>
+    </tr>`;
+  }).join('') || `<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--win-muted)">${escHtml(fwTri('No backups match this filter.', 'Aucune sauvegarde dans ce filtre.', 'No hay copias en este filtro.'))}</td></tr>`;
+
+  const mkFilterBtn = (key, label, count) =>
+    `<button type="button" class="btn-win ${activeFilter === key ? '' : 'sec'}" style="padding:4px 10px;font-size:.76rem" onclick="bkpSetFilter('${key}')">${escHtml(label)} <span style="opacity:.8">(${count})</span></button>`;
+
+  const offLastBadge = offsite.last_run
+    ? `<span class="tag" style="font-size:.74rem;${offsite.last_ok === false ? 'border-color:#ef4444;color:#ef4444' : 'border-color:#22c55e;color:#22c55e'}">${offsite.last_ok === false ? '⚠️' : '✅'} ${escHtml(offsite.last_run)} — ${escHtml(offsite.last_msg || '')}</span>`
+    : `<small style="color:var(--win-muted)">${escHtml(fwTri('Never synchronized yet.', 'Jamais synchronisé.', 'Aún no sincronizado.'))}</small>`;
+
+  return `
+    <div class="mon-meta-strip" style="margin-bottom:14px">
+      <div class="mon-meta-pill">
+        <span class="mon-meta-ico">💾</span>
+        <div class="mon-meta-txt" style="width:100%">
+          <span class="mon-meta-lbl">${escHtml(fwTri('Backup Disk', 'Disque Sauvegarde', 'Disco Copias'))}</span>
+          <span class="mon-meta-val">${escHtml(String(bDisk.used_gb ?? 0))} / ${escHtml(String(bDisk.total_gb ?? 0))} Go <small style="font-weight:500;color:var(--win-muted)">(${diskPct}%)</small></span>
+          <div class="bar ${diskCls}" style="height:5px;margin:4px 0 2px"><div style="width:${diskPct}%"></div></div>
+          <span style="font-size:.72rem;color:var(--win-muted)">${escHtml(fwTri('Free', 'Libre', 'Libre'))}: ${escHtml(String(bDisk.free_gb ?? 0))} Go · ${escHtml(bDisk.path || '/mnt/backup-data')}</span>
+        </div>
+      </div>
+      <div class="mon-meta-pill">
+        <span class="mon-meta-ico">📦</span>
+        <div class="mon-meta-txt">
+          <span class="mon-meta-lbl">${escHtml(fwTri('Real Deduplicated Size', 'Espace réel dédupliqué', 'Espacio real deduplicado'))}</span>
+          <span class="mon-meta-val">${escHtml(dedupVal)}</span>
+          <span style="font-size:.72rem;color:var(--win-muted)">${escHtml(dedupSub)}</span>
+        </div>
+      </div>
+      <div class="mon-meta-pill">
+        <span class="mon-meta-ico">🕒</span>
+        <div class="mon-meta-txt">
+          <span class="mon-meta-lbl">${escHtml(fwTri('Last Backup', 'Dernière sauvegarde', 'Última copia'))}</span>
+          <span class="mon-meta-val">${escHtml(lastVal)}</span>
+          <span style="font-size:.72rem;color:var(--win-muted)">${escHtml(lastSub)}</span>
+        </div>
+      </div>
+      <div class="mon-meta-pill">
+        <span class="mon-meta-ico">📅</span>
+        <div class="mon-meta-txt">
+          <span class="mon-meta-lbl">${escHtml(fwTri('Next Scheduled', 'Prochaine planifiée', 'Próxima programada'))}</span>
+          <span class="mon-meta-val">${escHtml(nextRun)}</span>
+          <span style="font-size:.72rem;color:var(--win-muted)">${escHtml(offSub)}</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="bkp-live-job-slot">${bkpRenderLiveJobHtml(job)}</div>
+
+    <div class="card">
+      <div class="card-header" style="flex-wrap:wrap;gap:10px">
+        <div>
+          <h2>💾 ${escHtml(t('adm_bkp_h'))}</h2>
+          <small style="color:var(--win-muted)">${escHtml(fwTri('100% Complete v2: Files + Samba + Full MariaDB SQL + WireGuard/Firewall/SSL/Modules', 'Sauvegarde 100 % complète v2 : Fichiers + Samba + MariaDB SQL + WireGuard/Firewall/SSL/Modules', 'Copia 100 % completa v2'))}</small>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn-win sec" onclick="bkpOpenImportModal()">📥 ${escHtml(fwTri('Import Bundle', 'Importer un bundle', 'Importar paquete'))}</button>
+          <button type="button" class="btn-win" onclick="bkpOpenCreateModal()">+ ${escHtml(fwTri('New Backup', 'Nouvelle sauvegarde', 'Nueva copia'))}</button>
+        </div>
+      </div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          ${mkFilterBtn('all', fwTri('All', 'Toutes', 'Todas'), cntAll)}
+          ${mkFilterBtn('manual', fwTri('Manual', 'Manuelles', 'Manuales'), cntMan)}
+          ${mkFilterBtn('auto', fwTri('Scheduled', 'Planifiées', 'Programadas'), cntAuto)}
+          ${mkFilterBtn('locked', '📌 ' + fwTri('Locked', 'Verrouillées', 'Fijas'), cntLock)}
+        </div>
+        <small style="color:var(--win-muted)">${escHtml(fwTri('Standalone recovery files saved in .isrbox-system/', 'Copie autonome de reprise enregistrée dans .isrbox-system/', 'Copia autónoma en .isrbox-system/'))}</small>
+      </div>
+
+      <table class="win-table">
+        <colgroup><col style="width:28%"><col style="width:10%"><col style="width:22%"><col style="width:12%"><col style="width:28%"></colgroup>
+        <thead>
+          <tr>
+            <th>${escHtml(t('th_bkp'))}</th>
+            <th>Type</th>
+            <th>${escHtml(t('th_inc'))}</th>
+            <th>${escHtml(t('col_size'))}</th>
+            <th>${escHtml(fwTri('Actions', 'Actions', 'Acciones'))}</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    </div>
+
+    <div class="two-col" style="margin-top:14px">
+      <div class="card">
+        <div class="card-header"><h2>📅 ${escHtml(t('adm_sch_h'))}</h2></div>
+        <form onsubmit="handleAdminForm(event, this)">
+          <input type="hidden" name="sub_action" value="set_schedule">
+          <div class="day-grid">${dayChecks}</div>
+          <div class="act-row" style="margin-top:12px">
+            <input type="time" name="sched_time" value="${escHtml(d.schedule?.time || '02:30')}" required style="width:120px">
+            <button type="submit" class="btn-win">${escHtml(t('btn_save'))}</button>
+          </div>
+        </form>
+      </div>
+      <div class="card">
+        <div class="card-header"><h2>♻️ ${escHtml(t('adm_ret_h'))}</h2></div>
+        <form onsubmit="handleAdminForm(event, this)" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <input type="hidden" name="sub_action" value="set_retention">
+          <label style="font-size:.86rem">${escHtml(t('lbl_ret'))}</label>
+          <input type="number" name="count" min="1" max="365" value="${parseInt(d.retention?.count || 10, 10)}" style="width:88px;flex:0 0 88px">
+          <button type="submit" class="btn-win">${escHtml(t('btn_apply'))}</button>
+        </form>
+        <p style="margin:10px 0 0;font-size:.78rem;color:var(--win-muted)">
+          📌 ${escHtml(fwTri('Locked backups and manual backups are never purged by automatic rotation.', 'Les sauvegardes verrouillées (📌) et manuelles ne sont jamais supprimées par la rotation automatique.', 'Las copias fijadas y manuales nunca se purgan.'))}
+        </p>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="card-header" style="flex-wrap:wrap;gap:8px">
+        <div>
+          <h2>☁️ ${escHtml(fwTri('Off-site Synchronization (3-2-1 Rule · SSH / rsync)', 'Synchronisation Hors-Site (Règle 3-2-1 · SSH / rsync)', 'Sincronización Remota (Regla 3-2-1 · SSH / rsync)'))}</h2>
+          <small style="color:var(--win-muted)">${escHtml(fwTri('Replicate your latest backup automatically to a remote NAS or Linux server over SSH.', 'Répliquez automatiquement votre dernière sauvegarde vers un autre NAS ou serveur distant via SSH.', 'Replica automáticamente tu copia a otro servidor vía SSH.'))}</small>
+        </div>
+        ${offLastBadge}
+      </div>
+      <form onsubmit="bkpSaveOffsite(event, this)">
+        <div class="bkp-offsite-grid">
+          <label class="bkp-field">
+            <span>${escHtml(fwTri('Status', 'Activation', 'Estado'))}</span>
+            <label style="display:flex;align-items:center;gap:8px;padding:6px 0;cursor:pointer">
+              <input type="checkbox" name="enabled" value="1" ${offsite.enabled ? 'checked' : ''}>
+              <span>${escHtml(fwTri('Enable off-site sync', 'Activer la synchro hors-site', 'Activar sincronización remota'))}</span>
+            </label>
+          </label>
+          <label class="bkp-field">
+            <span>${escHtml(fwTri('Remote SSH Host / IP', 'Hôte / IP distante', 'Host / IP remoto'))}</span>
+            <input type="text" name="host" value="${escHtml(offsite.host || '')}" placeholder="nas-backup.local ou 192.168.1.50">
+          </label>
+          <label class="bkp-field">
+            <span>${escHtml(fwTri('SSH Port', 'Port SSH', 'Puerto SSH'))}</span>
+            <input type="number" name="port" min="1" max="65535" value="${parseInt(offsite.port || 22, 10)}">
+          </label>
+          <label class="bkp-field">
+            <span>${escHtml(fwTri('SSH User', 'Utilisateur SSH', 'Usuario SSH'))}</span>
+            <input type="text" name="user" value="${escHtml(offsite.user || '')}" placeholder="backup">
+          </label>
+          <label class="bkp-field">
+            <span>${escHtml(fwTri('Remote Destination Path', 'Dossier distant', 'Ruta remota'))}</span>
+            <input type="text" name="remote_path" value="${escHtml(offsite.remote_path || '/backups/isrbox')}" placeholder="/backups/isrbox">
+          </label>
+          <label class="bkp-field">
+            <span>${escHtml(fwTri('Sync Scope', 'Contenu synchronisé', 'Contenido'))}</span>
+            <select name="sync_mode">
+              <option value="system_only" ${offsite.sync_mode !== 'full' ? 'selected' : ''}>${escHtml(fwTri('SQL + System Configs only (fast)', 'SQL + Configs système seuls (rapide)', 'Solo SQL + Configs (rápido)'))}</option>
+              <option value="full" ${offsite.sync_mode === 'full' ? 'selected' : ''}>${escHtml(fwTri('Complete (Files + SQL + Configs)', 'Complet (Fichiers + SQL + Configs)', 'Completo (Archivos + SQL + Configs)'))}</option>
+            </select>
+          </label>
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;margin:10px 0;font-size:.84rem;cursor:pointer">
+          <input type="checkbox" name="auto_after_backup" value="1" ${offsite.auto_after_backup !== false ? 'checked' : ''}>
+          <span>${escHtml(fwTri('Run automatically after each backup', 'Lancer automatiquement après chaque sauvegarde', 'Ejecutar automáticamente tras cada copia'))}</span>
+        </label>
+        ${offsite.pub_key ? `
+          <div style="margin:10px 0;padding:9px 11px;border-radius:8px;border:1px solid var(--win-border);background:var(--win-layer)">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px">
+              <small style="font-weight:700">🔑 ${escHtml(fwTri('IsrBox SSH Public Key (paste into remote ~/.ssh/authorized_keys)', 'Clé publique SSH IsrBox (à ajouter dans ~/.ssh/authorized_keys du serveur distant)', 'Clave pública SSH IsrBox'))}</small>
+              <button type="button" class="btn-win sec" style="padding:3px 9px;font-size:.74rem" onclick="bkpCopyOffsiteKey(this)" data-key="${escHtml(offsite.pub_key)}">📋 ${escHtml(fwTri('Copy key', 'Copier la clé', 'Copiar clave'))}</button>
+            </div>
+            <code style="display:block;font-size:.72rem;word-break:break-all;color:var(--win-muted)">${escHtml(offsite.pub_key)}</code>
+          </div>` : ''}
+        <div class="act-row" style="margin-top:10px;gap:8px">
+          <button type="submit" class="btn-win">💾 ${escHtml(t('btn_save'))}</button>
+          <button type="button" class="btn-win sec" onclick="bkpTestOffsite(this)">🔌 ${escHtml(fwTri('Test SSH', 'Tester SSH', 'Probar SSH'))}</button>
+          <button type="button" class="btn-win sec" onclick="bkpRunOffsite(this)">☁️ ${escHtml(fwTri('Sync now', 'Synchroniser maintenant', 'Sincronizar ahora'))}</button>
+        </div>
+      </form>
+    </div>`;
+}
+
+function bkpCloseModal() {
+  const m = document.getElementById('isrbox-bkp-modal');
+  if (m) m.remove();
+}
+
+function bkpMountModal(title, bodyHtml, widthPx = 620) {
+  bkpCloseModal();
+  const ov = document.createElement('div');
+  ov.id = 'isrbox-bkp-modal';
+  ov.className = 'bkp-modal-overlay';
+  ov.onclick = (ev) => { if (ev.target === ov) bkpCloseModal(); };
+  ov.innerHTML = `
+    <div class="bkp-modal-box" style="max-width:${widthPx}px" onclick="event.stopPropagation()">
+      <div class="bkp-modal-head">
+        <h3>${title}</h3>
+        <button type="button" class="btn-win sec" style="padding:3px 9px" onclick="bkpCloseModal()">✕</button>
+      </div>
+      <div class="bkp-modal-body">${bodyHtml}</div>
+    </div>`;
+  document.body.appendChild(ov);
+  return ov;
+}
+
+function bkpOpenCreateModal() {
+  const html = `
+    <p style="margin:0 0 10px;font-size:.84rem;color:var(--win-muted)">
+      ${escHtml(fwTri(
+        'Runs in background with live progress: Files (incremental hard-links), Samba accounts, Full MariaDB SQL dump, WireGuard/Firewall/SSL/Modules configs & SHA-256 checksum.',
+        'S’exécute en arrière-plan avec barre de progression en direct : Fichiers (liens durs incrémentaux), comptes Samba, dump SQL MariaDB complet, configs WireGuard/Firewall/SSL/Modules et empreinte SHA-256.',
+        'Se ejecuta en segundo plano con progreso en vivo.'
+      ))}
+    </p>
+    <label class="bkp-field" style="margin-bottom:10px">
+      <span>📝 ${escHtml(fwTri('Optional note / label', 'Note / libellé optionnel', 'Nota opcional'))}</span>
+      <input type="text" id="bkp-new-note" maxlength="200" placeholder="${escHtml(fwTri('e.g. Before v0.49 update', 'ex. Avant mise à jour ou migration', 'ej. Antes de actualizar'))}">
+    </label>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px">
+      <button type="button" class="btn-win sec" style="padding:3px 8px;font-size:.74rem" onclick="document.getElementById('bkp-new-note').value='Avant mise à jour'">Avant mise à jour</button>
+      <button type="button" class="btn-win sec" style="padding:3px 8px;font-size:.74rem" onclick="document.getElementById('bkp-new-note').value='Avant modif réseau / sécurité'">Avant modif réseau</button>
+      <button type="button" class="btn-win sec" style="padding:3px 8px;font-size:.74rem" onclick="document.getElementById('bkp-new-note').value='Archive mensuelle'">Archive mensuelle</button>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px">
+      <button type="button" class="btn-win sec" onclick="bkpCloseModal()">${escHtml(fwTri('Cancel', 'Annuler', 'Cancelar'))}</button>
+      <button type="button" class="btn-win" onclick="bkpLaunchAsync(this)">🚀 ${escHtml(fwTri('Start Backup', 'Lancer la sauvegarde', 'Iniciar copia'))}</button>
+    </div>`;
+  bkpMountModal('💾 ' + escHtml(fwTri('New Complete Backup', 'Nouvelle sauvegarde complète', 'Nueva copia completa')), html, 520);
+  const inp = document.getElementById('bkp-new-note');
+  if (inp) inp.focus();
+}
+
+async function bkpLaunchAsync(btn) {
+  const noteEl = document.getElementById('bkp-new-note');
+  const note = noteEl ? noteEl.value.trim() : '';
+  if (btn) btn.disabled = true;
+  try {
+    const fd = new FormData();
+    fd.append('csrf', CSRF_TOKEN);
+    fd.append('action', 'ajax_admin');
+    fd.append('sub_action', 'backup_start');
+    fd.append('note', note);
+    const r = await fetch('/api/admin.php', { method: 'POST', body: fd });
+    const j = await r.json();
+    if (j.ok) {
+      bkpCloseModal();
+      showToast('🚀 ' + (j.message || 'Sauvegarde lancée…'), 'ok');
+      const slot = document.getElementById('bkp-live-job-slot');
+      if (slot && j.job) slot.innerHTML = bkpRenderLiveJobHtml(j.job);
+      const admWin = Array.from(windowsRegistry.values()).find(m => m.type === 'admin');
+      bkpStartProgressPoll(admWin);
+    } else {
+      showToast(j.error || 'Error', 'err');
+    }
+  } catch (e) {
+    showToast(t('err_network'), 'err');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function bkpOpenRestoreModal(backupId) {
+  const bk = ((adminStatusData && adminStatusData.backups) || []).find(x => Number(x.id) === Number(backupId));
+  if (!bk) return;
+  const bId = parseInt(bk.id, 10);
+  const safeName = escHtml(bk.name || '');
+  const uList = bk.saved_users || [];
+  const gList = bk.saved_groups || [];
+  const userOpts = uList.map(u => `<option value="user:${escHtml(u)}">👤 ${escHtml(u)}</option>`).join('');
+  const shareOpts = `<option value="public">🌐 Public</option>` + gList.map(g => `<option value="group:${escHtml(g)}">👥 ${escHtml(g)}</option>`).join('');
+
+  const html = `
+    <div style="margin-bottom:12px;font-size:.82rem;color:var(--win-muted)">
+      ${escHtml(fwTri('Backup', 'Sauvegarde', 'Copia'))} : <strong style="color:var(--win-text)">${safeName}</strong>
+      ${bk.note ? ` · <em>${escHtml(bk.note)}</em>` : ''}
+      · ${escHtml(bk.data_size)}
+    </div>
+    <div class="bkp-restore-grid">
+      <div class="bkp-rest-card">
+        <div class="bkp-rest-title">⚡ ${escHtml(fwTri('Full Data + Apps SQL', 'Fichiers + Samba + MariaDB', 'Archivos + Samba + MariaDB'))}</div>
+        <div class="bkp-rest-desc">${escHtml(fwTri('Restores all files, Samba accounts/groups AND MariaDB apps (Mail, Contacts, Calendar, Prefs, 2FA, App Store, AI).', 'Restaure tous les fichiers, comptes/groupes Samba ET la base MariaDB (Mails, Contacts, Calendrier, Préfs, 2FA, App Store, IA).', 'Restaura archivos, Samba y MariaDB.'))}</div>
+        <button type="button" class="btn-win" onclick="bkpRunRestore(${bId}, 'all', '', '${safeName}')">${escHtml(fwTri('Restore Data + SQL', 'Restaurer Données + SQL', 'Restaurar Datos + SQL'))}</button>
+      </div>
+      <div class="bkp-rest-card ${bk.has_sys ? '' : 'disabled'}">
+        <div class="bkp-rest-title">🔥 ${escHtml(fwTri('100% Complete (+ System)', '100 % Complet (+ Système)', '100 % Completo (+ Sistema)'))}</div>
+        <div class="bkp-rest-desc">${escHtml(fwTri('Everything above PLUS WireGuard VPN, Firewall iptables, SSL/CA certificates & module configs.', 'Tout ce qui précède PLUS WireGuard VPN, Firewall iptables, certificats SSL/CA et configs modules.', 'Todo lo anterior más VPN, Firewall, SSL y Módulos.'))}</div>
+        <button type="button" class="btn-win danger" ${bk.has_sys ? `onclick="bkpRunRestore(${bId}, 'all_with_sys', '', '${safeName}')"` : 'disabled'}>${escHtml(fwTri('100% Full Restore', 'Restauration 100 %', 'Restauración 100 %'))}</button>
+      </div>
+      <div class="bkp-rest-card ${bk.has_db ? '' : 'disabled'}">
+        <div class="bkp-rest-title">🗄️ ${escHtml(fwTri('MariaDB Database Only', 'Base MariaDB seule', 'Solo Base MariaDB'))}</div>
+        <div class="bkp-rest-desc">${escHtml(fwTri('Restores Mail, Contacts, Calendar, Prefs, 2FA, App Store & AI without touching user files.', 'Restaure Mails, Contacts, Calendrier, Préférences, 2FA, App Store & IA sans toucher aux fichiers.', 'Solo base de datos sin tocar archivos.'))}</div>
+        <button type="button" class="btn-win sec" ${bk.has_db ? `onclick="bkpRunRestore(${bId}, 'db_only', '', '${safeName}')"` : 'disabled'}>${escHtml(fwTri('Restore MariaDB', 'Restaurer MariaDB', 'Restaurar MariaDB'))}</button>
+      </div>
+      <div class="bkp-rest-card ${bk.has_sys ? '' : 'disabled'}">
+        <div class="bkp-rest-title">🔧 ${escHtml(fwTri('System Configs Only', 'Configs système seules', 'Solo Configs Sistema'))}</div>
+        <div class="bkp-rest-desc">${escHtml(fwTri('Restores WireGuard VPN, Firewall, SSL/CA & Module configs without touching files or SQL.', 'Restaure WireGuard VPN, Firewall, SSL/CA & Modules sans toucher aux fichiers ni à MariaDB.', 'Solo configuraciones de sistema.'))}</div>
+        <button type="button" class="btn-win sec" ${bk.has_sys ? `onclick="bkpRunRestore(${bId}, 'sys_only', '', '${safeName}')"` : 'disabled'}>${escHtml(fwTri('Restore System', 'Restaurer Système', 'Restaurar Sistema'))}</button>
+      </div>
+      <div class="bkp-rest-card ${uList.length ? '' : 'disabled'}">
+        <div class="bkp-rest-title">👤 ${escHtml(fwTri('Single User', 'Un utilisateur précis', 'Un usuario'))}</div>
+        <div class="bkp-rest-desc">${escHtml(fwTri('Restores home files, cached mail attachments, quota & Samba account for one user.', 'Restaure le dossier personnel, cache PJ mail, quota et compte Samba d’un utilisateur.', 'Restaura archivos y cuenta de un usuario.'))}</div>
+        <div style="display:flex;gap:6px">
+          <select id="bkp-rest-user-sel" style="flex:1">${userOpts || '<option value="">—</option>'}</select>
+          <button type="button" class="btn-win sec" ${uList.length ? `onclick="bkpRunRestoreSelect(${bId}, 'bkp-rest-user-sel', '${safeName}')"` : 'disabled'}>OK</button>
+        </div>
+      </div>
+      <div class="bkp-rest-card">
+        <div class="bkp-rest-title">📂 ${escHtml(fwTri('Single Share (Public / Group)', 'Un partage (Public / Groupe)', 'Una carpeta compartida'))}</div>
+        <div class="bkp-rest-desc">${escHtml(fwTri('Restores Public or one shared group folder & its permissions.', 'Restaure le dossier Public ou un partage de groupe et ses droits.', 'Restaura Public o un grupo.'))}</div>
+        <div style="display:flex;gap:6px">
+          <select id="bkp-rest-share-sel" style="flex:1">${shareOpts}</select>
+          <button type="button" class="btn-win sec" onclick="bkpRunRestoreSelect(${bId}, 'bkp-rest-share-sel', '${safeName}')">OK</button>
+        </div>
+      </div>
+    </div>`;
+  bkpMountModal('🔄 ' + escHtml(fwTri('Restore Assistant', 'Assistant de Restauration', 'Asistente de Restauración')), html, 740);
+}
+
+function bkpRunRestoreSelect(backupId, selectId, safeName) {
+  const sel = document.getElementById(selectId);
+  if (!sel || !sel.value) return;
+  const val = sel.value;
+  if (val.startsWith('user:')) bkpRunRestore(backupId, 'user', val.slice(5), safeName);
+  else if (val.startsWith('group:')) bkpRunRestore(backupId, 'group', val.slice(6), safeName);
+  else bkpRunRestore(backupId, 'public', 'Public', safeName);
+}
+
+function bkpRunRestore(backupId, scope, target, safeName) {
+  const fakeForm = document.createElement('form');
+  const scopeVal = scope === 'user' ? `user:${target}` : (scope === 'group' ? `group:${target}` : scope);
+  fakeForm.innerHTML = `<input name="sub_action" value="restore"><input name="backup_id" value="${backupId}"><input name="restore_scope" value="${escHtml(scopeVal)}">`;
+  const fakeEv = { preventDefault() {} };
+  const ok = admConfirmRestore(fakeEv, fakeForm, scope, target, safeName);
+  if (ok !== false) bkpCloseModal();
+  else bkpCloseModal();
+}
+
+function bkpOpenDownloadModal(backupId) {
+  const bk = ((adminStatusData && adminStatusData.backups) || []).find(x => Number(x.id) === Number(backupId));
+  if (!bk) return;
+  const bId = parseInt(bk.id, 10);
+  const html = `
+    <p style="margin:0 0 12px;font-size:.84rem;color:var(--win-muted)">
+      ${escHtml(fwTri(
+        'Contains Samba accounts, full MariaDB SQL dump, WireGuard, Firewall, SSL/CA & Module configs — ready for bare-metal disaster recovery.',
+        'Contient les comptes Samba, le dump SQL complet MariaDB, WireGuard, Firewall, SSL/CA et configs Modules — prêt pour reprise sur un serveur neuf.',
+        'Contiene Samba, volcado SQL MariaDB, VPN, Firewall, SSL y Módulos.'
+      ))}
+    </p>
+    <div class="bkp-restore-grid" style="grid-template-columns:1fr 1fr">
+      <div class="bkp-rest-card">
+        <div class="bkp-rest-title">📦 ${escHtml(fwTri('Standard Archive (.tar.gz)', 'Archive standard (.tar.gz)', 'Archivo estándar'))}</div>
+        <div class="bkp-rest-desc">${escHtml(fwTri('Direct download, readable with tar/gzip.', 'Téléchargement direct, lisible par tar/gzip.', 'Descarga directa.'))}</div>
+        <a class="btn-win" style="text-align:center" href="?download_id=${bId}" onclick="setTimeout(bkpCloseModal, 300)">⬇️ ${escHtml(fwTri('Download', 'Télécharger', 'Descargar'))} (${escHtml(bk.conf_kb)} Ko)</a>
+      </div>
+      <div class="bkp-rest-card">
+        <div class="bkp-rest-title">🔐 ${escHtml(fwTri('AES-256 Encrypted (.tar.gz.enc)', 'Chiffrée AES-256 (.tar.gz.enc)', 'Cifrada AES-256'))}</div>
+        <div class="bkp-rest-desc">${escHtml(fwTri('Protected with a password (OpenSSL PBKDF2) — safe to store on USB or cloud.', 'Protégée par mot de passe (OpenSSL PBKDF2) — idéale pour clé USB ou cloud.', 'Protegida con contraseña AES-256.'))}</div>
+        <input type="password" id="bkp-enc-pw" placeholder="${escHtml(fwTri('Encryption password (min 4 chars)', 'Mot de passe (min 4 car.)', 'Contraseña (min 4 car.)'))}" style="margin-bottom:8px">
+        <button type="button" class="btn-win sec" onclick="bkpTriggerEncDownload(${bId})">🔐 ${escHtml(fwTri('Download Encrypted', 'Télécharger chiffrée', 'Descargar cifrada'))}</button>
+      </div>
+    </div>
+    ${bk.sha256 ? `
+      <div style="margin-top:12px;padding:8px 10px;border-radius:8px;border:1px solid var(--win-border);background:var(--win-layer);font-size:.74rem">
+        <strong>SHA-256 :</strong> <code style="word-break:break-all">${escHtml(bk.sha256)}</code>
+      </div>` : ''}`;
+  bkpMountModal('📦 ' + escHtml(bk.name || 'Bundle'), html, 620);
+}
+
+function bkpTriggerEncDownload(backupId) {
+  const pwEl = document.getElementById('bkp-enc-pw');
+  const pw = pwEl ? pwEl.value : '';
+  if (!pw || pw.length < 4) {
+    showToast(fwTri('Enter a password of at least 4 characters.', 'Saisissez un mot de passe d’au moins 4 caractères.', 'Contraseña de al menos 4 caracteres.'), 'err');
+    if (pwEl) pwEl.focus();
+    return;
+  }
+  const f = document.createElement('form');
+  f.method = 'POST';
+  f.action = '/api/admin.php';
+  f.style.display = 'none';
+  const add = (k, v) => { const i = document.createElement('input'); i.type = 'hidden'; i.name = k; i.value = v; f.appendChild(i); };
+  add('csrf', CSRF_TOKEN);
+  add('action', 'ajax_admin');
+  add('sub_action', 'backup_download_enc');
+  add('backup_id', String(backupId));
+  add('enc_password', pw);
+  document.body.appendChild(f);
+  f.submit();
+  setTimeout(() => { f.remove(); bkpCloseModal(); }, 600);
+}
+
+function bkpOpenImportModal() {
+  const html = `
+    <p style="margin:0 0 12px;font-size:.84rem;color:var(--win-muted)">
+      ${escHtml(fwTri(
+        'Upload a previously downloaded IsrBox bundle (.tar.gz or AES-256 .tar.gz.enc) to inspect and restore MariaDB data and/or system configurations (bare-metal recovery / migration).',
+        'Importez un bundle IsrBox téléchargé précédemment (.tar.gz ou .tar.gz.enc chiffré) pour analyser et restaurer la base MariaDB et/ou les configs système (migration ou reprise après sinistre).',
+        'Sube un paquete IsrBox (.tar.gz o .tar.gz.enc) para restaurar MariaDB y/o sistema.'
+      ))}
+    </p>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <label class="bkp-field">
+        <span>📦 ${escHtml(fwTri('Bundle file (.tar.gz or .tar.gz.enc)', 'Fichier archive (.tar.gz ou .tar.gz.enc)', 'Archivo (.tar.gz o .tar.gz.enc)'))}</span>
+        <input type="file" id="bkp-imp-file" accept=".gz,.tgz,.enc">
+      </label>
+      <label class="bkp-field">
+        <span>🔐 ${escHtml(fwTri('Password (only if .enc encrypted)', 'Mot de passe (uniquement si archive .enc chiffrée)', 'Contraseña (solo si está cifrada)'))}</span>
+        <input type="password" id="bkp-imp-pw" placeholder="Optionnel">
+      </label>
+      <div id="bkp-imp-preview" style="display:none;padding:10px;border-radius:8px;border:1px solid var(--win-border);background:var(--win-layer);font-size:.8rem"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:4px">
+        <button type="button" class="btn-win sec" onclick="bkpRunImport('inspect', this)">🔍 ${escHtml(fwTri('Inspect Archive', 'Analyser l’archive', 'Analizar'))}</button>
+        <button type="button" class="btn-win sec" onclick="bkpRunImport('db_only', this)">🗄️ ${escHtml(fwTri('Restore MariaDB', 'Restaurer MariaDB', 'Restaurar SQL'))}</button>
+        <button type="button" class="btn-win sec" onclick="bkpRunImport('sys_only', this)">🔧 ${escHtml(fwTri('Restore System', 'Restaurer Système', 'Restaurar Sistema'))}</button>
+        <button type="button" class="btn-win" onclick="bkpRunImport('db_and_sys', this)">🔥 ${escHtml(fwTri('Restore SQL + System', 'Restaurer SQL + Système', 'Restaurar Todo'))}</button>
+      </div>
+    </div>`;
+  bkpMountModal('📥 ' + escHtml(fwTri('Import Backup Bundle', 'Importer un bundle de sauvegarde', 'Importar paquete')), html, 620);
+}
+
+async function bkpRunImport(mode, btn) {
+  const fInp = document.getElementById('bkp-imp-file');
+  const pwInp = document.getElementById('bkp-imp-pw');
+  const prevBox = document.getElementById('bkp-imp-preview');
+  if (!fInp || !fInp.files || !fInp.files[0]) {
+    showToast(fwTri('Select an archive file first.', 'Sélectionnez d’abord un fichier archive.', 'Selecciona un archivo.'), 'err');
+    return;
+  }
+  if (mode !== 'inspect') {
+    const q = fwTri(
+      `Import and restore (${mode}) from "${fInp.files[0].name}"? Current settings/database will be overwritten (a safety pre-restore dump is taken first).`,
+      `Importer et restaurer (${mode}) depuis « ${fInp.files[0].name} » ? Les données actuelles seront remplacées (un dump de sécurité est créé avant).`,
+      `¿Importar y restaurar (${mode}) desde "${fInp.files[0].name}"?`
+    );
+    if (!confirm(q)) return;
+  }
+  const orig = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = '⏳…'; }
+  try {
+    const fd = new FormData();
+    fd.append('csrf', CSRF_TOKEN);
+    fd.append('action', 'ajax_admin');
+    fd.append('sub_action', 'backup_import');
+    fd.append('import_mode', mode);
+    fd.append('enc_password', pwInp ? pwInp.value : '');
+    fd.append('bundle_file', fInp.files[0]);
+    const r = await fetch('/api/admin.php', { method: 'POST', body: fd });
+    const j = await r.json();
+    if (!j.ok) {
+      showToast(j.error || 'Error', 'err');
+      return;
+    }
+    if (mode === 'inspect' && j.import_result && prevBox) {
+      const ir = j.import_result;
+      prevBox.style.display = 'block';
+      prevBox.innerHTML = `
+        <strong>✅ ${escHtml(fwTri('Valid archive detected', 'Archive valide détectée', 'Archivo válido'))}</strong>
+        ${ir.encrypted ? ' · 🔐 AES-256' : ''}
+        ${ir.created_at ? ` · 📅 ${escHtml(ir.created_at)}` : ''}<br>
+        🗄️ MariaDB : <strong>${ir.has_db ? `Oui (${ir.db_tables || '?'} tables)` : 'Non'}</strong> ·
+        🔧 Configs système : <strong>${ir.has_sys ? 'Oui' : 'Non'}</strong><br>
+        👤 Utilisateurs : ${escHtml((ir.users || []).join(', ') || '—')} ·
+        👥 Groupes : ${escHtml((ir.groups || []).join(', ') || '—')}`;
+      showToast('🔍 ' + (j.message || 'Archive analysée'), 'ok');
+    } else {
+      showToast('✅ ' + (j.message || 'Import restauré'), 'ok');
+      bkpCloseModal();
+      const admWin = Array.from(windowsRegistry.values()).find(m => m.type === 'admin');
+      if (admWin && typeof refreshAdminStatus === 'function') await refreshAdminStatus(admWin);
+    }
+  } catch (e) {
+    showToast(t('err_network'), 'err');
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = orig; }
+  }
+}
+
+async function bkpVerify(backupId, btn) {
+  const orig = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = '⏳'; }
+  try {
+    const fd = new FormData();
+    fd.append('csrf', CSRF_TOKEN);
+    fd.append('action', 'ajax_admin');
+    fd.append('sub_action', 'backup_verify');
+    fd.append('backup_id', String(backupId));
+    const r = await fetch('/api/admin.php', { method: 'POST', body: fd });
+    const j = await r.json();
+    if (j.status) adminStatusData = j.status;
+    if (j.ok) {
+      const v = j.verify || {};
+      const detail = v.members_count ? ` (${v.members_count} fichiers, SQL ${bkpFmtBytes(v.sql_uncompressed_bytes || 0)})` : '';
+      showToast('✅ ' + (j.message || 'Intégrité OK') + detail, 'ok');
+    } else {
+      showToast('❌ ' + (j.error || 'Vérification échouée'), 'err');
+    }
+    const admWin = Array.from(windowsRegistry.values()).find(m => m.type === 'admin');
+    if (admWin && typeof renderAdminHub === 'function') renderAdminHub(admWin);
+  } catch (e) {
+    showToast(t('err_network'), 'err');
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = orig; }
+  }
+}
+
+async function bkpToggleLock(backupId, nextVal) {
+  await submitAdminAction({ sub_action: 'backup_lock', backup_id: String(backupId), locked: String(nextVal) });
+}
+
+async function bkpEditNote(backupId) {
+  const bk = ((adminStatusData && adminStatusData.backups) || []).find(x => Number(x.id) === Number(backupId));
+  const cur = bk ? (bk.note || '') : '';
+  const val = prompt(fwTri('Backup note / label (leave empty to clear):', 'Note / libellé de la sauvegarde (laisser vide pour effacer) :', 'Nota de la copia:'), cur);
+  if (val === null) return;
+  await submitAdminAction({ sub_action: 'backup_note', backup_id: String(backupId), note: val.trim() });
+}
+
+async function bkpDelete(backupId, safeName) {
+  if (!confirm(fwTri(`Delete backup "${safeName}" permanently?`, `Supprimer définitivement la sauvegarde « ${safeName} » ?`, `¿Eliminar "${safeName}"?`))) return;
+  await submitAdminAction({ sub_action: 'del_backup', backup_id: String(backupId) });
+}
+
+function bkpCopyOffsiteKey(btn) {
+  const k = btn && btn.dataset ? btn.dataset.key : '';
+  if (!k) return;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(k).then(() => showToast('📋 ' + fwTri('SSH public key copied!', 'Clé publique SSH copiée !', '¡Clave SSH copiada!'), 'ok'));
+  } else {
+    prompt('SSH Public Key:', k);
+  }
+}
+
+async function bkpSaveOffsite(e, formEl) {
+  e.preventDefault();
+  const fd = new FormData(formEl);
+  await submitAdminAction({
+    sub_action: 'backup_offsite_save',
+    enabled: fd.get('enabled') ? '1' : '0',
+    host: fd.get('host') || '',
+    port: fd.get('port') || '22',
+    user: fd.get('user') || '',
+    remote_path: fd.get('remote_path') || '/backups/isrbox',
+    sync_mode: fd.get('sync_mode') || 'system_only',
+    auto_after_backup: fd.get('auto_after_backup') ? '1' : '0',
+  });
+}
+
+async function bkpTestOffsite(btn) {
+  const orig = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = '⏳…'; }
+  try {
+    const fd = new FormData();
+    fd.append('csrf', CSRF_TOKEN);
+    fd.append('action', 'ajax_admin');
+    fd.append('sub_action', 'backup_offsite_test');
+    const r = await fetch('/api/admin.php', { method: 'POST', body: fd });
+    const j = await r.json();
+    if (j.ok) showToast('✅ ' + (j.message || 'SSH OK'), 'ok');
+    else showToast('❌ ' + (j.error || 'SSH Error'), 'err');
+  } catch (e) {
+    showToast(t('err_network'), 'err');
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = orig; }
+  }
+}
+
+async function bkpRunOffsite(btn) {
+  const orig = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = '⏳…'; }
+  try {
+    const fd = new FormData();
+    fd.append('csrf', CSRF_TOKEN);
+    fd.append('action', 'ajax_admin');
+    fd.append('sub_action', 'backup_offsite_run');
+    const r = await fetch('/api/admin.php', { method: 'POST', body: fd });
+    const j = await r.json();
+    if (j.status) adminStatusData = j.status;
+    if (j.ok) showToast('☁️ ' + (j.message || 'Synchronisation terminée'), 'ok');
+    else showToast('❌ ' + (j.error || 'Erreur synchro'), 'err');
+    const admWin = Array.from(windowsRegistry.values()).find(m => m.type === 'admin');
+    if (admWin && typeof renderAdminHub === 'function') renderAdminHub(admWin);
+  } catch (e) {
+    showToast(t('err_network'), 'err');
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = orig; }
+  }
+}
+
+window.bkpSetFilter = bkpSetFilter;
+window.bkpCloseModal = bkpCloseModal;
+window.bkpOpenCreateModal = bkpOpenCreateModal;
+window.bkpLaunchAsync = bkpLaunchAsync;
+window.bkpOpenRestoreModal = bkpOpenRestoreModal;
+window.bkpRunRestoreSelect = bkpRunRestoreSelect;
+window.bkpRunRestore = bkpRunRestore;
+window.bkpOpenDownloadModal = bkpOpenDownloadModal;
+window.bkpTriggerEncDownload = bkpTriggerEncDownload;
+window.bkpOpenImportModal = bkpOpenImportModal;
+window.bkpRunImport = bkpRunImport;
+window.bkpVerify = bkpVerify;
+window.bkpToggleLock = bkpToggleLock;
+window.bkpEditNote = bkpEditNote;
+window.bkpDelete = bkpDelete;
+window.bkpCopyOffsiteKey = bkpCopyOffsiteKey;
+window.bkpSaveOffsite = bkpSaveOffsite;
+window.bkpTestOffsite = bkpTestOffsite;
+window.bkpRunOffsite = bkpRunOffsite;
+
 
 
 

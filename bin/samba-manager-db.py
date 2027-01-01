@@ -804,6 +804,17 @@ def ensure_schema(conn, force=False):
         cur.execute("SHOW COLUMNS FROM backups LIKE 'snap_base'")
         if not cur.fetchone():
             cur.execute("ALTER TABLE backups ADD COLUMN snap_base VARCHAR(255) NOT NULL DEFAULT '' AFTER conf_bytes")
+        for col_name, col_ddl in (
+            ("note", "VARCHAR(255) NOT NULL DEFAULT ''"),
+            ("locked", "TINYINT(1) NOT NULL DEFAULT 0"),
+            ("duration_sec", "FLOAT NOT NULL DEFAULT 0"),
+            ("sha256", "VARCHAR(64) NOT NULL DEFAULT ''"),
+            ("last_verified_at", "DATETIME NULL DEFAULT NULL"),
+            ("last_verify_ok", "TINYINT(1) NULL DEFAULT NULL"),
+        ):
+            cur.execute("SHOW COLUMNS FROM backups LIKE %s", (col_name,))
+            if not cur.fetchone():
+                cur.execute(f"ALTER TABLE backups ADD COLUMN {col_name} {col_ddl}")
 
         cur.execute("""
             CREATE TABLE IF NOT EXISTS audit_logs (
@@ -1468,7 +1479,12 @@ def purge_planned_backups(conn):
     keep_count = max(1, int(st.get("retention_count", 10)))
     cur_bdir = get_backup_dir(conn)
     with conn.cursor() as cur:
-        cur.execute("SELECT id, snap_base, snap_dir FROM backups WHERE backup_type='auto' ORDER BY id DESC LIMIT 18446744073709551615 OFFSET %s", (keep_count,))
+        cur.execute(
+            "SELECT id, snap_base, snap_dir FROM backups "
+            "WHERE backup_type='auto' AND COALESCE(locked, 0)=0 "
+            "ORDER BY id DESC LIMIT 18446744073709551615 OFFSET %s",
+            (keep_count,),
+        )
         for row in cur.fetchall():
             base = row["snap_base"] or cur_bdir
             if row["snap_dir"]:
@@ -1477,6 +1493,10 @@ def purge_planned_backups(conn):
                     shutil.rmtree(p, ignore_errors=True)
             cur.execute("DELETE FROM backups WHERE id=%s", (row["id"],))
     refresh_latest_symlink(cur_bdir)
+    try:
+        _get_backup_mod().invalidate_dedup_cache()
+    except Exception:
+        pass
 
 def _get_backup_mod():
     bdir = os.path.dirname(os.path.abspath(__file__))
@@ -1486,11 +1506,32 @@ def _get_backup_mod():
     return bm
 
 
-def run_full_backup(conn, mode="manual"):
+_BACKUP_JOB_LOCK = threading.Lock()
+_BACKUP_JOB_ACTIVE = False
+
+
+def run_full_backup(conn, mode="manual", note="", progress_cb=None):
+    t_start = time.monotonic()
+    bm = _get_backup_mod()
+    clean_note = str(note or "").strip()[:240]
+
+    def _prog(step_num, total_steps, pct, label):
+        if progress_cb:
+            try:
+                progress_cb(step_num, total_steps, pct, label)
+            except Exception:
+                pass
+
+    _prog(1, 5, 10, "Contrôle espace disque & synchronisation Samba…")
     sync_system_to_db(conn)
     data_dir = get_data_dir(conn)
     bdir = get_backup_dir(conn)
     os.makedirs(bdir, exist_ok=True)
+
+    sp_chk = bm.check_backup_disk_space(bdir, min_free_mb=512)
+    if not sp_chk.get("ok"):
+        raise RuntimeError(sp_chk.get("error") or "Espace disque de sauvegarde insuffisant.")
+
     now = datetime.datetime.now()
     stamp = now.strftime("%Y-%m-%d_%H%M%S")
     arc_name = f"backup_{now.strftime('%d-%m-%Y_%H-%M')}"
@@ -1558,17 +1599,19 @@ def run_full_backup(conn, mode="manual"):
         with open(f"{tmp}/accounts/metadata.json", "w", encoding="utf-8") as fj:
             json.dump(payload, fj, indent=2)
 
+        _prog(2, 5, 32, "Copie incrémentale des fichiers (rsync --link-dest)…")
         cmd = [
             "rsync", "-a", "--chown=root:root", "--delete",
             "--exclude=aquota.user", "--exclude=aquota.group",
             "--exclude=lost+found", "--exclude=.isrbox-system",
+            "--exclude=*.tmp", "--exclude=*.part", "--exclude=.isrbox_thumbs",
         ]
         if os.path.islink(latest) and os.path.isdir(latest):
             cmd.append(f"--link-dest={latest}")
         cmd.extend([f"{data_dir}/", f"{snap_in_prog}/"])
 
         os.makedirs(snap_in_prog, exist_ok=True)
-        res = run(cmd, timeout=600)
+        res = run(cmd, timeout=900)
         if res.returncode != 0:
             shutil.rmtree(snap_in_prog, ignore_errors=True)
             raise RuntimeError(f"rsync error: {res.stderr}")
@@ -1578,31 +1621,140 @@ def run_full_backup(conn, mode="manual"):
             os.unlink(latest)
         os.symlink(snap_dest, latest)
 
-        # Build complete v2 artifacts (MariaDB full SQL dump + WireGuard/Firewall/SSL/Modules)
-        # and persist standalone disaster-recovery files inside `<snap_dest>/.isrbox-system/`.
-        bm = _get_backup_mod()
         blob, manifest = bm.build_complete_backup_artifacts(
-            tmp, snap_dest, arc_name, load_db_conf(), conn=conn, app_dir=APP_DIR
+            tmp, snap_dest, arc_name, load_db_conf(), conn=conn, app_dir=APP_DIR, progress_cb=_prog
         )
         payload["backup_v2"] = manifest
 
         du_out = run(["du", "-sh", snap_dest]).stdout.split()
         data_sz = du_out[0] if du_out else "0"
         conf_sz = int(manifest.get("bundle_size_bytes") or len(blob))
+        sha_hex = str(manifest.get("sha256") or "")[:64]
+
+        # Optional off-site sync (rule 3-2-1) if configured & enabled for auto-run
+        offsite_note = ""
+        try:
+            os_cfg = bm.get_offsite_config(APP_DIR)
+            if os_cfg.get("enabled") and os_cfg.get("auto_after_backup"):
+                _prog(5, 5, 92, "Synchronisation hors-site (SSH/rsync)…")
+                os_res = bm.run_offsite_sync(bdir, app_dir=APP_DIR)
+                offsite_note = " Offsite=OK" if os_res.get("ok") else f" Offsite=ERR"
+        except Exception:
+            pass
+
+        dur_sec = round(max(0.1, time.monotonic() - t_start), 1)
+        _prog(5, 5, 98, "Enregistrement en base & rotation…")
 
         with conn.cursor() as cur:
             cur.execute("""
-                INSERT INTO backups (stamp, name, backup_type, payload_json, archive_blob, conf_bytes, snap_base, snap_dir, data_size)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-            """, (stamp, arc_name, mode, json.dumps(payload), blob, conf_sz, bdir, snap_name, data_sz))
+                INSERT INTO backups (stamp, name, backup_type, payload_json, archive_blob, conf_bytes, snap_base, snap_dir, data_size, note, locked, duration_sec, sha256)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0, %s, %s)
+            """, (stamp, arc_name, mode, json.dumps(payload), blob, conf_sz, bdir, snap_name, data_sz, clean_note, dur_sec, sha_hex))
 
         if mode == "auto":
             purge_planned_backups(conn)
         comps = ",".join(manifest.get("components", []))
-        log_audit(conn, "BACKUP", arc_name, f"Mode={mode}, Disk={bdir}, Data={data_sz}, Components={comps}")
+        log_audit(conn, "BACKUP", arc_name, f"Mode={mode}, Data={data_sz}, Dur={dur_sec}s, Components={comps}{offsite_note}")
+        return {"name": arc_name, "data_size": data_sz, "duration_sec": dur_sec, "sha256": sha_hex}
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
         cleanup_stale_tmp_files()
+
+
+def start_backup_async(note=""):
+    """Launch run_full_backup() in a background thread with live progress reporting."""
+    global _BACKUP_JOB_ACTIVE
+    bm = _get_backup_mod()
+    clean_note = str(note or "").strip()[:240]
+    with _BACKUP_JOB_LOCK:
+        if _BACKUP_JOB_ACTIVE:
+            return {"ok": True, "already_running": True, "job": bm.read_job_progress(APP_DIR)}
+        _BACKUP_JOB_ACTIVE = True
+        started_ts = time.time()
+        init_job = {
+            "running": True,
+            "step_num": 1,
+            "total_steps": 5,
+            "pct": 5,
+            "label": "Initialisation de la sauvegarde…",
+            "note": clean_note,
+            "started_at": started_ts,
+            "updated_at": started_ts,
+            "finished_at": None,
+            "duration_sec": 0.0,
+            "ok": None,
+            "error": "",
+            "backup_name": "",
+        }
+        bm.write_job_progress(init_job, APP_DIR)
+
+    def _worker():
+        global _BACKUP_JOB_ACTIVE
+        c = None
+        try:
+            c = get_db()
+            def _cb(step_num, total_steps, pct, label):
+                now_t = time.time()
+                bm.write_job_progress({
+                    "running": True,
+                    "step_num": step_num,
+                    "total_steps": total_steps,
+                    "pct": pct,
+                    "label": label,
+                    "note": clean_note,
+                    "started_at": started_ts,
+                    "updated_at": now_t,
+                    "finished_at": None,
+                    "duration_sec": round(now_t - started_ts, 1),
+                    "ok": None,
+                    "error": "",
+                    "backup_name": "",
+                }, APP_DIR)
+            res = run_full_backup(c, mode="manual", note=clean_note, progress_cb=_cb)
+            fin = time.time()
+            bm.write_job_progress({
+                "running": False,
+                "step_num": 5,
+                "total_steps": 5,
+                "pct": 100,
+                "label": f"Sauvegarde terminée ({res.get('data_size', '')} en {res.get('duration_sec', 0)} s)",
+                "note": clean_note,
+                "started_at": started_ts,
+                "updated_at": fin,
+                "finished_at": fin,
+                "duration_sec": res.get("duration_sec", round(fin - started_ts, 1)),
+                "ok": True,
+                "error": "",
+                "backup_name": res.get("name", ""),
+            }, APP_DIR)
+        except Exception as e:
+            fin = time.time()
+            bm.write_job_progress({
+                "running": False,
+                "step_num": 0,
+                "total_steps": 5,
+                "pct": 0,
+                "label": "Erreur lors de la sauvegarde",
+                "note": clean_note,
+                "started_at": started_ts,
+                "updated_at": fin,
+                "finished_at": fin,
+                "duration_sec": round(fin - started_ts, 1),
+                "ok": False,
+                "error": str(e),
+                "backup_name": "",
+            }, APP_DIR)
+        finally:
+            if c is not None:
+                try:
+                    c.close()
+                except Exception:
+                    pass
+            with _BACKUP_JOB_LOCK:
+                _BACKUP_JOB_ACTIVE = False
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return {"ok": True, "already_running": False, "job": bm.read_job_progress(APP_DIR)}
 
 def restore_single_samba_account(tmp_dir, username, smb_lines):
     existing = [l.split(":")[0] for l in run(["pdbedit", "-L"]).stdout.splitlines() if ":" in l]
@@ -3494,7 +3646,7 @@ def api_monitoring(conn):
         "logs": db_logs
     }
 
-def api_backup_resolve_download(conn, backup_id):
+def api_backup_resolve_download(conn, backup_id, enc_password=""):
     with conn.cursor() as cur:
         cur.execute("SELECT name, archive_blob, conf_bytes, snap_base, snap_dir FROM backups WHERE id=%s", (int(backup_id),))
         row = cur.fetchone()
@@ -3524,9 +3676,21 @@ def api_backup_resolve_download(conn, backup_id):
     else:
         raise RuntimeError("Archive not found.")
 
+    if enc_password:
+        enc_staged = staged + ".enc"
+        try:
+            bm.encrypt_file_aes256(staged, enc_staged, enc_password)
+        finally:
+            try:
+                os.unlink(staged)
+            except OSError:
+                pass
+        staged = enc_staged
+        fname = fname + ".enc"
+
     os.chown(staged, pwd.getpwnam("www-data").pw_uid, grp.getgrnam("www-data").gr_gid)
     os.chmod(staged, 0o640)
-    return {"path": staged, "name": fname, "size": os.path.getsize(staged)}
+    return {"path": staged, "name": fname, "size": os.path.getsize(staged), "encrypted": bool(enc_password)}
 
 def _sync_firefox_limits_from_db(conn, fm):
     if not os.path.isfile(fm.LIMITS_FILE):
@@ -3632,7 +3796,12 @@ def api_status(conn):
         db_groups = cur.fetchall()
         cur.execute("SELECT group_name, username FROM smb_group_members")
         db_members = cur.fetchall()
-        cur.execute("SELECT id, name, backup_type, conf_bytes, snap_base, data_size, payload_json FROM backups ORDER BY id DESC")
+        cur.execute(
+            "SELECT id, name, backup_type, conf_bytes, snap_base, snap_dir, data_size, payload_json, "
+            "note, locked, duration_sec, sha256, DATE_FORMAT(last_verified_at, '%Y-%m-%d %H:%i') AS verified_at, "
+            "last_verify_ok, UNIX_TIMESTAMP(created_at) AS created_ts "
+            "FROM backups ORDER BY id DESC"
+        )
         db_backups = cur.fetchall()
         cur.execute("SELECT action, target, details, DATE_FORMAT(created_at, '%Y-%m-%d %H:%i') AS dt FROM audit_logs ORDER BY id DESC LIMIT 20")
         db_logs = cur.fetchall()
@@ -3681,17 +3850,23 @@ def api_status(conn):
         q = g_used.get(GROUP_PREFIX + gname, {"used_kb": 0, "hard_kb": g["quota_gb"] * 1048576})
         groups.append({"name": gname, "members": mems, "used_kb": q["used_kb"], "hard_kb": q["hard_kb"]})
 
+    bm = _get_backup_mod()
+    snap_paths_for_dedup = []
     backups = []
     for b in db_backups:
         pl = json.loads(b["payload_json"])
         v2 = pl.get("backup_v2") if isinstance(pl.get("backup_v2"), dict) else {}
+        s_base = b["snap_base"] or bdir
+        s_dir = b.get("snap_dir") or ""
+        if s_dir:
+            snap_paths_for_dedup.append(os.path.join(s_base, s_dir))
         backups.append({
             "id": b["id"],
             "name": format_backup_display_name(b["name"]),
             "is_auto": b["backup_type"] == "auto",
             "conf_kb": round(b["conf_bytes"] / 1024, 1),
             "data_size": b["data_size"],
-            "snap_base": b["snap_base"] or bdir,
+            "snap_base": s_base,
             "saved_users": [x["username"] for x in pl.get("users", [])],
             "saved_groups": [x["group_name"] for x in pl.get("groups", [])],
             "is_v2": bool(v2.get("version", 0) >= 2),
@@ -3700,7 +3875,23 @@ def api_status(conn):
             "db_tables": int(v2.get("db_tables", 0)),
             "has_sys": bool(v2.get("has_system_config")),
             "components": list(v2.get("components", [])),
+            "note": str(b.get("note") or ""),
+            "locked": bool(b.get("locked")),
+            "duration_sec": round(float(b.get("duration_sec") or 0), 1),
+            "sha256": str(b.get("sha256") or v2.get("sha256") or ""),
+            "verified_at": str(b.get("verified_at") or ""),
+            "verify_ok": None if b.get("last_verify_ok") is None else bool(b.get("last_verify_ok")),
+            "created_ts": int(b.get("created_ts") or 0),
         })
+
+    try:
+        backup_meta = {
+            "dedup": bm.compute_dedup_stats(bdir, snap_paths_for_dedup),
+            "offsite": bm.get_offsite_config(APP_DIR),
+            "job": bm.read_job_progress(APP_DIR),
+        }
+    except Exception:
+        backup_meta = {"dedup": {}, "offsite": {}, "job": {"running": False}}
 
     live_wg = get_wg_live_stats()
     _, srv_pub = ensure_wg_server_keys()
@@ -3758,6 +3949,7 @@ def api_status(conn):
             "free_gb": round(b_free / (1024**3), 1),
             "used_pct": b_used_pct
         },
+        "backup_meta": backup_meta,
         "mounts": get_available_mounts(),
         "retention": {"count": int(st.get("retention_count", 10))},
         "schedule": {"days": st.get("sched_days", "*"), "time": st.get("sched_time", "02:30")},
@@ -6337,7 +6529,8 @@ def dispatch_command(argv, conn):
     elif cmd == "--api-monitoring":
         return json.dumps(api_monitoring(conn))
     elif cmd == "--api-backup-download":
-        return json.dumps(api_backup_resolve_download(conn, int(argv[2])))
+        enc_pw = argv[3] if len(argv) > 3 else ""
+        return json.dumps(api_backup_resolve_download(conn, int(argv[2]), enc_password=enc_pw))
     elif cmd == "--api-status":
         return json.dumps(api_status(conn))
     elif cmd == "--api-add-user":
@@ -6542,8 +6735,82 @@ def dispatch_command(argv, conn):
         log_audit(conn, "DEL_GROUP", g, f"Delete folder={del_d}")
         return "OK"
     elif cmd == "--api-backup-manual":
-        run_full_backup(conn, "manual")
+        note_s = argv[2] if len(argv) > 2 else ""
+        run_full_backup(conn, "manual", note=note_s)
         return "OK"
+    elif cmd == "--api-backup-start":
+        note_s = argv[2] if len(argv) > 2 else ""
+        return json.dumps(start_backup_async(note=note_s))
+    elif cmd == "--api-backup-progress":
+        bm = _get_backup_mod()
+        return json.dumps({"ok": True, "job": bm.read_job_progress(APP_DIR)})
+    elif cmd == "--api-backup-verify":
+        bid = int(argv[2])
+        with conn.cursor() as cur:
+            cur.execute("SELECT name, snap_base, snap_dir, archive_blob, sha256 FROM backups WHERE id=%s", (bid,))
+            row = cur.fetchone()
+        if not row:
+            raise RuntimeError("Sauvegarde introuvable.")
+        bm = _get_backup_mod()
+        s_base = row.get("snap_base") or get_backup_dir(conn)
+        s_path = os.path.join(s_base, row["snap_dir"]) if row.get("snap_dir") else ""
+        res = bm.verify_backup_integrity(s_path, row.get("archive_blob"), expected_sha256=row.get("sha256") or "")
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE backups SET last_verified_at=NOW(), last_verify_ok=%s WHERE id=%s",
+                (1 if res["ok"] else 0, bid),
+            )
+        log_audit(conn, "BACKUP_VERIFY", format_backup_display_name(row["name"]), f"OK={res['ok']} members={res['members_count']}")
+        return json.dumps(res)
+    elif cmd == "--api-backup-lock":
+        bid = int(argv[2])
+        lock_val = 1 if str(argv[3] if len(argv) > 3 else "1").strip() in ("1", "true", "yes", "on") else 0
+        with conn.cursor() as cur:
+            cur.execute("UPDATE backups SET locked=%s WHERE id=%s", (lock_val, bid))
+        log_audit(conn, "BACKUP_LOCK", f"id={bid}", f"locked={lock_val}")
+        return "OK"
+    elif cmd == "--api-backup-note":
+        bid = int(argv[2])
+        note_s = str(argv[3] if len(argv) > 3 else "").strip()[:240]
+        with conn.cursor() as cur:
+            cur.execute("UPDATE backups SET note=%s WHERE id=%s", (note_s, bid))
+        log_audit(conn, "BACKUP_NOTE", f"id={bid}", note_s or "(cleared)")
+        return "OK"
+    elif cmd == "--api-backup-import":
+        staged_p = str(argv[2] if len(argv) > 2 else "")
+        mode = str(argv[3] if len(argv) > 3 else "inspect").strip()
+        enc_pw = str(argv[4] if len(argv) > 4 else "")
+        base_tmp = os.path.realpath(UPLOAD_TMP_DIR)
+        real_p = os.path.realpath(staged_p)
+        if not real_p.startswith(base_tmp + os.sep) or not os.path.isfile(real_p):
+            raise RuntimeError("Fichier d'archive importé introuvable.")
+        bm = _get_backup_mod()
+        res = bm.import_backup_bundle(real_p, mode, load_db_conf(), app_dir=APP_DIR, password=enc_pw)
+        if mode != "inspect":
+            invalidate_settings_cache()
+            try:
+                conn.ping(reconnect=True)
+                log_audit(conn, "BACKUP_IMPORT", mode, "Restored: " + ",".join(res.get("restored", [])))
+            except Exception:
+                pass
+        return json.dumps(res)
+    elif cmd == "--api-backup-offsite-get":
+        bm = _get_backup_mod()
+        return json.dumps({"ok": True, "offsite": bm.get_offsite_config(APP_DIR)})
+    elif cmd == "--api-backup-offsite-set":
+        bm = _get_backup_mod()
+        patch = json.loads(argv[2]) if len(argv) > 2 else {}
+        saved = bm.save_offsite_config(patch, APP_DIR)
+        log_audit(conn, "BACKUP_OFFSITE", saved.get("host", ""), f"enabled={saved.get('enabled')} mode={saved.get('sync_mode')}")
+        return json.dumps({"ok": True, "offsite": saved})
+    elif cmd == "--api-backup-offsite-test":
+        bm = _get_backup_mod()
+        return json.dumps(bm.test_offsite_connection(APP_DIR))
+    elif cmd == "--api-backup-offsite-run":
+        bm = _get_backup_mod()
+        res = bm.run_offsite_sync(get_backup_dir(conn), APP_DIR)
+        log_audit(conn, "BACKUP_OFFSITE_SYNC", "manual", res.get("detail", ""))
+        return json.dumps(res)
     elif cmd == "--api-restore":
         bid = int(argv[2])
         choice = argv[3] if len(argv) > 3 else "all"
@@ -6562,9 +6829,11 @@ def dispatch_command(argv, conn):
         bid = int(argv[2])
         cur_bdir = get_backup_dir(conn)
         with conn.cursor() as cur:
-            cur.execute("SELECT name, snap_base, snap_dir FROM backups WHERE id=%s", (bid,))
+            cur.execute("SELECT name, snap_base, snap_dir, locked FROM backups WHERE id=%s", (bid,))
             row = cur.fetchone()
             if row:
+                if row.get("locked"):
+                    raise RuntimeError("Cette sauvegarde est verrouillée (📌). Déverrouillez-la avant de la supprimer.")
                 base = row["snap_base"] or cur_bdir
                 if row["snap_dir"]:
                     p = os.path.join(base, row["snap_dir"])
@@ -6573,6 +6842,10 @@ def dispatch_command(argv, conn):
                 cur.execute("DELETE FROM backups WHERE id=%s", (bid,))
                 log_audit(conn, "DEL_BACKUP", format_backup_display_name(row["name"]), "Backup deleted")
         refresh_latest_symlink(cur_bdir)
+        try:
+            _get_backup_mod().invalidate_dedup_cache()
+        except Exception:
+            pass
         return "OK"
     elif cmd == "--api-set-retention":
         cnt = max(1, int(argv[2]))

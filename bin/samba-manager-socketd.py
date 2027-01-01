@@ -18,6 +18,8 @@ MUTATING_CMDS = {
     "--api-add-user", "--api-passwd", "--api-user-quota", "--api-del-user",
     "--api-add-group", "--api-group-member", "--api-group-quota", "--api-del-group",
     "--api-backup-manual", "--api-restore", "--api-del-backup",
+    "--api-backup-lock", "--api-backup-note", "--api-backup-verify", "--api-backup-import",
+    "--api-backup-offsite-set", "--api-backup-offsite-run",
     "--api-set-retention", "--api-set-schedule", "--api-set-data-dir",
     "--api-set-backup-dir", "--api-set-admins", "--api-do-update",
     "--api-firefox-install", "--api-firefox-start", "--api-firefox-stop",
@@ -180,6 +182,8 @@ def _invalidate_for_command(cmd, str_args):
     elif cmd in CAL_MUTATING_CMDS:
         u = str_args[1] if len(str_args) > 1 else ""
         RESP_CACHE.invalidate_tags((f"cal:{u}",) if u else ("calendar",))
+    elif cmd in ("--api-backup-start", "--api-backup-progress"):
+        RESP_CACHE.invalidate_tags(("status",))
 
 
 def _get_live_perf_bundle():

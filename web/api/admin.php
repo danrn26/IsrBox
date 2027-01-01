@@ -185,6 +185,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['download_local_ca'])) {
     exit;
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['ajax_admin_backup_progress'])) {
+    [$pRc, $pJson] = call_mgr(['--api-backup-progress'], 10);
+    if ($pRc !== 0) {
+        api_json(['ok' => false, 'error' => $pJson]);
+    }
+    $dec = json_decode($pJson, true) ?: [];
+    api_json(['ok' => true, 'job' => $dec['job'] ?? ['running' => false]]);
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['ajax_admin_status'])) {
     [$stRc, $rawJson] = call_mgr(['--api-status']);
     if ($stRc !== 0) {
@@ -1003,6 +1012,156 @@ if ($sub === 'add_user') {
         $extraOut = ['perf_apply' => $dec];
     } else {
         $msg = $out ?: 'Échec optimisation serveur.';
+    }
+} elseif ($sub === 'backup_start') {
+    $refreshStatus = false;
+    $note = mb_substr(trim((string)($_POST['note'] ?? '')), 0, 240);
+    [$rc, $out] = call_mgr(['--api-backup-start', $note], 15);
+    $dec = json_decode($out, true);
+    if ($rc === 0 && is_array($dec)) {
+        $okMsg = !empty($dec['already_running'])
+            ? 'Une sauvegarde est déjà en cours…'
+            : 'Sauvegarde lancée en arrière-plan…';
+        $extraOut = ['job' => $dec['job'] ?? [], 'already_running' => !empty($dec['already_running'])];
+    } else {
+        $msg = $out ?: 'Impossible de démarrer la sauvegarde.';
+    }
+} elseif ($sub === 'backup_verify') {
+    $id = (int)($_POST['backup_id'] ?? 0);
+    if ($id <= 0) {
+        $msg = 'Invalid backup ID.';
+    } else {
+        [$rc, $out] = call_mgr(['--api-backup-verify', (string)$id], 120);
+        $dec = json_decode($out, true);
+        if ($rc === 0 && is_array($dec)) {
+            $okMsg = !empty($dec['ok'])
+                ? 'Intégrité vérifiée : archive, SHA-256 et dump SQL 100 % valides.'
+                : ('Intégrité compromise : ' . implode(' · ', $dec['errors'] ?? ['Erreur inconnue']));
+            $extraOut = ['verify' => $dec];
+            if (empty($dec['ok'])) {
+                $rc = 1;
+                $msg = $okMsg;
+            }
+        } else {
+            $msg = $out ?: 'Échec vérification.';
+        }
+    }
+} elseif ($sub === 'backup_lock') {
+    $id = (int)($_POST['backup_id'] ?? 0);
+    $lk = in_array(strtolower(trim((string)($_POST['locked'] ?? '1'))), ['1', 'true', 'yes', 'on'], true) ? '1' : '0';
+    if ($id <= 0) {
+        $msg = 'Invalid backup ID.';
+    } else {
+        [$rc, $msg] = call_mgr(['--api-backup-lock', (string)$id, $lk], 15);
+        $okMsg = $lk === '1' ? 'Sauvegarde verrouillée (protégée).' : 'Sauvegarde déverrouillée.';
+    }
+} elseif ($sub === 'backup_note') {
+    $id = (int)($_POST['backup_id'] ?? 0);
+    $note = mb_substr(trim((string)($_POST['note'] ?? '')), 0, 240);
+    if ($id <= 0) {
+        $msg = 'Invalid backup ID.';
+    } else {
+        [$rc, $msg] = call_mgr(['--api-backup-note', (string)$id, $note], 15);
+        $okMsg = 'Note enregistrée.';
+    }
+} elseif ($sub === 'backup_download_enc') {
+    $id = (int)($_POST['backup_id'] ?? 0);
+    $encPw = (string)($_POST['enc_password'] ?? '');
+    if ($id <= 0) {
+        http_response_code(400);
+        exit('Invalid backup ID.');
+    }
+    if ($encPw !== '' && strlen($encPw) < 4) {
+        http_response_code(400);
+        exit('Password must be at least 4 characters.');
+    }
+    ignore_user_abort(true);
+    [$dlRc, $dlOut] = call_mgr(['--api-backup-download', (string)$id, $encPw], 120);
+    $meta = json_decode($dlOut, true);
+    $stagedPath = ($dlRc === 0 && is_array($meta)) ? api_assert_staged_in_tmp((string)($meta['path'] ?? '')) : null;
+    if ($stagedPath !== null) {
+        register_shutdown_function(function () use ($stagedPath) {
+            if (is_file($stagedPath)) @unlink($stagedPath);
+        });
+        while (ob_get_level() > 0) { @ob_end_clean(); }
+        header('Content-Type: application/octet-stream');
+        header('Cache-Control: no-store, private');
+        header('Content-Disposition: attachment; filename="' . str_replace(['"', "\r", "\n"], '', (string)$meta['name']) . '"');
+        header('Content-Length: ' . (int)$meta['size']);
+        readfile($stagedPath);
+        exit;
+    }
+    http_response_code(404);
+    exit($dlOut !== '' ? $dlOut : 'Archive not found.');
+} elseif ($sub === 'backup_import') {
+    $mode = trim((string)($_POST['import_mode'] ?? 'inspect'));
+    if (!in_array($mode, ['inspect', 'db_only', 'sys_only', 'db_and_sys'], true)) {
+        $mode = 'inspect';
+    }
+    $encPw = (string)($_POST['enc_password'] ?? '');
+    if ($mode === 'inspect') {
+        $refreshStatus = false;
+    }
+    if (empty($_FILES['bundle_file']) || !is_uploaded_file($_FILES['bundle_file']['tmp_name'])) {
+        $msg = 'Veuillez sélectionner un fichier archive (.tar.gz ou .tar.gz.enc).';
+    } else {
+        $tmpDest = TMP_UPLOAD_DIR . '/imp_' . bin2hex(random_bytes(10)) . '.bin';
+        if (!@move_uploaded_file($_FILES['bundle_file']['tmp_name'], $tmpDest)) {
+            $msg = 'Impossible de réceptionner le fichier importé.';
+        } else {
+            @chmod($tmpDest, 0640);
+            try {
+                [$rc, $out] = call_mgr(['--api-backup-import', $tmpDest, $mode, $encPw], 180);
+                $dec = json_decode($out, true);
+                if ($rc === 0 && is_array($dec)) {
+                    $extraOut = ['import_result' => $dec];
+                    $okMsg = $mode === 'inspect'
+                        ? 'Archive analysée avec succès.'
+                        : ('Import restauré : ' . implode(', ', $dec['restored'] ?? ['OK']));
+                } else {
+                    $msg = $out ?: 'Erreur lors de l’import de l’archive.';
+                }
+            } finally {
+                if (is_file($tmpDest)) @unlink($tmpDest);
+            }
+        }
+    }
+} elseif ($sub === 'backup_offsite_save') {
+    $payload = [
+        'enabled' => in_array(strtolower(trim((string)($_POST['enabled'] ?? '0'))), ['1', 'true', 'yes', 'on'], true),
+        'host' => trim((string)($_POST['host'] ?? '')),
+        'port' => (int)($_POST['port'] ?? 22),
+        'user' => trim((string)($_POST['user'] ?? '')),
+        'remote_path' => trim((string)($_POST['remote_path'] ?? '/backups/isrbox')),
+        'sync_mode' => trim((string)($_POST['sync_mode'] ?? 'system_only')),
+        'auto_after_backup' => in_array(strtolower(trim((string)($_POST['auto_after_backup'] ?? '0'))), ['1', 'true', 'yes', 'on'], true),
+    ];
+    [$rc, $out] = call_mgr(['--api-backup-offsite-set', json_encode($payload, JSON_UNESCAPED_UNICODE)], 20);
+    $dec = json_decode($out, true);
+    if ($rc === 0 && is_array($dec)) {
+        $okMsg = 'Configuration de synchronisation hors-site enregistrée.';
+        $extraOut = ['offsite' => $dec['offsite'] ?? []];
+    } else {
+        $msg = $out ?: 'Erreur sauvegarde configuration hors-site.';
+    }
+} elseif ($sub === 'backup_offsite_test') {
+    $refreshStatus = false;
+    [$rc, $out] = call_mgr(['--api-backup-offsite-test'], 25);
+    $dec = json_decode($out, true);
+    if ($rc === 0 && is_array($dec) && !empty($dec['ok'])) {
+        $okMsg = (string)($dec['detail'] ?? 'Connexion SSH réussie.');
+    } else {
+        $rc = 1;
+        $msg = (is_array($dec) ? (string)($dec['detail'] ?? '') : '') ?: ($out ?: 'Échec du test SSH.');
+    }
+} elseif ($sub === 'backup_offsite_run') {
+    [$rc, $out] = call_mgr(['--api-backup-offsite-run'], 180);
+    $dec = json_decode($out, true);
+    if ($rc === 0 && is_array($dec) && !empty($dec['ok'])) {
+        $okMsg = (string)($dec['detail'] ?? 'Synchronisation hors-site terminée.');
+    } else {
+        $rc = 1;
+        $msg = (is_array($dec) ? (string)($dec['detail'] ?? '') : '') ?: ($out ?: 'Échec synchronisation hors-site.');
     }
 }
 
