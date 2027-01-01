@@ -15,6 +15,7 @@ import base64
 import datetime
 import hashlib
 import hmac
+import ipaddress
 import json
 import mimetypes
 import os
@@ -26,6 +27,7 @@ import socket
 import ssl
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 APP_DIR = "/opt/samba-manager"
@@ -260,6 +262,28 @@ def _format_endpoint_url(scheme, host, port):
     return f"{scheme}://{host}{sfx}"
 
 
+def _is_private_or_local_url(url):
+    """Return True if url targets a private/NAT IP (RFC1918/loopback/link-local) or local-only hostname."""
+    s = str(url or "").strip()
+    if not s:
+        return True
+    try:
+        host = (urllib.parse.urlparse(s).hostname or "").strip().lower()
+    except Exception:
+        return True
+    if not host:
+        return True
+    if host in ("localhost",) or host.endswith((".local", ".lan", ".home", ".internal", ".arpa")):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+        return bool(ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved)
+    except ValueError:
+        pass
+    # Single-label hostname without dot (e.g. "svr222") is LAN-only
+    return "." not in host
+
+
 def _detect_default_public_url(conn):
     """Best-effort auto-detection of this IsrBox server's reachable URL (QuickConnect > domain > Apache ServerName > LAN IP)."""
     # 1) QuickConnect active client URL
@@ -325,13 +349,15 @@ def get_server_config(conn):
             with conn.cursor() as cur:
                 cur.execute("UPDATE chat_server_config SET public_url=%s WHERE id=1", (det,))
             row["public_url"] = det
+    pub_clean = str(row.get("public_url") or "").rstrip("/")
     return {
         "server_id": str(row["server_id"]),
         "display_name": str(row.get("display_name") or socket.gethostname() or "IsrBox"),
-        "public_url": str(row.get("public_url") or "").rstrip("/"),
+        "public_url": pub_clean,
         "federation_enabled": bool(row.get("federation_enabled", 1)),
         "share_directory": bool(row.get("share_directory", 1)),
         "allow_self_signed": bool(row.get("allow_self_signed", 1)),
+        "is_nat_mode": _is_private_or_local_url(pub_clean),
     }
 
 
@@ -536,6 +562,7 @@ def list_peers(conn, include_secret=False):
             "peer_server_id": str(r["peer_server_id"]),
             "peer_name": str(r["peer_name"] or r["peer_server_id"]),
             "peer_url": str(r["peer_url"]),
+            "is_private_peer": _is_private_or_local_url(r["peer_url"]),
             "enabled": bool(r["enabled"]),
             "last_seen": str(r.get("last_seen") or ""),
             "last_status": str(r.get("last_status") or ""),
@@ -571,6 +598,18 @@ def ping_and_sync_peer(conn, peer_id):
         peer = cur.fetchone()
     if not peer:
         raise RuntimeError("Serveur pair introuvable.")
+    # If this server is public and the peer is on a private NAT IP, direct outbound push cannot reach it.
+    if _is_private_or_local_url(peer["peer_url"]) and not _is_private_or_local_url(cfg["public_url"]):
+        try:
+            d_list = json.loads(peer.get("directory_json") or "[]")
+        except Exception:
+            d_list = []
+        return {
+            "ok": True,
+            "peer_name": str(peer.get("peer_name") or peer["peer_server_id"]),
+            "users": d_list if isinstance(d_list, list) else [],
+            "detail": "Serveur NAT privé — la synchronisation s'effectue automatiquement depuis ce serveur (NAT Pull).",
+        }
     secret = _decrypt_secret(peer["shared_secret_enc"])
     local_dir = _list_local_users(conn) if cfg["share_directory"] else []
     status, resp = _http_post_federation(
@@ -590,7 +629,14 @@ def ping_and_sync_peer(conn, peer_id):
                 "UPDATE chat_peers SET peer_name=%s, last_seen_at=NOW(), last_status=%s, directory_json=%s WHERE id=%s",
                 (r_name, f"OK ({len(r_dir)} utilisateur(s))", json.dumps(r_dir, ensure_ascii=False), int(peer_id)),
             )
-        return {"ok": True, "peer_name": r_name, "users": r_dir, "detail": f"Connecté ({len(r_dir)} utilisateur(s))"}
+        pulled = 0
+        try:
+            pr = pull_from_peers(conn, peer_id=int(peer_id), force_all=True, limit=40)
+            pulled = int(pr.get("pulled", 0))
+        except Exception:
+            pass
+        extra = f" · {pulled} événement(s) récupéré(s)" if pulled > 0 else ""
+        return {"ok": True, "peer_name": r_name, "users": r_dir, "pulled": pulled, "detail": f"Connecté ({len(r_dir)} utilisateur(s)){extra}"}
     err = str(resp.get("error") or f"HTTP {status}")[:240]
     with conn.cursor() as cur:
         cur.execute("UPDATE chat_peers SET last_status=%s WHERE id=%s", (f"Erreur: {err[:200]}", int(peer_id)))
@@ -621,6 +667,43 @@ def get_admin_overview(conn):
             "outbox_failed": outbox_failed,
         },
     }
+
+
+def _ack_peer_outbox_ids(conn, pid, ack_ids):
+    clean_ids = []
+    for raw_i in (ack_ids or []):
+        try:
+            v = int(raw_i)
+            if v > 0:
+                clean_ids.append(v)
+        except Exception:
+            pass
+    if not clean_ids:
+        return 0
+    clean_ids = clean_ids[:100]
+    ph = ",".join(["%s"] * len(clean_ids))
+    with conn.cursor() as cur:
+        cur.execute(
+            f"SELECT id, msg_id FROM chat_federation_outbox WHERE peer_id=%s AND id IN ({ph})",
+            [int(pid)] + clean_ids,
+        )
+        rows = cur.fetchall()
+        if not rows:
+            return 0
+        valid_ids = [int(r["id"]) for r in rows]
+        msg_ids = [int(r["msg_id"]) for r in rows if int(r.get("msg_id") or 0) > 0]
+        ph_v = ",".join(["%s"] * len(valid_ids))
+        cur.execute(
+            f"UPDATE chat_federation_outbox SET status='sent', last_error='' WHERE peer_id=%s AND id IN ({ph_v})",
+            [int(pid)] + valid_ids,
+        )
+        if msg_ids:
+            ph_m = ",".join(["%s"] * len(msg_ids))
+            cur.execute(
+                f"UPDATE chat_messages SET delivery_state='delivered' WHERE id IN ({ph_m})",
+                msg_ids,
+            )
+    return len(valid_ids)
 
 
 # ==================== INBOUND FEDERATION RECEIVER ====================
@@ -691,10 +774,36 @@ def handle_inbound_federation(conn, peer_header, ts_header, sig_header, raw_body
         return {"ok": False, "error": "Signature verification failed."}
 
     pid = int(peer["id"])
+    st_label = "Connecté (NAT Pull)" if action in ("pull", "pull_ack") else "Connecté"
     with conn.cursor() as cur:
-        cur.execute("UPDATE chat_peers SET last_seen_at=NOW(), last_status='Connecté' WHERE id=%s", (pid,))
+        cur.execute("UPDATE chat_peers SET last_seen_at=NOW(), last_status=%s WHERE id=%s", (st_label, pid))
 
     if action == "ping":
+        r_dir = data.get("directory") if isinstance(data.get("directory"), list) else None
+        r_name = str(data.get("peer_name") or peer["peer_name"])[:120]
+        r_url = str(data.get("peer_url") or "").strip().rstrip("/")[:240]
+        with conn.cursor() as cur:
+            if r_dir is not None and r_url.startswith(("https://", "http://")):
+                cur.execute(
+                    "UPDATE chat_peers SET peer_name=%s, peer_url=%s, directory_json=%s WHERE id=%s",
+                    (r_name, r_url, json.dumps(r_dir, ensure_ascii=False), pid),
+                )
+            elif r_dir is not None:
+                cur.execute(
+                    "UPDATE chat_peers SET peer_name=%s, directory_json=%s WHERE id=%s",
+                    (r_name, json.dumps(r_dir, ensure_ascii=False), pid),
+                )
+        local_dir = _list_local_users(conn) if cfg["share_directory"] else []
+        return {"ok": True, "server_id": cfg["server_id"], "display_name": cfg["display_name"], "directory": local_dir}
+
+    if action == "pull_ack":
+        acked = _ack_peer_outbox_ids(conn, pid, data.get("ack_ids"))
+        return {"ok": True, "acked": acked}
+
+    if action == "pull":
+        # Acknowledge any previously pulled events first
+        _ack_peer_outbox_ids(conn, pid, data.get("ack_ids"))
+        # Optional opportunistic directory/name refresh
         r_dir = data.get("directory") if isinstance(data.get("directory"), list) else None
         r_name = str(data.get("peer_name") or peer["peer_name"])[:120]
         if r_dir is not None:
@@ -703,8 +812,38 @@ def handle_inbound_federation(conn, peer_header, ts_header, sig_header, raw_body
                     "UPDATE chat_peers SET peer_name=%s, directory_json=%s WHERE id=%s",
                     (r_name, json.dumps(r_dir, ensure_ascii=False), pid),
                 )
-        local_dir = _list_local_users(conn) if cfg["share_directory"] else []
-        return {"ok": True, "server_id": cfg["server_id"], "display_name": cfg["display_name"], "directory": local_dir}
+        lim = max(0, min(50, int(data.get("limit") or 30)))
+        events = []
+        if lim > 0:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """SELECT id, event_type, payload_json
+                       FROM chat_federation_outbox
+                       WHERE peer_id=%s
+                         AND (status='pending' OR (status='failed' AND created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)))
+                       ORDER BY id ASC
+                       LIMIT %s""",
+                    (pid, lim),
+                )
+                for erow in cur.fetchall():
+                    try:
+                        pl = json.loads(erow["payload_json"])
+                    except Exception:
+                        continue
+                    events.append({
+                        "id": int(erow["id"]),
+                        "event_type": str(erow["event_type"]),
+                        "payload": pl,
+                    })
+        resp_out = {
+            "ok": True,
+            "server_id": cfg["server_id"],
+            "display_name": cfg["display_name"],
+            "events": events,
+        }
+        if data.get("want_directory"):
+            resp_out["directory"] = _list_local_users(conn) if cfg["share_directory"] else []
+        return resp_out
 
     if action == "message":
         return _receive_federated_message(conn, cfg, peer, data)
@@ -847,6 +986,17 @@ def _deliver_single_outbox(conn, outbox_id):
             cur.execute("UPDATE chat_federation_outbox SET status='failed', last_error='Peer disabled or missing' WHERE id=%s", (int(outbox_id),))
         return False
 
+    # If this server is public and the peer is on a private/NAT address, do not block trying to push;
+    # keep pending so the NAT peer pulls it via outbound HTTPS (NAT Pull Sync).
+    if _is_private_or_local_url(row["peer_url"]) and not _is_private_or_local_url(cfg["public_url"]):
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE chat_federation_outbox SET status='pending', last_error='En attente NAT Pull', "
+                "next_try_at=DATE_ADD(NOW(), INTERVAL 15 MINUTE) WHERE id=%s",
+                (int(outbox_id),),
+            )
+        return False
+
     secret = _decrypt_secret(row["shared_secret_enc"])
     payload = json.loads(row["payload_json"])
     status, resp = _http_post_federation(
@@ -876,11 +1026,122 @@ def _deliver_single_outbox(conn, outbox_id):
     return False
 
 
+def _select_pullable_peers(conn, cfg, peer_id=0, force_all=False):
+    with conn.cursor() as cur:
+        if int(peer_id or 0) > 0:
+            cur.execute("SELECT * FROM chat_peers WHERE id=%s AND enabled=1", (int(peer_id),))
+        else:
+            cur.execute("SELECT * FROM chat_peers WHERE enabled=1 ORDER BY id ASC")
+        peers = cur.fetchall()
+    local_is_nat = _is_private_or_local_url(cfg["public_url"])
+    targets = []
+    for p in peers:
+        purl = str(p.get("peer_url") or "").strip()
+        if not purl:
+            continue
+        peer_is_priv = _is_private_or_local_url(purl)
+        # Never try to pull from a private peer if we are a public server
+        if peer_is_priv and not local_is_nat:
+            continue
+        # Automatic NAT Pull: pull from reachable public peers when local is behind NAT (or all peers if forced)
+        if force_all or local_is_nat:
+            targets.append(p)
+    return targets
+
+
+def pull_from_peers(conn, peer_id=0, force_all=False, limit=30):
+    """Outbound HTTPS pull for NAT/private-IP IsrBox servers to fetch queued events from paired servers."""
+    ensure_chat_tables(conn)
+    cfg = get_server_config(conn)
+    if not cfg["federation_enabled"]:
+        return {"ok": True, "pulled": 0, "peers_polled": 0, "has_targets": False}
+
+    targets = _select_pullable_peers(conn, cfg, peer_id=peer_id, force_all=force_all)
+    if not targets:
+        return {"ok": True, "pulled": 0, "peers_polled": 0, "has_targets": False}
+
+    total_pulled = 0
+    errors = []
+    for peer in targets:
+        pid = int(peer["id"])
+        secret = _decrypt_secret(peer["shared_secret_enc"])
+        payload = {
+            "action": "pull",
+            "peer_name": cfg["display_name"],
+            "limit": int(limit),
+        }
+        status, resp = _http_post_federation(
+            peer["peer_url"],
+            peer["peer_server_id"],
+            secret,
+            cfg["server_id"],
+            payload,
+            allow_self_signed=cfg["allow_self_signed"],
+            timeout=8,
+        )
+        if not resp.get("ok"):
+            errors.append(f"{peer.get('peer_name') or pid}: {resp.get('error') or f'HTTP {status}'}")
+            continue
+
+        events = resp.get("events") if isinstance(resp.get("events"), list) else []
+        r_name = str(resp.get("display_name") or peer["peer_name"])[:120]
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE chat_peers SET peer_name=%s, last_seen_at=NOW(), last_status='Connecté (NAT Pull)' WHERE id=%s",
+                (r_name, pid),
+            )
+        if not events:
+            continue
+
+        ack_ids = []
+        for ev in events:
+            if not isinstance(ev, dict):
+                continue
+            eid = int(ev.get("id") or 0)
+            ev_payload = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
+            ev_act = str(ev_payload.get("action") or ev.get("event_type") or "").strip()
+            try:
+                if ev_act == "message":
+                    res = _receive_federated_message(conn, cfg, peer, ev_payload)
+                elif ev_act == "reaction":
+                    res = _receive_federated_reaction(conn, ev_payload)
+                elif ev_act == "delete":
+                    res = _receive_federated_delete(conn, ev_payload)
+                else:
+                    res = {"ok": True}
+                if res.get("ok"):
+                    if eid > 0:
+                        ack_ids.append(eid)
+                    if not res.get("dedup"):
+                        total_pulled += 1
+            except Exception as ex:
+                errors.append(f"ev#{eid}: {ex}")
+
+        if ack_ids:
+            _http_post_federation(
+                peer["peer_url"],
+                peer["peer_server_id"],
+                secret,
+                cfg["server_id"],
+                {"action": "pull_ack", "ack_ids": ack_ids},
+                allow_self_signed=cfg["allow_self_signed"],
+                timeout=8,
+            )
+
+    return {
+        "ok": True,
+        "pulled": total_pulled,
+        "peers_polled": len(targets),
+        "has_targets": True,
+        "errors": errors[:5],
+    }
+
+
 def flush_federation_outbox(conn, limit=30):
     ensure_chat_tables(conn)
     cfg = get_server_config(conn)
     if not cfg["federation_enabled"]:
-        return {"sent": 0, "failed": 0}
+        return {"sent": 0, "failed": 0, "pulled": 0}
     with conn.cursor() as cur:
         cur.execute(
             "SELECT id FROM chat_federation_outbox WHERE status='pending' AND next_try_at <= NOW() ORDER BY id ASC LIMIT %s",
@@ -893,7 +1154,13 @@ def flush_federation_outbox(conn, limit=30):
             sent += 1
         else:
             failed += 1
-    return {"sent": sent, "failed": failed}
+    pulled = 0
+    try:
+        pr = pull_from_peers(conn, force_all=False, limit=limit)
+        pulled = int(pr.get("pulled", 0))
+    except Exception:
+        pass
+    return {"sent": sent, "failed": failed, "pulled": pulled}
 
 
 # ==================== ATTACHMENTS (QUOTA-UNIFIED) ====================

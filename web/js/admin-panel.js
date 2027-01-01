@@ -6178,7 +6178,10 @@ function renderAdminChatTab(d, meta) {
           </div>
         </div>
       </td>
-      <td><code style="font-size:.76rem">${escHtml(p.peer_url || '')}</code></td>
+      <td>
+        <code style="font-size:.76rem">${escHtml(p.peer_url || '')}</code>
+        ${p.is_private_peer ? `<br><span style="display:inline-block;margin-top:3px;font-size:.68rem;padding:1px 6px;border-radius:999px;background:rgba(14,165,233,.16);color:#38bdf8;border:1px solid rgba(14,165,233,.35)">🔄 NAT Pull</span>` : ''}
+      </td>
       <td>
         <span class="tip-badge">👤 ${uList.length}${uList.length ? `<span class="tip-box">${escHtml(uList.join(', '))}</span>` : ''}</span>
       </td>
@@ -6210,7 +6213,7 @@ function renderAdminChatTab(d, meta) {
         <div class="mon-meta-txt">
           <span class="mon-meta-lbl">${escHtml(fwTri('Paired IsrBox Servers', 'Serveurs appairés', 'Servidores emparejados'))}</span>
           <span class="mon-meta-val">${peers.filter(x => x.enabled).length} / ${peers.length}</span>
-          <span style="font-size:.72rem;color:var(--win-muted)">${cfg.federation_enabled ? fwTri('Federation active', 'Fédération active', 'Federación activa') : fwTri('Federation paused', 'Fédération désactivée', 'Pausada')}</span>
+          <span style="font-size:.72rem;color:var(--win-muted)">${cfg.federation_enabled ? (cfg.is_nat_mode ? fwTri('🔄 Auto NAT Pull active', '🔄 NAT Pull auto actif', '🔄 NAT Pull activo') : fwTri('Federation active', 'Fédération active', 'Federación activa')) : fwTri('Federation paused', 'Fédération désactivée', 'Pausada')}</span>
         </div>
       </div>
       <div class="mon-meta-pill">

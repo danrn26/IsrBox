@@ -5642,6 +5642,9 @@ def dispatch_command(argv, conn):
             return "OK"
         elif cmd == "--api-chat-admin-flush":
             return json.dumps(chm.flush_federation_outbox(conn, limit=50))
+        elif cmd == "--api-chat-nat-pull":
+            force_all = len(argv) > 2 and str(argv[2]) == "1"
+            return json.dumps(chm.pull_from_peers(conn, force_all=force_all, limit=30))
         raise RuntimeError(f"Unknown chat command: {cmd}")
     elif cmd.startswith("--api-firefox-"):
         if BIN_DIR not in sys.path:

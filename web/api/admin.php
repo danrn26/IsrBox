@@ -1240,7 +1240,7 @@ if ($sub === 'add_user') {
     [$rc, $out] = call_mgr(['--api-chat-admin-flush'], 30);
     $dec = json_decode($out, true);
     if ($rc === 0 && is_array($dec)) {
-        $okMsg = 'File d’attente traitée : ' . (int)($dec['sent'] ?? 0) . ' envoyé(s), ' . (int)($dec['failed'] ?? 0) . ' en échec.';
+        $okMsg = 'Synchronisation terminée : ' . (int)($dec['sent'] ?? 0) . ' envoyé(s), ' . (int)($dec['pulled'] ?? 0) . ' récupéré(s), ' . (int)($dec['failed'] ?? 0) . ' en échec.';
     } else {
         $msg = $out ?: 'Erreur envoi file d’attente.';
     }

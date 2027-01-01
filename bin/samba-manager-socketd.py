@@ -224,10 +224,14 @@ class ThreadedUnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamSer
     allow_reuse_address = True
 
 
+_LAST_CHAT_ACTIVITY = 0.0
+
+
 class APIHandler(socketserver.StreamRequestHandler):
     timeout = 180
 
     def handle(self):
+        global _LAST_CHAT_ACTIVITY
         if not CONCURRENCY_SEM.acquire(timeout=15):
             try:
                 self.wfile.write((json.dumps({"rc": 1, "out": "Server busy, please retry."}) + "\n").encode("utf-8"))
@@ -245,6 +249,8 @@ class APIHandler(socketserver.StreamRequestHandler):
             else:
                 str_args = [str(a) for a in args]
                 cmd = str_args[0]
+                if cmd.startswith("--api-chat-") and cmd != "--api-chat-nat-pull":
+                    _LAST_CHAT_ACTIVITY = time.monotonic()
 
                 # Native daemon cache & perf introspection commands
                 if cmd == "--api-perf-clear-cache":
@@ -378,8 +384,31 @@ def main():
             except Exception:
                 pass
 
+    def _periodic_chat_nat_pull():
+        time.sleep(8)
+        while True:
+            sleep_sec = 30.0
+            try:
+                rc, out = db_mod.execute_api(["--api-chat-nat-pull"])
+                if rc == 0 and out:
+                    dec = json.loads(out)
+                    has_targets = bool(dec.get("has_targets"))
+                    pulled = int(dec.get("pulled") or 0)
+                    if pulled > 0:
+                        RESP_CACHE.invalidate_tags(("chat",))
+                    if not has_targets:
+                        sleep_sec = 60.0
+                    elif (time.monotonic() - _LAST_CHAT_ACTIVITY) < 90.0:
+                        sleep_sec = 4.0
+                    else:
+                        sleep_sec = 25.0
+            except Exception:
+                sleep_sec = 30.0
+            time.sleep(sleep_sec)
+
     threading.Thread(target=_migrate_firefox_proxy, daemon=True).start()
     threading.Thread(target=_periodic_tmp_cleanup, daemon=True).start()
+    threading.Thread(target=_periodic_chat_nat_pull, daemon=True).start()
 
     try:
         srv.serve_forever()
