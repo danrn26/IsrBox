@@ -961,7 +961,6 @@ def list_rooms(conn, username):
     with conn.cursor() as cur:
         cur.execute(
             """SELECT r.id, r.room_uid, r.kind, r.name, r.description, r.is_federated, r.peer_id, r.samba_group,
-                      DATE_FORMAT(r.last_message_at, '%Y-%m-%d %H:%i') AS last_at,
                       UNIX_TIMESTAMP(COALESCE(r.last_message_at, r.created_at)) AS last_ts,
                       cm.last_read_msg_id, cm.muted, cm.role
                FROM chat_members cm
