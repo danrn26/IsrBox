@@ -37,6 +37,7 @@
     office:     { winType: 'office',     label: () => shT('IsrBox Office', 'IsrBox Office', 'IsrBox Office'),  launch: () => typeof openOfficeWindow === 'function' && openOfficeWindow() },
     mail:       { winType: 'mail',       label: () => shT('Mail', 'Messagerie', 'Correo'),                     launch: () => typeof openMailWindow === 'function' && openMailWindow() },
     chat:       { winType: 'chat',       label: () => shT('IsrBox Chat', 'IsrBox Chat', 'IsrBox Chat'),        launch: () => typeof openChatWindow === 'function' && openChatWindow() },
+    notes:      { winType: 'notes',      label: () => shT('Notes', 'Notes', 'Notas'),                            launch: () => typeof openNotesWindow === 'function' && openNotesWindow() },
     contacts:   { winType: 'contacts',   label: () => shT('Contacts', 'Contacts', 'Contactos'),                launch: () => typeof openContactsWindow === 'function' && openContactsWindow() },
     calendar:   { winType: 'calendar',   label: () => shT('Calendar', 'Calendrier', 'Calendario'),             launch: () => typeof openCalendarWindow === 'function' && openCalendarWindow() },
     firefox:    { winType: 'firefox',    label: () => 'Firefox',                                               launch: () => typeof openFirefoxWindow === 'function' && openFirefoxWindow() },
@@ -722,7 +723,7 @@
     const notif = {
       id,
       app,
-      icon: opts.icon || (app === 'mail' ? '📧' : (app === 'chat' ? '💬' : (app === 'calendar' ? '📅' : '🔔'))),
+      icon: opts.icon || (app === 'mail' ? '📧' : (app === 'chat' ? '💬' : (app === 'calendar' ? '📅' : (app === 'notes' ? '🗒️' : '🔔')))),
       title: String(opts.title || shT('Notification', 'Notification', 'Notificación')).slice(0, 120),
       body: String(opts.body || '').slice(0, 260),
       level: opts.level || 'info',
@@ -760,12 +761,13 @@
     const all = loadNotifs();
     const filtered = _notifFilter === 'all'
       ? all
-      : all.filter(n => (_notifFilter === 'system' ? !['mail', 'chat', 'calendar'].includes(n.app) : n.app === _notifFilter));
+      : all.filter(n => (_notifFilter === 'system' ? !['mail', 'chat', 'calendar', 'notes'].includes(n.app) : n.app === _notifFilter));
 
     const tabs = [
       { id: 'all',      lbl: shT('All', 'Tout', 'Todo') },
       { id: 'mail',     lbl: '📧 Mail' },
       { id: 'chat',     lbl: '💬 Chat' },
+      { id: 'notes',    lbl: '🗒️ ' + shT('Notes', 'Notes', 'Notas') },
       { id: 'calendar', lbl: '📅 ' + shT('Cal', 'Agenda', 'Agenda') },
       { id: 'system',   lbl: '⚙️ ' + shT('System', 'Système', 'Sistema') },
     ];

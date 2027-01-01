@@ -91,6 +91,14 @@
       <circle cx="29" cy="21.2" r="2" fill="#059669"/>
     `, '#a7f3d0'),
 
+    notes: () => squircle('#fbbf24', '#d97706', `
+      <path d="M13 11.5H35C36.4 11.5 37.5 12.6 37.5 14V29L29.5 37H13C11.6 37 10.5 35.9 10.5 34.5V14C10.5 12.6 11.6 11.5 13 11.5Z" fill="#fffbeb" fill-opacity="0.98"/>
+      <path d="M29.5 29H37.5L29.5 37V29Z" fill="#f59e0b"/>
+      <rect x="14.5" y="16.5" width="18" height="2.4" rx="1.2" fill="#d97706"/>
+      <rect x="14.5" y="21.5" width="15" height="2.2" rx="1.1" fill="#f59e0b" fill-opacity="0.85"/>
+      <rect x="14.5" y="26.5" width="11" height="2.2" rx="1.1" fill="#f59e0b" fill-opacity="0.72"/>
+    `, '#fde68a'),
+
     mail_compose: () => squircle('#60a5fa', '#1d4ed8', `
       <rect x="11" y="14" width="24" height="19" rx="3.5" fill="#ffffff" fill-opacity="0.95"/>
       <path d="M12 16L23 24.5L34 16" stroke="#2563eb" stroke-width="2.2" stroke-linecap="round"/>

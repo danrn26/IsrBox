@@ -152,7 +152,7 @@ def api_do_update(conn):
         "webdav_manager.py", "webdav_server.py", "office_manager.py", "office_wopi_server.py",
         "quickconnect_manager.py", "archive_manager.py", "photos_manager.py", "network_manager.py",
         "app_store_manager.py", "ai_manager.py", "contacts_manager.py", "calendar_manager.py",
-        "mail_cache.py", "perf_manager.py", "backup_manager.py", "chat_manager.py",
+        "mail_cache.py", "perf_manager.py", "backup_manager.py", "chat_manager.py", "notes_manager.py",
     ):
         fp = os.path.join(BIN_DIR, pyf)
         if os.path.isfile(fp):
@@ -5646,6 +5646,57 @@ def dispatch_command(argv, conn):
             force_all = len(argv) > 2 and str(argv[2]) == "1"
             return json.dumps(chm.pull_from_peers(conn, force_all=force_all, limit=30))
         raise RuntimeError(f"Unknown chat command: {cmd}")
+    elif cmd.startswith("--api-notes-"):
+        if BIN_DIR not in sys.path:
+            sys.path.insert(0, BIN_DIR)
+        import notes_manager as nm
+        if cmd == "--api-notes-workspace":
+            return json.dumps(nm.list_workspace(conn, argv[2]))
+        elif cmd == "--api-notes-stickies":
+            return json.dumps(nm.list_sticky_notes(conn, argv[2]))
+        elif cmd == "--api-notes-nb-save":
+            return json.dumps(nm.save_notebook(conn, argv[2], argv[3]))
+        elif cmd == "--api-notes-nb-del":
+            return json.dumps(nm.delete_notebook(conn, argv[2], argv[3]))
+        elif cmd == "--api-notes-save":
+            return json.dumps(nm.save_note(conn, argv[2], argv[3]))
+        elif cmd == "--api-notes-check-toggle":
+            return json.dumps(nm.toggle_checklist_item(conn, argv[2], argv[3], argv[4]))
+        elif cmd == "--api-notes-sticky-pos":
+            return json.dumps(nm.update_sticky_pos(conn, argv[2], argv[3], argv[4], argv[5], argv[6], argv[7]))
+        elif cmd == "--api-notes-action":
+            return json.dumps(nm.note_action(conn, argv[2], argv[3], argv[4]))
+        elif cmd == "--api-notes-share":
+            return json.dumps(nm.set_note_shares(conn, argv[2], argv[3], argv[4]))
+        elif cmd == "--api-notes-att-add":
+            return json.dumps(nm.attach_file(conn, argv[2], argv[3], argv[4], argv[5], argv[6] if len(argv) > 6 else ""))
+        elif cmd == "--api-notes-att-del":
+            return json.dumps(nm.remove_attachment(conn, argv[2], argv[3], argv[4]))
+        elif cmd == "--api-notes-att-download":
+            return json.dumps(nm.stage_attachment_download(conn, argv[2], argv[3], argv[4]))
+        elif cmd == "--api-notes-reminders":
+            return json.dumps(nm.get_due_reminders(conn, argv[2]))
+        elif cmd == "--api-notes-export-md":
+            u_n = argv[2]
+            nid = argv[3]
+            share_k = argv[4] if len(argv) > 4 and argv[4] else "home"
+            rel_dir = argv[5] if len(argv) > 5 else "Notes"
+            exp = nm.get_note_markdown_export(conn, u_n, nid)
+            info, _base, target_dir = resolve_safe_path(conn, u_n, share_k, rel_dir)
+            if not info.get("writable"):
+                raise RuntimeError("Accès en écriture refusé sur ce partage.")
+            target_file = os.path.join(target_dir, exp["filename"])
+            grp_n = info.get("group")
+
+            def _do_export():
+                os.makedirs(target_dir, exist_ok=True)
+                with open(target_file, "w", encoding="utf-8") as fh:
+                    fh.write(exp["content"])
+
+            run_as_user_task(u_n, grp_n, _do_export)
+            rel_saved = ((rel_dir.strip("/") + "/") if rel_dir.strip("/") else "") + exp["filename"]
+            return json.dumps({"ok": True, "share": share_k, "rel_path": rel_saved, "filename": exp["filename"]})
+        raise RuntimeError(f"Unknown notes command: {cmd}")
     elif cmd.startswith("--api-firefox-"):
         if BIN_DIR not in sys.path:
             sys.path.insert(0, BIN_DIR)

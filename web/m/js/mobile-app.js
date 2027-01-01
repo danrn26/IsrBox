@@ -1528,7 +1528,39 @@
     if (state.tab === 'docs') render();
   }
 
+  async function mNotesApi(action, params = {}) {
+    const fd = new FormData();
+    fd.append('csrf_token', BOOT.csrf || '');
+    fd.append('action', action);
+    Object.entries(params || {}).forEach(([k, v]) => {
+      if (v !== undefined && v !== null) fd.append(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
+    });
+    const r = await fetch('/api/notes.php', { method: 'POST', body: fd });
+    return await r.json();
+  }
+
   function renderDocsTab() {
+    const subMode = state.docsSub || 'docs';
+    const switcherHtml = `
+      <div style="display:flex;gap:6px;margin-bottom:10px;">
+        <button type="button" class="m-btn ${subMode === 'docs' ? 'primary' : ''}" data-dsub="docs" style="flex:1;padding:8px;">📄 Docs</button>
+        <button type="button" class="m-btn ${subMode === 'notes' ? 'primary' : ''}" data-dsub="notes" style="flex:1;padding:8px;">🗒️ Notes</button>
+      </div>
+    `;
+    const wireSwitcher = () => {
+      $content.querySelectorAll('[data-dsub]').forEach((b) => {
+        b.onclick = () => {
+          state.docsSub = b.dataset.dsub;
+          renderDocsTab();
+        };
+      });
+    };
+
+    if (subMode === 'notes') {
+      renderMobileNotesTab(switcherHtml, wireSwitcher);
+      return;
+    }
+
     $title.textContent = t('docs_title');
     $sub.textContent = 'Home / Documents · ' + t('docs_sub');
     $back.style.display = 'none';
@@ -1540,7 +1572,8 @@
     $fab.onclick = () => triggerUpload('home', 'Documents', false);
 
     if (!state.docsLoaded) {
-      $content.innerHTML = `<div class="m-empty">⏳ ...</div>`;
+      $content.innerHTML = `${switcherHtml}<div class="m-empty">⏳ ...</div>`;
+      wireSwitcher();
       loadDocs();
       return;
     }
@@ -1553,7 +1586,8 @@
       </div>` : `<div class="m-alert info">ℹ️ ${esc(t('office_off'))}</div>`;
 
     if (state.docsError) {
-      $content.innerHTML = `${creators}<div class="m-empty"><div class="m-empty-ico">⚠️</div><div>${esc(state.docsError)}</div><button type="button" class="m-btn primary sm" id="m-doc-retry" style="margin-top:10px">🔄 Retry</button></div>`;
+      $content.innerHTML = `${switcherHtml}${creators}<div class="m-empty"><div class="m-empty-ico">⚠️</div><div>${esc(state.docsError)}</div><button type="button" class="m-btn primary sm" id="m-doc-retry" style="margin-top:10px">🔄 Retry</button></div>`;
+      wireSwitcher();
       $content.querySelectorAll('[data-newdoc]').forEach((b) => {
         b.onclick = () => showNewOfficeDocSheet(b.dataset.newdoc, 'home', 'Documents');
       });
@@ -1571,7 +1605,8 @@
         <button type="button" class="m-row-more" data-dmore="${i}">⋮</button>
       </div>`).join('') : `<div class="m-empty"><div class="m-empty-ico">📄</div>${esc(t('empty_dir'))}</div>`;
 
-    $content.innerHTML = `${creators}<div class="m-list">${rows}</div>`;
+    $content.innerHTML = `${switcherHtml}${creators}<div class="m-list">${rows}</div>`;
+    wireSwitcher();
     $content.querySelectorAll('[data-newdoc]').forEach((b) => {
       b.onclick = () => showNewOfficeDocSheet(b.dataset.newdoc, 'home', 'Documents');
     });
@@ -1589,6 +1624,162 @@
         if (item) showEntryActions(item, 'home', loadDocs);
       };
     });
+  }
+
+  async function renderMobileNotesTab(switcherHtml, wireSwitcher) {
+    $title.textContent = 'IsrBox Notes';
+    $sub.textContent = 'Notes, Checklists & Post-it';
+    $back.style.display = 'none';
+    $headAct.innerHTML = `<button type="button" class="m-icon-btn" id="m-notes-ref">🔄</button>`;
+    document.getElementById('m-notes-ref').onclick = () => renderDocsTab();
+
+    $fab.style.display = 'flex';
+    $fab.textContent = '＋';
+    $fab.onclick = () => openMobileNoteSheet(null);
+
+    $content.innerHTML = `${switcherHtml}<div class="m-empty">⏳ ...</div>`;
+    wireSwitcher();
+
+    try {
+      const res = await mNotesApi('workspace');
+      if (!res || !res.ok) {
+        $content.innerHTML = `${switcherHtml}<div class="m-empty">⚠️ ${esc((res && res.error) || 'Erreur')}</div>`;
+        wireSwitcher();
+        return;
+      }
+      const notes = (res.notes || []).filter((n) => !n.trashed && !n.archived);
+      const colorMap = {
+        default: 'transparent', yellow: 'rgba(234,179,8,.16)', green: 'rgba(34,197,94,.16)',
+        blue: 'rgba(56,189,248,.16)', pink: 'rgba(236,72,153,.16)', purple: 'rgba(168,85,247,.16)',
+        orange: 'rgba(249,115,22,.16)', teal: 'rgba(20,184,166,.16)',
+      };
+      const cardsHtml = notes.length ? notes.map((n) => {
+        const bg = colorMap[n.color] || 'transparent';
+        const badges = [
+          n.pinned ? '⭐' : '',
+          n.desktop_sticky ? '📌' : '',
+          n.access !== 'owner' ? `👥 ${esc(n.owner)}` : ((n.shares && n.shares.length) ? `👥 ${n.shares.length}` : ''),
+        ].filter(Boolean).join(' ');
+        let bodyPreview = '';
+        if (n.kind === 'checklist') {
+          bodyPreview = (n.checklist || []).slice(0, 4).map((it, idx) => `
+            <label style="display:flex;align-items:center;gap:6px;font-size:.82rem;margin:2px 0;" data-mchk-stop="1">
+              <input type="checkbox" class="m-note-chk" data-nid="${n.id}" data-idx="${idx}" ${it.done ? 'checked' : ''}>
+              <span style="${it.done ? 'text-decoration:line-through;opacity:.55;' : ''}">${esc(it.text || '')}</span>
+            </label>`).join('');
+        } else {
+          bodyPreview = `<div style="font-size:.82rem;opacity:.82;white-space:pre-wrap;max-height:76px;overflow:hidden;">${esc(String(n.content_md || '').slice(0, 180))}</div>`;
+        }
+        return `
+          <div class="m-card m-note-card" data-nid="${n.id}" style="background:${bg};padding:12px;margin-bottom:10px;border-radius:12px;border:1px solid rgba(127,127,127,.22);cursor:pointer;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:5px;">
+              <strong style="font-size:.92rem;">${esc(n.title || 'Sans titre')}</strong>
+              <span style="font-size:.76rem;opacity:.8;">${badges}</span>
+            </div>
+            ${bodyPreview}
+          </div>`;
+      }).join('') : `<div class="m-empty"><div class="m-empty-ico">🗒️</div><div>Aucune note</div></div>`;
+
+      $content.innerHTML = `${switcherHtml}<div style="padding:2px 0 60px;">${cardsHtml}</div>`;
+      wireSwitcher();
+
+      $content.querySelectorAll('.m-note-chk').forEach((chk) => {
+        chk.onchange = async (e) => {
+          e.stopPropagation();
+          await mNotesApi('check_toggle', { note_id: chk.dataset.nid, idx: chk.dataset.idx });
+          renderDocsTab();
+        };
+      });
+      $content.querySelectorAll('.m-note-card').forEach((card) => {
+        card.onclick = (e) => {
+          if (e.target.closest('[data-mchk-stop="1"]')) return;
+          const note = notes.find((x) => x.id === Number(card.dataset.nid));
+          if (note) openMobileNoteSheet(note);
+        };
+      });
+    } catch (err) {
+      $content.innerHTML = `${switcherHtml}<div class="m-empty">⚠️ ${esc(err.message || 'Erreur')}</div>`;
+      wireSwitcher();
+    }
+  }
+
+  function openMobileNoteSheet(note) {
+    const isEdit = !!(note && note.id);
+    const canEdit = !note || note.access === 'owner' || note.access === 'edit';
+    const isOwner = !note || note.access === 'owner';
+    const kind = (note && note.kind) || 'note';
+    const bodyText = kind === 'checklist'
+      ? (note.checklist || []).map((c) => `${c.done ? '[x] ' : ''}${c.text}`).join('\n')
+      : String((note && note.content_md) || '');
+    const color = (note && note.color) || 'yellow';
+
+    openSheet(`
+      <div class="m-sheet-title">🗒️ ${isEdit ? esc(note.title || 'Note') : 'Nouvelle note'}</div>
+      <div style="display:flex;flex-direction:column;gap:10px;padding:6px 0 12px;">
+        <input type="text" id="mn-title" value="${esc((note && note.title) || '')}" placeholder="Titre…" ${canEdit ? '' : 'readonly'} style="padding:10px;border-radius:10px;border:1px solid rgba(127,127,127,.3);background:transparent;color:inherit;font-weight:700;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <select id="mn-kind" ${canEdit ? '' : 'disabled'} style="padding:7px 10px;border-radius:8px;border:1px solid rgba(127,127,127,.3);background:transparent;color:inherit;">
+            <option value="note" ${kind === 'note' ? 'selected' : ''}>📝 Note</option>
+            <option value="checklist" ${kind === 'checklist' ? 'selected' : ''}>☑️ Checklist (1 ligne = 1 tâche)</option>
+          </select>
+          <select id="mn-color" ${canEdit ? '' : 'disabled'} style="padding:7px 10px;border-radius:8px;border:1px solid rgba(127,127,127,.3);background:transparent;color:inherit;">
+            ${['default', 'yellow', 'green', 'blue', 'pink', 'purple', 'orange', 'teal'].map((c) => `<option value="${c}" ${c === color ? 'selected' : ''}>🎨 ${c}</option>`).join('')}
+          </select>
+          ${isOwner ? `<label style="display:inline-flex;align-items:center;gap:5px;font-size:.82rem;"><input type="checkbox" id="mn-sticky" ${note && note.desktop_sticky ? 'checked' : ''}> 📌 Post-it Bureau</label>` : ''}
+        </div>
+        <textarea id="mn-body" rows="8" placeholder="Contenu…" ${canEdit ? '' : 'readonly'} style="padding:10px;border-radius:10px;border:1px solid rgba(127,127,127,.3);background:transparent;color:inherit;font-family:inherit;line-height:1.45;">${esc(bodyText)}</textarea>
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          ${isEdit && isOwner ? `<button type="button" class="m-btn" id="mn-trash" style="color:#f87171;">🗑️ Corbeille</button>` : ''}
+          ${canEdit ? `<button type="button" class="m-btn primary" id="mn-save">💾 Enregistrer</button>` : ''}
+        </div>
+      </div>
+    `);
+
+    const saveBtn = document.getElementById('mn-save');
+    if (saveBtn) {
+      saveBtn.onclick = async () => {
+        const k = document.getElementById('mn-kind').value;
+        const raw = document.getElementById('mn-body').value || '';
+        const checklist = k === 'checklist'
+          ? raw.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => ({
+              done: /^\[x\]/i.test(l),
+              text: l.replace(/^\[[ xX]\]\s*/, '').trim(),
+            }))
+          : [];
+        const r = await mNotesApi('save', {
+          payload: {
+            id: isEdit ? note.id : 0,
+            notebook_id: (note && note.notebook_id) || 0,
+            title: document.getElementById('mn-title').value.trim(),
+            kind: k,
+            content_md: k === 'note' ? raw : '',
+            checklist,
+            color: document.getElementById('mn-color').value,
+            tags: (note && note.tags) || [],
+            pinned: !!(note && note.pinned),
+            desktop_sticky: isOwner ? !!document.getElementById('mn-sticky')?.checked : false,
+            remind_at: (note && note.remind_at) || '',
+          },
+        });
+        if (r && r.ok) {
+          closeSheet();
+          toast('Note enregistrée', 'ok');
+          renderDocsTab();
+        } else {
+          toast((r && r.error) || 'Erreur', 'err');
+        }
+      };
+    }
+
+    const trashBtn = document.getElementById('mn-trash');
+    if (trashBtn && isEdit) {
+      trashBtn.onclick = async () => {
+        await mNotesApi('note_action', { note_id: note.id, op: 'trash' });
+        closeSheet();
+        toast('Déplacée dans la corbeille', 'ok');
+        renderDocsTab();
+      };
+    }
   }
 
   /* -------------------- TAB 5: ACCOUNT & TOOLS -------------------- */

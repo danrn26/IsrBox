@@ -70,7 +70,7 @@ function saveOpenWindowsSession() {
   if (__restoringWinSession) return;
   try {
     const persistableTypes = new Set([
-      'explorer', 'admin', 'settings', 'calculator', 'solitaire', 'mines', 'photos', 'mail',
+      'explorer', 'admin', 'settings', 'calculator', 'solitaire', 'mines', 'photos', 'mail', 'chat', 'notes',
       'notepad', 'epub', 'photo', 'pdf', 'archive', 'office', 'firefox', 'viewer'
     ]);
     const list = Array.from(windowsRegistry.values())
@@ -154,6 +154,9 @@ function restoreOpenWindowsSession(initShare = 'home', initPath = '') {
             break;
           case 'chat':
             if (typeof openChatWindow === 'function') meta = openChatWindow();
+            break;
+          case 'notes':
+            if (typeof openNotesWindow === 'function') meta = openNotesWindow();
             break;
           case 'notepad':
             if (st.rel && typeof openNotepadWithFile === 'function') {

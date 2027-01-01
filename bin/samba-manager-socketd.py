@@ -65,6 +65,12 @@ CHAT_MUTATING_CMDS = {
     "--api-chat-leave", "--api-chat-fed-inbound", "--api-chat-create-dm", "--api-chat-create-group",
 }
 
+NOTES_MUTATING_CMDS = {
+    "--api-notes-nb-save", "--api-notes-nb-del", "--api-notes-save", "--api-notes-check-toggle",
+    "--api-notes-sticky-pos", "--api-notes-action", "--api-notes-share",
+    "--api-notes-att-add", "--api-notes-att-del",
+}
+
 # Read-only high-frequency commands eligible for short-TTL RAM caching:
 # command -> (ttl_seconds, tags_builder)
 CACHEABLE_CMDS = {
@@ -73,6 +79,8 @@ CACHEABLE_CMDS = {
     "--api-mail-unread-summary": (15.0, lambda a: ("mail", f"mail:{a[1]}" if len(a) > 1 else "mail")),
     "--api-mail-calendar-reminders": (20.0, lambda a: ("calendar", f"cal:{a[1]}" if len(a) > 1 else "calendar")),
     "--api-chat-unread": (10.0, lambda a: ("chat", f"chat:{a[1]}" if len(a) > 1 else "chat")),
+    "--api-notes-stickies": (15.0, lambda a: ("notes", f"notes:{a[1]}" if len(a) > 1 else "notes")),
+    "--api-notes-reminders": (25.0, lambda a: ("notes", f"notes:{a[1]}" if len(a) > 1 else "notes")),
     "--api-user-prefs-get": (60.0, lambda a: ("prefs", f"prefs:{a[1]}" if len(a) > 1 else "prefs")),
     "--api-store-user-get": (30.0, lambda a: ("store", f"store:{a[1]}" if len(a) > 1 else "store")),
     "--api-store-admin-get": (30.0, lambda a: ("store", "global")),
@@ -194,6 +202,8 @@ def _invalidate_for_command(cmd, str_args):
         RESP_CACHE.invalidate_tags(("status",))
     elif cmd in CHAT_MUTATING_CMDS:
         RESP_CACHE.invalidate_tags(("chat",))
+    elif cmd in NOTES_MUTATING_CMDS:
+        RESP_CACHE.invalidate_tags(("notes",))
 
 
 def _get_live_perf_bundle():

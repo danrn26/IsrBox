@@ -153,6 +153,21 @@ APP_CATALOG = [
         },
     },
     {
+        "id": "notes",
+        "category": "tools",
+        "icon": "notes",
+        "emoji": "🗒️",
+        "server_module": None,
+        "default_enabled": True,
+        "default_pinned": True,
+        "name": {"fr": "IsrBox Notes", "en": "IsrBox Notes", "es": "IsrBox Notas"},
+        "desc": {
+            "fr": "Prise de notes & Post-it Bureau (carnets, checklists, couleurs, partage entre utilisateurs, rappels, IA et export Markdown).",
+            "en": "Notes & Desktop Post-it stickies (notebooks, checklists, colors, multi-user sharing, reminders, AI & Markdown export).",
+            "es": "Notas y Post-it de escritorio (cuadernos, listas, colores, uso compartido, recordatorios, IA y exportación Markdown).",
+        },
+    },
+    {
         "id": "contacts",
         "category": "tools",
         "icon": "contacts",

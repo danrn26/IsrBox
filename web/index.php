@@ -657,6 +657,11 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
     <span class="d-lbl" data-i18n="desk_chat">IsrBox Chat</span>
   </div>
 
+  <div class="desktop-icon" data-desk-id="app:notes" onclick="openNotesWindow()">
+    <span class="d-ico" data-app-icon="notes" data-icon-size="lg">🗒️</span>
+    <span class="d-lbl" data-i18n="desk_notes">Notes</span>
+  </div>
+
   <div class="desktop-icon" data-desk-id="app:contacts" onclick="openContactsWindow()">
     <span class="d-ico" data-app-icon="contacts" data-icon-size="lg">📇</span>
     <span class="d-lbl" data-i18n="desk_contacts">Contacts</span>
@@ -785,6 +790,10 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
     <button type="button" class="start-app-tile" data-app-id="chat" data-kw="chat messagerie instantanee discussion salon federation serveur" onclick="toggleStartMenu(false); openChatWindow()">
       <span class="st-ico" data-app-icon="chat" data-icon-size="md">💬</span>
       <span class="st-lbl" data-i18n="desk_chat">IsrBox Chat</span>
+    </button>
+    <button type="button" class="start-app-tile" data-app-id="notes" data-kw="notes post-it postit pense-bete checklist carnets markdown partage rappel" onclick="toggleStartMenu(false); openNotesWindow()">
+      <span class="st-ico" data-app-icon="notes" data-icon-size="md">🗒️</span>
+      <span class="st-lbl" data-i18n="desk_notes">Notes</span>
     </button>
     <button type="button" class="start-app-tile" data-app-id="contacts" data-kw="contacts carnet adresse annuaire telephone carddav vcard" onclick="toggleStartMenu(false); openContactsWindow()">
       <span class="st-ico" data-app-icon="contacts" data-icon-size="md">📇</span>
@@ -1697,6 +1706,7 @@ window.rescheduleTaskbarClock = rescheduleTaskbarClock;
 <script src="/js/calendar-pro.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/mail-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/chat-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
+<script src="/js/notes-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/firefox-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/ai-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/store-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>

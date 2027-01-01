@@ -112,6 +112,7 @@
       archive: () => typeof openArchiveWindow === 'function' && openArchiveWindow(),
       mail: () => typeof openMailWindow === 'function' && openMailWindow(),
       chat: () => typeof openChatWindow === 'function' && openChatWindow(),
+      notes: () => typeof openNotesWindow === 'function' && openNotesWindow(),
       contacts: () => typeof openContactsWindow === 'function' && openContactsWindow(),
       calendar: () => typeof openCalendarWindow === 'function' && openCalendarWindow(),
       firefox: () => typeof openFirefoxWindow === 'function' && openFirefoxWindow(),
