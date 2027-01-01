@@ -339,6 +339,55 @@ if ($act === 'accounts_list') {
     $eid = (string)(int)($_POST['event_id'] ?? 0);
     [$rc, $out] = call_mgr(['--api-mail-event-del', $cur_user, $eid]);
     api_json($rc === 0 ? ['ok' => true] : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'event_move') {
+    $eid = (string)(int)($_POST['event_id'] ?? 0);
+    $ns = mail_clean($_POST['start_dt'] ?? '', 32);
+    $ne = mail_clean($_POST['end_dt'] ?? '', 32);
+    [$rc, $out] = call_mgr(['--api-mail-event-move', $cur_user, $eid, $ns, $ne]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'event_invite') {
+    $accId = (string)(int)($_POST['account_id'] ?? 0);
+    $eid = (string)(int)($_POST['event_id'] ?? 0);
+    [$rc, $out] = call_mgr(['--api-mail-event-invite', $cur_user, $accId, $eid]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'calendar_reminders') {
+    [$rc, $out] = call_mgr(['--api-mail-calendar-reminders', $cur_user]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'tasks_list') {
+    [$rc, $out] = call_mgr(['--api-mail-tasks', $cur_user]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'task_save') {
+    $payload = (string)($_POST['payload'] ?? '{}');
+    [$rc, $out] = call_mgr(['--api-mail-task-save', $cur_user, $payload]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'task_toggle') {
+    $tid = (string)(int)($_POST['task_id'] ?? 0);
+    [$rc, $out] = call_mgr(['--api-mail-task-toggle', $cur_user, $tid]);
+    api_json($rc === 0 ? ['ok' => true] : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'task_delete') {
+    $tid = (string)(int)($_POST['task_id'] ?? 0);
+    [$rc, $out] = call_mgr(['--api-mail-task-del', $cur_user, $tid]);
+    api_json($rc === 0 ? ['ok' => true] : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'caldav_accounts') {
+    [$rc, $out] = call_mgr(['--api-mail-caldav-list', $cur_user]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'caldav_save') {
+    $payload = (string)($_POST['payload'] ?? '{}');
+    [$rc, $out] = call_mgr(['--api-mail-caldav-save', $cur_user, $payload]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'caldav_delete') {
+    $aid = (string)(int)($_POST['account_id'] ?? 0);
+    $delEvs = !empty($_POST['delete_events']) ? '1' : '0';
+    [$rc, $out] = call_mgr(['--api-mail-caldav-del', $cur_user, $aid, $delEvs]);
+    api_json($rc === 0 ? ['ok' => true] : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'caldav_test') {
+    $payload = (string)($_POST['payload'] ?? '{}');
+    [$rc, $out] = call_mgr(['--api-mail-caldav-test', $cur_user, $payload]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'caldav_sync') {
+    $aid = (string)(int)($_POST['account_id'] ?? 0);
+    [$rc, $out] = call_mgr(['--api-mail-caldav-sync', $cur_user, $aid]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
 } elseif ($act === 'send' || $act === 'save_draft' || $act === 'scheduled_save') {
     $accId = (string)(int)($_POST['account_id'] ?? 0);
     $payload = (string)($_POST['payload'] ?? '{}');

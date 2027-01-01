@@ -153,6 +153,21 @@ APP_CATALOG = [
         },
     },
     {
+        "id": "calendar",
+        "category": "tools",
+        "icon": "calendar",
+        "emoji": "📅",
+        "server_module": None,
+        "default_enabled": True,
+        "default_pinned": True,
+        "name": {"fr": "Calendrier", "en": "Calendar", "es": "Calendario"},
+        "desc": {
+            "fr": "Agenda Pro 5 vues (Jour/Semaine/Mois/Année/Agenda) avec récurrence, rappels, tâches, IA, abonnements ICS et synchro CalDAV.",
+            "en": "Pro 5-view calendar (Day/Week/Month/Year/Agenda) with recurrence, reminders, tasks, AI, ICS feeds and 2-way CalDAV sync.",
+            "es": "Calendario Pro con 5 vistas, recurrencia, recordatorios, tareas, IA, suscripciones ICS y sincronización CalDAV.",
+        },
+    },
+    {
         "id": "firefox",
         "category": "tools",
         "icon": "firefox",

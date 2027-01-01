@@ -151,7 +151,7 @@ def api_do_update(conn):
         "pdf_manager.py", "security_manager.py", "mail_helper.py", "epub_helper.py",
         "webdav_manager.py", "webdav_server.py", "office_manager.py", "office_wopi_server.py",
         "quickconnect_manager.py", "archive_manager.py", "photos_manager.py", "network_manager.py",
-        "app_store_manager.py", "ai_manager.py", "contacts_manager.py",
+        "app_store_manager.py", "ai_manager.py", "contacts_manager.py", "calendar_manager.py",
     ):
         fp = os.path.join(BIN_DIR, pyf)
         if os.path.isfile(fp):
@@ -882,15 +882,83 @@ def ensure_schema(conn, force=False):
             CREATE TABLE IF NOT EXISTS mail_events (
                 id INT AUTO_INCREMENT PRIMARY KEY,
                 username VARCHAR(64) NOT NULL,
+                uid VARCHAR(128) NOT NULL DEFAULT '',
                 title VARCHAR(200) NOT NULL,
                 start_dt VARCHAR(32) NOT NULL,
                 end_dt VARCHAR(32) NOT NULL,
                 all_day TINYINT(1) NOT NULL DEFAULT 0,
                 location VARCHAR(255) NOT NULL DEFAULT '',
                 category VARCHAR(32) NOT NULL DEFAULT 'blue',
+                rrule VARCHAR(255) NOT NULL DEFAULT '',
+                reminder_min INT NOT NULL DEFAULT 0,
+                meeting_url VARCHAR(512) NOT NULL DEFAULT '',
+                attendees_json TEXT,
+                status VARCHAR(24) NOT NULL DEFAULT 'confirmed',
+                busy VARCHAR(16) NOT NULL DEFAULT 'busy',
+                is_shared TINYINT(1) NOT NULL DEFAULT 0,
+                caldav_account_id INT NOT NULL DEFAULT 0,
+                caldav_href VARCHAR(512) NOT NULL DEFAULT '',
+                caldav_etag VARCHAR(128) NOT NULL DEFAULT '',
                 description TEXT,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                INDEX idx_me_user_start (username, start_dt)
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                INDEX idx_me_user_start (username, start_dt),
+                INDEX idx_me_uid (username, uid),
+                INDEX idx_me_shared (is_shared)
+            ) ENGINE=InnoDB
+        """)
+        for col, ddl in (
+            ("uid", "ALTER TABLE mail_events ADD COLUMN uid VARCHAR(128) NOT NULL DEFAULT '' AFTER username"),
+            ("rrule", "ALTER TABLE mail_events ADD COLUMN rrule VARCHAR(255) NOT NULL DEFAULT '' AFTER category"),
+            ("reminder_min", "ALTER TABLE mail_events ADD COLUMN reminder_min INT NOT NULL DEFAULT 0 AFTER rrule"),
+            ("meeting_url", "ALTER TABLE mail_events ADD COLUMN meeting_url VARCHAR(512) NOT NULL DEFAULT '' AFTER reminder_min"),
+            ("attendees_json", "ALTER TABLE mail_events ADD COLUMN attendees_json TEXT AFTER meeting_url"),
+            ("status", "ALTER TABLE mail_events ADD COLUMN status VARCHAR(24) NOT NULL DEFAULT 'confirmed' AFTER attendees_json"),
+            ("busy", "ALTER TABLE mail_events ADD COLUMN busy VARCHAR(16) NOT NULL DEFAULT 'busy' AFTER status"),
+            ("is_shared", "ALTER TABLE mail_events ADD COLUMN is_shared TINYINT(1) NOT NULL DEFAULT 0 AFTER busy"),
+            ("caldav_account_id", "ALTER TABLE mail_events ADD COLUMN caldav_account_id INT NOT NULL DEFAULT 0 AFTER is_shared"),
+            ("caldav_href", "ALTER TABLE mail_events ADD COLUMN caldav_href VARCHAR(512) NOT NULL DEFAULT '' AFTER caldav_account_id"),
+            ("caldav_etag", "ALTER TABLE mail_events ADD COLUMN caldav_etag VARCHAR(128) NOT NULL DEFAULT '' AFTER caldav_href"),
+            ("updated_at", "ALTER TABLE mail_events ADD COLUMN updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP"),
+        ):
+            cur.execute(f"SHOW COLUMNS FROM mail_events LIKE '{col}'")
+            if not cur.fetchone():
+                cur.execute(ddl)
+        cur.execute("UPDATE mail_events SET uid = CONCAT('isrbox-ev-', id, '@local') WHERE uid = ''")
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS mail_tasks (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                username VARCHAR(64) NOT NULL,
+                title VARCHAR(220) NOT NULL,
+                due_date VARCHAR(16) NOT NULL DEFAULT '',
+                priority VARCHAR(16) NOT NULL DEFAULT 'normal',
+                category VARCHAR(32) NOT NULL DEFAULT 'blue',
+                completed TINYINT(1) NOT NULL DEFAULT 0,
+                notes TEXT,
+                is_shared TINYINT(1) NOT NULL DEFAULT 0,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                INDEX idx_mt_user (username, completed, due_date)
+            ) ENGINE=InnoDB
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS mail_caldav_accounts (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                username VARCHAR(64) NOT NULL,
+                label VARCHAR(120) NOT NULL,
+                color VARCHAR(16) NOT NULL DEFAULT '#38bdf8',
+                kind VARCHAR(16) NOT NULL DEFAULT 'caldav',
+                server_url VARCHAR(512) NOT NULL,
+                calendar_url VARCHAR(512) NOT NULL DEFAULT '',
+                login_user VARCHAR(255) NOT NULL DEFAULT '',
+                password_enc TEXT NOT NULL,
+                sync_mode VARCHAR(16) NOT NULL DEFAULT 'both',
+                allow_self_signed TINYINT(1) NOT NULL DEFAULT 0,
+                last_sync_at DATETIME NULL,
+                last_status VARCHAR(32) NOT NULL DEFAULT '',
+                last_error TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_caldav_user (username)
             ) ENGINE=InnoDB
         """)
         cur.execute("""
@@ -4772,15 +4840,63 @@ def dispatch_command(argv, conn):
             import contacts_manager as cm
             return json.dumps(cm.contact_qr_svg(conn, argv[2], argv[3]))
         elif cmd == "--api-mail-events":
-            return json.dumps(mh.mail_list_events(
+            import calendar_manager as calm
+            return json.dumps(calm.events_list(
                 conn, argv[2],
                 argv[3] if len(argv) > 3 else "",
                 argv[4] if len(argv) > 4 else "",
             ))
         elif cmd == "--api-mail-event-save":
-            return json.dumps(mh.mail_save_event(conn, argv[2], argv[3]))
+            import calendar_manager as calm
+            return json.dumps(calm.event_save(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-event-move":
+            import calendar_manager as calm
+            return json.dumps(calm.event_move(conn, argv[2], argv[3], argv[4], argv[5] if len(argv) > 5 else ""))
         elif cmd == "--api-mail-event-del":
-            return json.dumps(mh.mail_delete_event(conn, argv[2], argv[3]))
+            import calendar_manager as calm
+            return json.dumps(calm.event_delete(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-event-invite":
+            import calendar_manager as calm
+            return json.dumps(calm.event_send_invite(conn, argv[2], argv[3], argv[4]))
+        elif cmd == "--api-mail-calendar-reminders":
+            import calendar_manager as calm
+            return json.dumps(calm.calendar_reminders_due(conn, argv[2]))
+        elif cmd == "--api-mail-tasks":
+            import calendar_manager as calm
+            return json.dumps(calm.tasks_list(conn, argv[2]))
+        elif cmd == "--api-mail-task-save":
+            import calendar_manager as calm
+            return json.dumps(calm.task_save(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-task-toggle":
+            import calendar_manager as calm
+            return json.dumps(calm.task_toggle(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-task-del":
+            import calendar_manager as calm
+            return json.dumps(calm.task_delete(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-caldav-list":
+            import calendar_manager as calm
+            return json.dumps(calm.caldav_list_accounts(conn, argv[2]))
+        elif cmd == "--api-mail-caldav-save":
+            import calendar_manager as calm
+            return json.dumps(calm.caldav_save_account(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-caldav-del":
+            import calendar_manager as calm
+            return json.dumps(calm.caldav_delete_account(conn, argv[2], argv[3], delete_events=(len(argv) > 4 and str(argv[4]) == "1")))
+        elif cmd == "--api-mail-caldav-test":
+            import calendar_manager as calm
+            return json.dumps(calm.caldav_test_connection(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-caldav-sync":
+            import calendar_manager as calm
+            return json.dumps(calm.caldav_sync_account(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-caldav-srv-list":
+            import calendar_manager as calm
+            return json.dumps(calm.caldav_server_list(conn, argv[2]))
+        elif cmd == "--api-mail-caldav-srv-put":
+            import calendar_manager as calm
+            return json.dumps(calm.caldav_server_put(conn, argv[2], argv[3], argv[4]))
+        elif cmd == "--api-mail-caldav-srv-del":
+            import calendar_manager as calm
+            return json.dumps(calm.caldav_server_delete(conn, argv[2], argv[3]))
         elif cmd in ("--api-mail-send", "--api-mail-draft"):
             return json.dumps(mh.mail_send_or_draft(
                 conn, argv[2], argv[3], argv[4], argv[5],

@@ -100,6 +100,19 @@
       <path d="M15.8 31.8C16.4 27.6 19.3 25.6 23 25.6C26.7 25.6 29.6 27.6 30.2 31.8" fill="#0d9488"/>
     `, '#99f6e4'),
 
+    calendar: () => squircle('#fb7185', '#be123c', `
+      <rect x="11" y="13.5" width="26" height="24" rx="4.5" fill="#ffffff" fill-opacity="0.96"/>
+      <path d="M11 18C11 15.5 13 13.5 15.5 13.5H32.5C35 13.5 37 15.5 37 18V20.5H11V18Z" fill="#e11d48"/>
+      <rect x="16.5" y="10" width="2.8" height="6" rx="1.4" fill="#ffe4e6"/>
+      <rect x="28.7" y="10" width="2.8" height="6" rx="1.4" fill="#ffe4e6"/>
+      <rect x="15" y="23.5" width="4.2" height="4.2" rx="1" fill="#cbd5e1"/>
+      <rect x="21.9" y="23.5" width="4.2" height="4.2" rx="1" fill="#e11d48"/>
+      <rect x="28.8" y="23.5" width="4.2" height="4.2" rx="1" fill="#cbd5e1"/>
+      <rect x="15" y="30" width="4.2" height="4.2" rx="1" fill="#cbd5e1"/>
+      <rect x="21.9" y="30" width="4.2" height="4.2" rx="1" fill="#cbd5e1"/>
+      <rect x="28.8" y="30" width="4.2" height="4.2" rx="1" fill="#38bdf8"/>
+    `, '#fecdd3'),
+
     firefox: () => squircle('#fb923c', '#9333ea', `
       <circle cx="24" cy="24" r="12" fill="#f97316"/>
       <circle cx="24.5" cy="25" r="7.2" fill="#38bdf8"/>

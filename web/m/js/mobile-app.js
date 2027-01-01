@@ -946,7 +946,12 @@
 
   async function loadEvents() {
     const r = await API.apiPost('/api/mail.php', { action: 'events_list' });
-    if (r && r.ok) state.events = r.events || [];
+    if (r && r.ok) {
+      state.events = r.events || [];
+      state.sharedEvents = r.shared_events || [];
+      state.tasks = r.tasks || [];
+      state.calBirthdays = r.birthdays || [];
+    }
     if (state.tab === 'mail') render();
   }
 
@@ -1148,22 +1153,63 @@
     const today = new Date().toISOString().slice(0, 10);
     const stDef = evObj?.start_dt ? String(evObj.start_dt).slice(0, 16) : `${today}T09:00`;
     const enDef = evObj?.end_dt ? String(evObj.end_dt).slice(0, 16) : `${today}T10:00`;
+    const rFreq = (String(evObj?.rrule || '').match(/FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)/i) || [])[1] || '';
+    const quickLinks = evObj && (evObj.meeting_url || evObj.location) ? `
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+        ${evObj.meeting_url ? `<a href="${esc(evObj.meeting_url)}" target="_blank" rel="noopener" class="m-btn primary sm" style="text-decoration:none">🎥 Rejoindre visio</a>` : ''}
+        ${evObj.location ? `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(evObj.location)}" target="_blank" rel="noopener" class="m-btn ghost sm" style="text-decoration:none">🗺️ Carte</a>` : ''}
+      </div>` : '';
     openSheet(`
       <div class="m-sheet-title">📅 ${esc(evObj ? evObj.title : t('event_new'))}</div>
+      ${quickLinks}
       <form id="m-ev-form" class="m-form">
         <label class="m-field"><span>${esc(t('title'))}</span><input type="text" name="title" value="${esc(evObj?.title || '')}" required></label>
         <label class="m-field"><span>${esc(t('start'))}</span><input type="datetime-local" name="start_dt" value="${esc(stDef)}" required></label>
         <label class="m-field"><span>${esc(t('end'))}</span><input type="datetime-local" name="end_dt" value="${esc(enDef)}" required></label>
-        <label class="m-field"><span>${esc(t('location'))}</span><input type="text" name="location" value="${esc(evObj?.location || '')}"></label>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <label class="m-field"><span>Catégorie</span>
+            <select name="category">
+              <option value="blue" ${(evObj?.category || 'blue') === 'blue' ? 'selected' : ''}>🔵 Travail</option>
+              <option value="green" ${evObj?.category === 'green' ? 'selected' : ''}>🟢 Personnel</option>
+              <option value="amber" ${evObj?.category === 'amber' ? 'selected' : ''}>🟡 Rappel</option>
+              <option value="red" ${evObj?.category === 'red' ? 'selected' : ''}>🔴 Urgent</option>
+              <option value="purple" ${evObj?.category === 'purple' ? 'selected' : ''}>🟣 Famille</option>
+            </select>
+          </label>
+          <label class="m-field"><span>🔔 Rappel</span>
+            <select name="reminder_min">
+              <option value="0" ${!evObj?.reminder_min ? 'selected' : ''}>Aucun</option>
+              <option value="15" ${evObj?.reminder_min == 15 ? 'selected' : ''}>15 min</option>
+              <option value="30" ${evObj?.reminder_min == 30 ? 'selected' : ''}>30 min</option>
+              <option value="60" ${evObj?.reminder_min == 60 ? 'selected' : ''}>1 heure</option>
+              <option value="1440" ${evObj?.reminder_min == 1440 ? 'selected' : ''}>1 jour</option>
+            </select>
+          </label>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <label class="m-field"><span>🔁 Récurrence</span>
+            <select name="rrule_freq">
+              <option value="" ${!rFreq ? 'selected' : ''}>Aucune</option>
+              <option value="DAILY" ${rFreq === 'DAILY' ? 'selected' : ''}>Quotidienne</option>
+              <option value="WEEKLY" ${rFreq === 'WEEKLY' ? 'selected' : ''}>Hebdomadaire</option>
+              <option value="MONTHLY" ${rFreq === 'MONTHLY' ? 'selected' : ''}>Mensuelle</option>
+              <option value="YEARLY" ${rFreq === 'YEARLY' ? 'selected' : ''}>Annuelle</option>
+            </select>
+          </label>
+          <label class="m-field"><span>${esc(t('location'))}</span><input type="text" name="location" value="${esc(evObj?.location || '')}"></label>
+        </div>
+        <label class="m-field"><span>🎥 Visio URL</span><input type="url" name="meeting_url" value="${esc(evObj?.meeting_url || '')}" placeholder="https://meet.jit.si/..."></label>
+        <label class="m-field"><span>Notes</span><textarea name="description" rows="2">${esc(evObj?.description || '')}</textarea></label>
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:.86rem"><input type="checkbox" name="is_shared" ${evObj?.is_shared ? 'checked' : ''}> 🤝 Partager avec IsrBox</label>
         <div style="display:flex;gap:8px">
-          ${evObj ? `<button type="button" class="m-btn danger" id="m-ev-del">🗑️</button>` : ''}
+          ${evObj && !evObj.readonly_shared ? `<button type="button" class="m-btn danger" id="m-ev-del">🗑️</button>` : ''}
           <button type="button" class="m-btn ghost full" id="m-ev-cancel">${esc(t('cancel'))}</button>
-          <button type="submit" class="m-btn primary full">${esc(t('save'))}</button>
+          ${!evObj?.readonly_shared ? `<button type="submit" class="m-btn primary full">${esc(t('save'))}</button>` : ''}
         </div>
       </form>
     `);
     document.getElementById('m-ev-cancel').onclick = closeSheet;
-    if (evObj) {
+    if (evObj && !evObj.readonly_shared) {
       document.getElementById('m-ev-del').onclick = async () => {
         if (!confirm(t('confirm_del'))) return;
         const r = await API.apiPost('/api/mail.php', { action: 'event_delete', event_id: evObj.id });
@@ -1172,6 +1218,7 @@
     }
     document.getElementById('m-ev-form').onsubmit = async (ev) => {
       ev.preventDefault();
+      if (evObj?.readonly_shared) return;
       const f = ev.target;
       const r = await API.apiPost('/api/mail.php', {
         action: 'event_save',
@@ -1181,7 +1228,12 @@
           start_dt: f.start_dt.value,
           end_dt: f.end_dt.value,
           location: f.location.value.trim(),
-          category: evObj?.category || 'blue',
+          meeting_url: f.meeting_url.value.trim(),
+          category: f.category.value || 'blue',
+          reminder_min: Number(f.reminder_min.value || 0),
+          rrule: f.rrule_freq.value ? `FREQ=${f.rrule_freq.value}` : '',
+          description: f.description.value.trim(),
+          is_shared: f.is_shared.checked,
         }),
       });
       if (r && r.ok) { closeSheet(); toast(t('saved'), 'ok'); loadEvents(); }
@@ -1328,18 +1380,44 @@
         };
       });
     } else {
-      const rows = state.events.length ? state.events.map((e, i) => `
-        <div class="m-row" data-eidx="${i}">
-          <div class="m-row-ico">📅</div>
+      const catHex = { blue: '#3b82f6', green: '#22c55e', amber: '#f59e0b', red: '#ef4444', purple: '#a855f7' };
+      const allEvs = [...(state.events || []), ...(state.sharedEvents || [])].sort((a, b) => String(a.start_dt || '').localeCompare(String(b.start_dt || '')));
+      const rows = allEvs.length ? allEvs.map((e, i) => `
+        <div class="m-row" data-eidx="${i}" style="border-left:4px solid ${catHex[e.category] || '#3b82f6'}">
+          <div class="m-row-ico">${e.rrule ? '🔁' : '📅'}</div>
           <div class="m-row-info">
-            <div class="m-row-name">${esc(e.title)}</div>
-            <div class="m-row-meta">${esc(String(e.start_dt || '').replace('T', ' ').slice(0, 16))}${e.location ? ' · 📍 ' + esc(e.location) : ''}</div>
+            <div class="m-row-name">${esc(e.title)}${e.readonly_shared ? ' 🤝' : ''}</div>
+            <div class="m-row-meta">${esc(String(e.start_dt || '').replace('T', ' ').slice(0, 16))}${e.location ? ' · 📍 ' + esc(e.location) : ''}${e.reminder_min > 0 ? ' · 🔔' : ''}</div>
           </div>
+          ${e.meeting_url ? `<a class="m-icon-btn" href="${esc(e.meeting_url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="text-decoration:none">🎥</a>` : ''}
         </div>`).join('') : `<div class="m-empty"><div class="m-empty-ico">📅</div>—</div>`;
-      $content.innerHTML = subPills + `<div class="m-list">${rows}</div>`;
+      const openTasks = (state.tasks || []).filter(tk => !tk.completed);
+      const tasksHtml = openTasks.length ? `
+        <div style="font-size:.76rem;font-weight:700;color:var(--m-muted);margin:12px 4px 6px;text-transform:uppercase">☑️ Tâches (${openTasks.length})</div>
+        <div class="m-list">
+          ${openTasks.map(tk => `
+            <div class="m-row" data-tkid="${tk.id}">
+              <input type="checkbox" class="m-tk-cb" data-tkid="${tk.id}">
+              <div class="m-row-info">
+                <div class="m-row-name">${tk.priority === 'high' ? '🔴 ' : ''}${esc(tk.title)}</div>
+                ${tk.due_date ? `<div class="m-row-meta">📅 ${esc(tk.due_date)}</div>` : ''}
+              </div>
+            </div>`).join('')}
+        </div>` : '';
+      $content.innerHTML = `${subPills}<div class="m-list">${rows}</div>${tasksHtml}`;
       bindMailSubPills();
       $content.querySelectorAll('[data-eidx]').forEach((el) => {
-        el.onclick = () => openEventSheet(state.events[Number(el.dataset.eidx)]);
+        el.onclick = (ev) => {
+          if (ev.target.closest('a')) return;
+          openEventSheet(allEvs[Number(el.dataset.eidx)]);
+        };
+      });
+      $content.querySelectorAll('.m-tk-cb').forEach((cb) => {
+        cb.onclick = async (ev) => {
+          ev.stopPropagation();
+          const r = await API.apiPost('/api/mail.php', { action: 'task_toggle', task_id: cb.dataset.tkid });
+          if (r && r.ok) loadEvents();
+        };
       });
     }
   }

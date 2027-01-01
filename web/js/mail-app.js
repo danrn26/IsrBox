@@ -202,8 +202,10 @@
 
   function openMailWindow(initialSection = 'mail') {
     const meta = createOSWindow({
-      title: initialSection === 'contacts' ? mT('Contacts', 'Contacts') : mT('Mail', 'Messagerie'),
-      icon: initialSection === 'contacts' ? '📇' : '📧',
+      title: initialSection === 'contacts'
+        ? mT('Contacts', 'Contacts')
+        : (initialSection === 'calendar' ? mT('Calendar', 'Calendrier') : mT('Mail', 'Messagerie')),
+      icon: initialSection === 'contacts' ? '📇' : (initialSection === 'calendar' ? '📅' : '📧'),
       width: 1260,
       height: 760,
       type: 'mail',
@@ -273,10 +275,17 @@
       selectedContactIds: new Set(),
       activeContactId: null,
       events: [],
+      sharedEvents: [],
+      calBirthdays: [],
+      tasks: [],
+      caldavAccounts: [],
       calYear: now.getFullYear(),
       calMonth: now.getMonth(), // 0-11
-      calView: 'month', // 'month' | 'agenda'
+      calSelectedDate: toIsoDate(now),
+      calView: 'month', // 'day' | 'week' | 'month' | 'year' | 'agenda'
       calCatFilter: 'all',
+      calSearch: '',
+      calLayers: { shared: true, birthdays: true, tasks: true },
       folders: [],
       folder: 'INBOX',
       page: 1,
@@ -615,6 +624,22 @@
       getCtListWidth: () => Math.max(230, Math.min(620, Number(prefs.ctListWidth) || 345))
     };
 
+    const calendarCtx = {
+      state,
+      prefs,
+      sideDynamic,
+      secCalendar,
+      mailApi,
+      openComposeWindow: (opts) => openComposeWindow(opts),
+      reloadEvents: async () => {
+        await loadEvents();
+        if (state.section === 'calendar') {
+          renderLeftSidebar();
+          renderCalendarWorkspace();
+        }
+      }
+    };
+
     async function moveDraggedUidsToFolder(targetFolder, dragInfo) {
       if (!targetFolder || !dragInfo || !dragInfo.uids || !dragInfo.uids.length) return;
       const srcAcc = dragInfo.accountId || state.accountId;
@@ -799,62 +824,9 @@
           window.IsrContactsPro.renderSidebar(contactsCtx);
         }
       } else {
-        const todayIso = toIsoDate(new Date());
-        const upcoming = state.events.filter(ev => String(ev.end_dt || ev.start_dt) >= todayIso).slice(0, 6);
-        sideDynamic.innerHTML = `
-          <div class="ml-folders-list">
-            <div style="font-size:.72rem;font-weight:700;color:var(--win-muted);padding:4px 6px;text-transform:uppercase">${mT('Categories', 'Catégories')}</div>
-            <div class="ml-folder-row ${state.calCatFilter === 'all' ? 'active' : ''}" data-ec="all">
-              <span>📅 ${mT('All calendars', 'Tous les agendas')}</span>
-              <span class="ml-count-pill">${state.events.length}</span>
-            </div>
-            ${Object.entries(EVENT_COLORS).map(([k, cfg]) => `
-              <div class="ml-folder-row ${state.calCatFilter === k ? 'active' : ''}" data-ec="${k}">
-                <span style="display:flex;align-items:center;gap:6px"><span style="width:9px;height:9px;border-radius:50%;background:${cfg.hex};display:inline-block"></span> ${escHtml(cfg.label())}</span>
-                <span class="ml-count-pill">${state.events.filter(e => e.category === k).length}</span>
-              </div>`).join('')}
-            <div style="font-size:.72rem;font-weight:700;color:var(--win-muted);padding:10px 6px 4px;text-transform:uppercase">${mT('Upcoming', 'À venir')}</div>
-            ${upcoming.length
-              ? upcoming.map(ev => `
-                  <div class="ml-up-item" data-eid="${ev.id}" style="border-left:3px solid ${(EVENT_COLORS[ev.category] || EVENT_COLORS.blue).hex}">
-                    <div style="font-weight:600;font-size:.76rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(ev.title)}</div>
-                    <small style="font-size:.69rem;color:var(--win-muted)">${escHtml(String(ev.start_dt).replace('T', ' '))}</small>
-                  </div>`).join('')
-              : `<div style="padding:6px;font-size:.74rem;color:var(--win-muted)">${mT('No upcoming events.', 'Aucun événement à venir.')}</div>`}
-          </div>
-          <div style="padding:6px 8px;border-top:1px solid var(--win-border);display:flex;flex-direction:column;gap:4px">
-            <button type="button" class="btn-win sec ml-ev-imp-btn" style="width:100%;font-size:.73rem">📥 ${mT('Import iCal (.ics)', 'Importer .ics')}</button>
-            <input type="file" class="ml-ev-imp-inp" accept=".ics" style="display:none">
-            <button type="button" class="btn-win sec ml-ev-exp-btn" style="width:100%;font-size:.73rem">📤 ${mT('Export iCal (.ics)', 'Exporter .ics')}</button>
-          </div>`;
-        sideDynamic.querySelectorAll('[data-ec]').forEach(row => row.onclick = () => {
-          state.calCatFilter = row.dataset.ec;
-          renderLeftSidebar();
-          renderCalendarWorkspace();
-        });
-        sideDynamic.querySelectorAll('.ml-up-item').forEach(el => el.onclick = () => {
-          const ev = state.events.find(x => String(x.id) === el.dataset.eid);
-          if (ev) openEventModal(ev);
-        });
-        const impInp = sideDynamic.querySelector('.ml-ev-imp-inp');
-        sideDynamic.querySelector('.ml-ev-imp-btn').onclick = () => impInp.click();
-        impInp.onchange = async (e) => {
-          const f = e.target.files[0]; if (!f) return;
-          const parsed = parseIcsText(await f.text());
-          let okCount = 0;
-          for (const ev of parsed) {
-            const r = await mailApi('event_save', { payload: JSON.stringify(ev) });
-            if (r.ok) okCount++;
-          }
-          impInp.value = '';
-          await loadEvents();
-          renderLeftSidebar();
-          renderCalendarWorkspace();
-          showToast(mT(`Imported ${okCount} event(s)!`, `${okCount} événement(s) importé(s) !`, `¡${okCount} evento(s) importado(s)!`), 'ok');
-        };
-        sideDynamic.querySelector('.ml-ev-exp-btn').onclick = () => {
-          U().downloadBlob(exportEventsIcs(state.events), 'isrbox-calendar.ics', 'text/calendar;charset=utf-8');
-        };
+        if (window.IsrCalendarPro) {
+          window.IsrCalendarPro.renderSidebar(calendarCtx);
+        }
       }
     }
 
@@ -865,211 +837,17 @@
       }
     }
 
-    /* ==================== CALENDAR WORKSPACE (EVOLUTION STYLE) ==================== */
+    /* ==================== CALENDAR WORKSPACE (CALENDRIER PRO SUITE) ==================== */
     function openEventModal(ev = null, defaultDate = '') {
-      const old = document.getElementById('ml-event-modal');
-      if (old) old.remove();
-
-      const dStr = defaultDate || toIsoDate(new Date());
-      const eObj = ev || { id: null, title: '', start_dt: dStr + 'T09:00', end_dt: dStr + 'T10:00', all_day: 0, location: '', category: 'blue', description: '' };
-      const stVal = eObj.all_day ? String(eObj.start_dt).slice(0, 10) : (String(eObj.start_dt).includes('T') ? String(eObj.start_dt).slice(0, 16) : String(eObj.start_dt).slice(0, 10) + 'T09:00');
-      const enVal = eObj.all_day ? String(eObj.end_dt || eObj.start_dt).slice(0, 10) : (String(eObj.end_dt || '').includes('T') ? String(eObj.end_dt).slice(0, 16) : stVal);
-
-      const modal = document.createElement('div');
-      modal.id = 'ml-event-modal';
-      modal.className = 'win-modal-bg open';
-      modal.innerHTML = `
-        <div class="win-modal" style="max-width:540px;width:94vw">
-          <h3>📅 ${eObj.id ? mT('Edit Event', 'Modifier l\'événement') : mT('New Event', 'Nouvel événement')}</h3>
-          <div style="display:flex;flex-direction:column;gap:8px">
-            <label class="ep-fld">${mT('Title', 'Titre')}<input type="text" id="ev-title" value="${escHtml(eObj.title)}" required></label>
-            <label style="display:flex;align-items:center;gap:6px;font-size:.8rem"><input type="checkbox" id="ev-allday" ${eObj.all_day ? 'checked' : ''}> ${mT('All-day event', 'Toute la journée')}</label>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-              <label class="ep-fld">${mT('Start', 'Début')}<input type="${eObj.all_day ? 'date' : 'datetime-local'}" id="ev-start" value="${escHtml(stVal)}"></label>
-              <label class="ep-fld">${mT('End', 'Fin')}<input type="${eObj.all_day ? 'date' : 'datetime-local'}" id="ev-end" value="${escHtml(enVal)}"></label>
-            </div>
-            <div style="display:grid;grid-template-columns:2fr 1fr;gap:8px">
-              <label class="ep-fld">${mT('Location', 'Lieu')}<input type="text" id="ev-loc" value="${escHtml(eObj.location || '')}" placeholder="${mT('Room, Zoom, Address...', 'Salle, Visio, Adresse...')}"></label>
-              <label class="ep-fld">${mT('Category', 'Catégorie')}<select id="ev-cat">${Object.entries(EVENT_COLORS).map(([k, c]) => `<option value="${k}" ${eObj.category === k ? 'selected' : ''}>${escHtml(c.label())}</option>`).join('')}</select></label>
-            </div>
-            <label class="ep-fld">${mT('Description', 'Description')}<textarea id="ev-desc" rows="3">${escHtml(eObj.description || '')}</textarea></label>
-          </div>
-          <div class="act-row" style="justify-content:space-between;margin-top:12px">
-            <div class="win-cmd-group">
-              ${eObj.id ? `<button type="button" class="btn-win danger" id="ev-del">🗑️</button>` : ''}
-              <button type="button" class="btn-win sec" id="ev-invite" title="${mT('Send invitation by email', 'Inviter par mail')}">✉️ ${mT('Invite', 'Inviter')}</button>
-            </div>
-            <div class="win-cmd-group">
-              <button type="button" class="btn-win sec" id="ev-cancel">${mT('Cancel', 'Annuler')}</button>
-              <button type="button" class="btn-win" id="ev-save">💾 ${mT('Save', 'Enregistrer')}</button>
-            </div>
-          </div>
-        </div>`;
-      modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
-      document.body.appendChild(modal);
-
-      const adCb = modal.querySelector('#ev-allday');
-      const stInp = modal.querySelector('#ev-start');
-      const enInp = modal.querySelector('#ev-end');
-      adCb.onchange = () => {
-        if (adCb.checked) {
-          stInp.type = 'date'; enInp.type = 'date';
-          stInp.value = (stInp.value || dStr).slice(0, 10);
-          enInp.value = (enInp.value || stInp.value).slice(0, 10);
-        } else {
-          stInp.type = 'datetime-local'; enInp.type = 'datetime-local';
-          stInp.value = (stInp.value || dStr).slice(0, 10) + 'T09:00';
-          enInp.value = (enInp.value || dStr).slice(0, 10) + 'T10:00';
-        }
-      };
-
-      modal.querySelector('#ev-cancel').onclick = () => modal.remove();
-      modal.querySelector('#ev-invite').onclick = () => {
-        const t = modal.querySelector('#ev-title').value.trim() || mT('Invitation', 'Invitation');
-        const loc = modal.querySelector('#ev-loc').value.trim();
-        const desc = modal.querySelector('#ev-desc').value.trim();
-        const html = `<p><strong>📅 ${escHtml(t)}</strong></p><p>${mT('When:', 'Quand :')} ${escHtml(stInp.value.replace('T', ' '))} → ${escHtml(enInp.value.replace('T', ' '))}${loc ? `<br>${mT('Where:', 'Lieu :')} ${escHtml(loc)}` : ''}</p>${desc ? `<p>${escHtml(desc).replace(/\n/g, '<br>')}</p>` : ''}`;
-        modal.remove();
-        openComposeWindow({ subject: `${mT('Invitation:', 'Invitation :')} ${t}`, bodyHtml: html });
-      };
-      const delBtn = modal.querySelector('#ev-del');
-      if (delBtn) delBtn.onclick = async () => {
-        if (!confirm(mT('Delete this event?', 'Supprimer cet événement ?'))) return;
-        const res = await mailApi('event_delete', { event_id: eObj.id });
-        if (res.ok) { modal.remove(); await loadEvents(); renderLeftSidebar(); renderCalendarWorkspace(); showToast(mT('Event deleted', 'Événement supprimé'), 'ok'); }
-      };
-      modal.querySelector('#ev-save').onclick = async () => {
-        const payload = {
-          id: eObj.id || null,
-          title: modal.querySelector('#ev-title').value.trim(),
-          start_dt: stInp.value,
-          end_dt: enInp.value || stInp.value,
-          all_day: adCb.checked,
-          location: modal.querySelector('#ev-loc').value.trim(),
-          category: modal.querySelector('#ev-cat').value,
-          description: modal.querySelector('#ev-desc').value.trim()
-        };
-        const res = await mailApi('event_save', { payload: JSON.stringify(payload) });
-        if (!res.ok) { showToast(res.error || 'Error', 'err'); return; }
-        modal.remove();
-        await loadEvents();
-        renderLeftSidebar();
-        renderCalendarWorkspace();
-        showToast(mT('Event saved!', 'Événement enregistré !'), 'ok');
-      };
+      if (window.IsrCalendarPro) {
+        window.IsrCalendarPro.openEventModal(calendarCtx, ev, defaultDate);
+      }
     }
 
     function renderCalendarWorkspace() {
-      const locale = (typeof getUILocale === 'function') ? getUILocale() : ((typeof currentLang !== 'undefined' && currentLang === 'en') ? 'en-US' : 'fr-FR');
-      const monthDate = new Date(state.calYear, state.calMonth, 1);
-      const monthTitle = monthDate.toLocaleDateString(locale, { month: 'long', year: 'numeric' });
-      const todayIso = toIsoDate(new Date());
-      const cq = String(state.calSearch || '').trim().toLowerCase();
-      const visEvents = state.events.filter(ev => {
-        if (state.calCatFilter !== 'all' && ev.category !== state.calCatFilter) return false;
-        if (cq && !`${ev.title || ''} ${ev.location || ''} ${ev.description || ''}`.toLowerCase().includes(cq)) return false;
-        return true;
-      });
-
-      const dayNamesMon = locale.startsWith('fr')
-        ? ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim']
-        : locale.startsWith('es')
-          ? ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom']
-          : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-      const dayNamesSun = locale.startsWith('fr')
-        ? ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam']
-        : locale.startsWith('es')
-          ? ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb']
-          : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-      const headers = prefs.weekStart === 0 ? dayNamesSun : dayNamesMon;
-
-      let bodyHtml = '';
-      if (state.calView === 'month') {
-        const firstDow = monthDate.getDay(); // 0=Sun..6=Sat
-        const offset = prefs.weekStart === 0 ? firstDow : ((firstDow + 6) % 7);
-        const startCell = new Date(state.calYear, state.calMonth, 1 - offset);
-        const cells = [];
-        for (let i = 0; i < 42; i++) {
-          const d = new Date(startCell.getFullYear(), startCell.getMonth(), startCell.getDate() + i);
-          const iso = toIsoDate(d);
-          const inMonth = d.getMonth() === state.calMonth;
-          const dayEvs = visEvents.filter(ev => {
-            const s = String(ev.start_dt).slice(0, 10);
-            const e = String(ev.end_dt || ev.start_dt).slice(0, 10);
-            return iso >= s && iso <= e;
-          });
-          cells.push(`
-            <div class="ml-cal-cell ${inMonth ? '' : 'other'} ${iso === todayIso ? 'today' : ''}" data-day="${iso}">
-              <div class="ml-cal-day-num">${d.getDate()}</div>
-              <div class="ml-cal-ev-wrap">
-                ${dayEvs.slice(0, 3).map(ev => {
-                  const col = (EVENT_COLORS[ev.category] || EVENT_COLORS.blue).hex;
-                  const tm = !ev.all_day && String(ev.start_dt).includes('T') ? String(ev.start_dt).slice(11, 16) + ' ' : '';
-                  return `<div class="ml-cal-chip" data-eid="${ev.id}" style="background:${col}" title="${escHtml(ev.title)}">${escHtml(tm + ev.title)}</div>`;
-                }).join('')}
-                ${dayEvs.length > 3 ? `<div style="font-size:.66rem;color:var(--win-muted)">+${dayEvs.length - 3}</div>` : ''}
-              </div>
-            </div>`);
-        }
-        bodyHtml = `
-          <div class="ml-cal-grid-head">${headers.map(h => `<div>${h}</div>`).join('')}</div>
-          <div class="ml-cal-grid">${cells.join('')}</div>`;
-      } else {
-        bodyHtml = `
-          <div style="flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px">
-            ${visEvents.length
-              ? visEvents.map(ev => {
-                  const col = (EVENT_COLORS[ev.category] || EVENT_COLORS.blue).hex;
-                  return `
-                    <div class="ml-agenda-row" data-eid="${ev.id}" style="border-left:4px solid ${col}">
-                      <div>
-                        <div style="font-weight:700;font-size:.9rem">${escHtml(ev.title)}</div>
-                        <div style="font-size:.78rem;color:var(--win-muted)">🕒 ${escHtml(String(ev.start_dt).replace('T', ' '))} → ${escHtml(String(ev.end_dt || ev.start_dt).replace('T', ' '))}${ev.location ? ' · 📍 ' + escHtml(ev.location) : ''}</div>
-                        ${ev.description ? `<div style="font-size:.8rem;margin-top:4px">${escHtml(ev.description)}</div>` : ''}
-                      </div>
-                      <button type="button" class="cmd-btn">✏️</button>
-                    </div>`;
-                }).join('')
-              : `<div class="ml-empty-reader"><div style="font-size:2.2rem">📅</div><div>${mT('No events scheduled.', 'Aucun événement planifié.')}</div></div>`}
-          </div>`;
+      if (window.IsrCalendarPro) {
+        window.IsrCalendarPro.renderWorkspace(calendarCtx);
       }
-
-      secCalendar.innerHTML = `
-        <div style="display:flex;flex-direction:column;flex:1;min-width:0;min-height:0">
-          <div class="ml-cal-bar">
-            <div class="win-cmd-group">
-              <button type="button" class="cmd-btn ml-cal-prev">◀</button>
-              <button type="button" class="cmd-btn ml-cal-today">${mT('Today', 'Aujourd\'hui')}</button>
-              <button type="button" class="cmd-btn ml-cal-next">▶</button>
-              <strong style="margin-left:8px;text-transform:capitalize;font-size:.96rem">${escHtml(monthTitle)}</strong>
-            </div>
-            <div class="win-cmd-group" style="margin-left:auto">
-              <button type="button" class="cmd-btn ml-cal-vm ${state.calView === 'month' ? 'primary' : ''}" data-cv="month">🗓️ ${mT('Month', 'Mois')}</button>
-              <button type="button" class="cmd-btn ml-cal-vm ${state.calView === 'agenda' ? 'primary' : ''}" data-cv="agenda">📋 ${mT('Agenda', 'Agenda')}</button>
-              <button type="button" class="cmd-btn primary ml-cal-add">➕ ${mT('Event', 'Événement')}</button>
-            </div>
-          </div>
-          ${bodyHtml}
-        </div>`;
-
-      secCalendar.querySelector('.ml-cal-prev').onclick = () => { state.calMonth--; if (state.calMonth < 0) { state.calMonth = 11; state.calYear--; } renderCalendarWorkspace(); };
-      secCalendar.querySelector('.ml-cal-next').onclick = () => { state.calMonth++; if (state.calMonth > 11) { state.calMonth = 0; state.calYear++; } renderCalendarWorkspace(); };
-      secCalendar.querySelector('.ml-cal-today').onclick = () => { const n = new Date(); state.calYear = n.getFullYear(); state.calMonth = n.getMonth(); renderCalendarWorkspace(); };
-      secCalendar.querySelectorAll('.ml-cal-vm').forEach(btn => btn.onclick = () => { state.calView = btn.dataset.cv; renderCalendarWorkspace(); });
-      secCalendar.querySelector('.ml-cal-add').onclick = () => openEventModal();
-      secCalendar.querySelectorAll('.ml-cal-cell').forEach(cell => {
-        cell.onclick = (e) => {
-          if (e.target.closest('.ml-cal-chip')) return;
-          openEventModal(null, cell.dataset.day);
-        };
-      });
-      secCalendar.querySelectorAll('[data-eid]').forEach(el => {
-        el.onclick = (e) => {
-          e.stopPropagation();
-          const ev = state.events.find(x => String(x.id) === el.dataset.eid);
-          if (ev) openEventModal(ev);
-        };
-      });
     }
 
     /* ==================== SPECIAL VIEWS (SCHEDULED / SNOOZES), SNOOZE & TAG MODALS ==================== */
@@ -2913,7 +2691,20 @@
     async function loadEvents() {
       try {
         const res = await mailApi('events_list');
-        if (res.ok) { state.events = res.events || []; updateEvoBadges(); }
+        if (res.ok) {
+          state.events = res.events || [];
+          state.sharedEvents = res.shared_events || [];
+          state.calBirthdays = res.birthdays || [];
+          state.tasks = res.tasks || [];
+          state.caldavAccounts = res.caldav_accounts || [];
+          updateEvoBadges();
+          if (state.section === 'calendar') {
+            renderLeftSidebar();
+            renderCalendarWorkspace();
+          }
+        } else if (state.section === 'calendar' && res.error) {
+          showToast(res.error, 'err');
+        }
       } catch (e) {}
     }
 
@@ -3268,4 +3059,5 @@
 
   window.openMailWindow = openMailWindow;
   window.openContactsWindow = () => openMailWindow('contacts');
+  window.openCalendarWindow = () => openMailWindow('calendar');
 })();
