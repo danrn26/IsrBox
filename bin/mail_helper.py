@@ -351,11 +351,15 @@ def mail_list_accounts(conn, username):
     with conn.cursor() as cur:
         cur.execute(
             "SELECT id, label, color, display_name, email_address, aliases, imap_host, imap_port, imap_security, "
-            "smtp_host, smtp_port, smtp_security, login_user, signature, signature_html, alias_signatures, allow_self_signed "
+            "smtp_host, smtp_port, smtp_security, login_user, signature, signature_html, alias_signatures, allow_self_signed, "
+            "cache_enabled, sync_days, sync_interval_min, cache_att_max_mb, last_sync_at, last_sync_status, last_sync_error "
             "FROM mail_accounts WHERE username=%s ORDER BY id ASC",
             (username,),
         )
         rows = cur.fetchall()
+    for r in rows:
+        if hasattr(r.get("last_sync_at"), "strftime"):
+            r["last_sync_at"] = r["last_sync_at"].strftime("%Y-%m-%d %H:%M:%S")
     return {"accounts": rows}
 
 
@@ -425,12 +429,27 @@ def mail_save_account(conn, username, payload_json):
                  alias_signatures, allow_ss),
             )
             new_id = cur.lastrowid
+        try:
+            ensure_mail_queue_timer()
+        except Exception:
+            pass
     return {"id": new_id}
 
 
 def mail_delete_account(conn, username, account_id):
+    acc_id = int(account_id)
+    try:
+        import mail_cache as mc
+        mc.purge_account_cache(conn, username, acc_id)
+        with conn.cursor() as cur:
+            cur.execute("SELECT attachments_json FROM mail_offline_queue WHERE username=%s AND account_id=%s", (username, acc_id))
+            for r in cur.fetchall():
+                mc._unlink_queue_files(r.get("attachments_json"))
+            cur.execute("DELETE FROM mail_offline_queue WHERE username=%s AND account_id=%s", (username, acc_id))
+    except Exception:
+        pass
     with conn.cursor() as cur:
-        cur.execute("DELETE FROM mail_accounts WHERE id=%s AND username=%s", (int(account_id), username))
+        cur.execute("DELETE FROM mail_accounts WHERE id=%s AND username=%s", (acc_id, username))
     return {"ok": True}
 
 
@@ -579,14 +598,31 @@ def _get_imap_delimiter(M):
     return "/"
 
 
-def mail_list_folders(conn, username, account_id):
+def mail_list_folders(conn, username, account_id, force_sync=False):
+    import mail_cache as mc
     acc = _get_account_row(conn, username, account_id, with_password=True)
+    if acc.get("cache_enabled"):
+        if not force_sync:
+            cached = mc.get_cached_folders(conn, username, acc)
+            if cached:
+                return cached
+        # First time or explicit sync: try quick sync then return cached folders
+        sync_res = mc.sync_account(conn, username, acc["id"], full=False, quick=True)
+        acc = _get_account_row(conn, username, account_id, with_password=False)
+        cached = mc.get_cached_folders(conn, username, acc)
+        if cached:
+            if not sync_res.get("ok") and sync_res.get("offline"):
+                cached["offline"] = True
+            return cached
+        if not sync_res.get("ok"):
+            raise RuntimeError(sync_res.get("error") or "Cannot fetch folders.")
     M = _connect_imap(acc)
     try:
         return {
             "folders": _list_folders_on_conn(M),
             "quota": _get_imap_quota(M),
             "delimiter": _get_imap_delimiter(M),
+            "cached": False,
         }
     finally:
         try:
@@ -615,7 +651,20 @@ def mail_create_folder(conn, username, account_id, folder_name, parent_folder=""
             M.subscribe(_quote_imap_box(full_name))
         except Exception:
             pass
-        return {"ok": True, "folders": _list_folders_on_conn(M), "quota": _get_imap_quota(M)}
+        folders = _list_folders_on_conn(M)
+        if acc.get("cache_enabled"):
+            try:
+                with conn.cursor() as cur:
+                    for f in folders:
+                        cur.execute(
+                            """INSERT INTO mail_cache_folders (username, account_id, folder, display_name, role, unseen_count)
+                               VALUES (%s,%s,%s,%s,%s,%s)
+                               ON DUPLICATE KEY UPDATE display_name=VALUES(display_name), role=VALUES(role)""",
+                            (username, int(acc["id"]), f["name"], f["display"], f["role"], int(f.get("unseen") or 0)),
+                        )
+            except Exception:
+                pass
+        return {"ok": True, "folders": folders, "quota": _get_imap_quota(M)}
     finally:
         try:
             M.logout()
@@ -651,6 +700,19 @@ def mail_rename_folder(conn, username, account_id, old_folder, new_folder):
                 "UPDATE mail_snoozes SET folder=%s WHERE username=%s AND account_id=%s AND folder=%s",
                 (enc_new, username, int(account_id), old_clean),
             )
+            if acc.get("cache_enabled"):
+                cur.execute(
+                    "UPDATE mail_cache_folders SET folder=%s, display_name=%s WHERE username=%s AND account_id=%s AND folder=%s",
+                    (enc_new, new_clean, username, int(account_id), old_clean),
+                )
+                cur.execute(
+                    "UPDATE mail_cache_messages SET folder=%s WHERE username=%s AND account_id=%s AND folder=%s",
+                    (enc_new, username, int(account_id), old_clean),
+                )
+                cur.execute(
+                    "UPDATE mail_cache_attachments SET folder=%s WHERE username=%s AND account_id=%s AND folder=%s",
+                    (enc_new, username, int(account_id), old_clean),
+                )
         return {"ok": True, "folders": _list_folders_on_conn(M), "quota": _get_imap_quota(M)}
     finally:
         try:
@@ -660,6 +722,7 @@ def mail_rename_folder(conn, username, account_id, old_folder, new_folder):
 
 
 def mail_delete_folder(conn, username, account_id, folder):
+    import mail_cache as mc
     clean = re.sub(r"[\r\n\x00]", "", str(folder or "")).strip()
     if not clean or clean.lower() == "inbox":
         raise RuntimeError("Cannot delete INBOX.")
@@ -673,11 +736,21 @@ def mail_delete_folder(conn, username, account_id, folder):
         typ, data = M.delete(_quote_imap_box(clean))
         if typ != "OK":
             raise RuntimeError(f"Cannot delete folder: {data}")
+        if acc.get("cache_enabled"):
+            try:
+                mc._delete_cached_folder_messages(conn, username, int(account_id), clean)
+            except Exception:
+                pass
         with conn.cursor() as cur:
             cur.execute(
                 "DELETE FROM mail_msg_tags WHERE username=%s AND account_id=%s AND folder=%s",
                 (username, int(account_id), clean),
             )
+            if acc.get("cache_enabled"):
+                cur.execute(
+                    "DELETE FROM mail_cache_folders WHERE username=%s AND account_id=%s AND folder=%s",
+                    (username, int(account_id), clean),
+                )
         return {"ok": True, "folders": _list_folders_on_conn(M), "quota": _get_imap_quota(M)}
     finally:
         try:
@@ -869,6 +942,7 @@ def _fetch_headers_for_uids(M, slice_uids, acc, folder_name, tags_map, snooze_ma
 
 
 def mail_list_messages(conn, username, account_id, folder="INBOX", page=1, limit=30, query="", filter_mode="all", adv_json=""):
+    import mail_cache as mc
     acc = _get_account_row(conn, username, account_id, with_password=True)
     page = max(1, int(page or 1))
     limit = max(5, min(80, int(limit or 30)))
@@ -882,9 +956,32 @@ def mail_list_messages(conn, username, account_id, folder="INBOX", page=1, limit
     except Exception:
         adv = {}
 
-    tags_map, snooze_map = _load_msg_meta_maps(conn, username, [acc["id"]])
     tag_filter_id = int(adv.get("tag_id") or 0) if str(adv.get("tag_id") or "").isdigit() else 0
     all_folders = bool(adv.get("all_folders"))
+
+    if acc.get("cache_enabled"):
+        # Check if this folder (or account) has ever been synced; if not, do a fast initial sync
+        with conn.cursor() as cur:
+            if all_folders or tag_filter_id > 0:
+                cur.execute(
+                    "SELECT COUNT(*) AS c FROM mail_cache_folders WHERE username=%s AND account_id=%s AND last_sync_at IS NOT NULL",
+                    (username, int(acc["id"])),
+                )
+            else:
+                cur.execute(
+                    "SELECT COUNT(*) AS c FROM mail_cache_folders WHERE username=%s AND account_id=%s AND folder=%s AND last_sync_at IS NOT NULL",
+                    (username, int(acc["id"]), folder),
+                )
+            synced_c = int((cur.fetchone() or {}).get("c") or 0)
+        if synced_c == 0:
+            mc.sync_account(conn, username, acc["id"], full=False, quick=True, target_folder="" if (all_folders or tag_filter_id > 0) else folder)
+            acc = _get_account_row(conn, username, account_id, with_password=False)
+        return mc.query_cached_messages(
+            conn, username, [acc], folder=folder, page=page, limit=limit,
+            query=query, filter_mode=filter_mode, adv=adv, unified=False,
+        )
+
+    tags_map, snooze_map = _load_msg_meta_maps(conn, username, [acc["id"]])
 
     M = _connect_imap(acc)
     try:
@@ -962,6 +1059,7 @@ def mail_list_messages(conn, username, account_id, folder="INBOX", page=1, limit
             "limit": limit,
             "total": total,
             "messages": messages,
+            "cached": False,
         }
     finally:
         try:
@@ -971,6 +1069,7 @@ def mail_list_messages(conn, username, account_id, folder="INBOX", page=1, limit
 
 
 def mail_list_unified(conn, username, page=1, limit=30, query="", filter_mode="all", adv_json=""):
+    import mail_cache as mc
     page = max(1, int(page or 1))
     limit = max(5, min(80, int(limit or 30)))
     try:
@@ -985,12 +1084,37 @@ def mail_list_unified(conn, username, page=1, limit=30, query="", filter_mode="a
     if not accs:
         return {"folder": "INBOX", "page": page, "limit": limit, "total": 0, "messages": [], "errors": []}
 
+    # Fast path: if all accounts have cache_enabled, ensure unsynced ones do a quick sync then serve directly from MariaDB
+    cached_accs = [a for a in accs if a.get("cache_enabled")]
+    live_accs = [a for a in accs if not a.get("cache_enabled")]
+
+    if cached_accs and not live_accs:
+        for a in cached_accs:
+            if not a.get("last_sync_at"):
+                mc.sync_account(conn, username, a["id"], full=False, quick=True, target_folder="INBOX")
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM mail_accounts WHERE username=%s ORDER BY id ASC", (username,))
+            accs = cur.fetchall()
+        return mc.query_cached_messages(
+            conn, username, accs, folder="INBOX", page=page, limit=limit,
+            query=query, filter_mode=filter_mode, adv=adv, unified=True,
+        )
+
     tags_map, snooze_map = _load_msg_meta_maps(conn, username, [a["id"] for a in accs])
     search_str = _build_imap_search_criteria(query, filter_mode, adv)
     per_acc_cap = max(25, limit)
     merged = []
     errors = []
-    for acc in accs:
+    if cached_accs:
+        for a in cached_accs:
+            if not a.get("last_sync_at"):
+                mc.sync_account(conn, username, a["id"], full=False, quick=True, target_folder="INBOX")
+        c_res = mc.query_cached_messages(
+            conn, username, cached_accs, folder="INBOX", page=1, limit=80,
+            query=query, filter_mode=filter_mode, adv=adv, unified=True,
+        )
+        merged.extend(c_res.get("messages") or [])
+    for acc in live_accs:
         M = None
         try:
             acc["password"] = decrypt_secret(acc["password_enc"])
@@ -1185,10 +1309,52 @@ def _extract_message_parts(msg):
 
 
 def mail_read_message(conn, username, account_id, folder, uid):
+    import mail_cache as mc
     if not re.match(r"^\d+$", str(uid or "")):
         raise RuntimeError("Invalid message UID.")
     acc = _get_account_row(conn, username, account_id, with_password=True)
-    M = _connect_imap(acc)
+    partial_row = None
+    if acc.get("cache_enabled"):
+        cached = mc.get_cached_message(conn, username, acc, folder, uid)
+        if cached and not cached.get("_partial"):
+            return cached
+        if cached and cached.get("_partial"):
+            partial_row = cached.get("row")
+
+    try:
+        M = _connect_imap(acc)
+    except Exception as e:
+        if partial_row and mc.is_connectivity_error(e):
+            return {
+                "uid": str(uid),
+                "account_id": int(acc["id"]),
+                "account_label": acc.get("label") or acc.get("email_address") or "",
+                "account_color": acc.get("color") or "#38bdf8",
+                "folder": folder,
+                "subject": partial_row.get("subject") or "(Sans objet)",
+                "from": partial_row.get("sender") or "",
+                "to": partial_row.get("to_addr") or "",
+                "cc": partial_row.get("cc_addr") or "",
+                "reply_to": partial_row.get("reply_to") or "",
+                "message_id": partial_row.get("message_id") or "",
+                "in_reply_to": partial_row.get("in_reply_to") or "",
+                "references": partial_row.get("references_hdr") or "",
+                "date": partial_row.get("date_iso") or "",
+                "starred": bool(partial_row.get("starred")),
+                "seen": bool(partial_row.get("seen")),
+                "body_html": "",
+                "body_text": "[Mode hors-ligne : le corps complet de cet email n'a pas encore été téléchargé dans le cache local. Il sera disponible dès le retour d'Internet.]",
+                "attachments": [],
+                "ics_texts": [],
+                "auth_security": {},
+                "unsubscribe": {},
+                "tags": [],
+                "snooze": None,
+                "cached": True,
+                "offline": True,
+            }
+        raise
+
     try:
         typ, _ = M.select(_quote_imap_box(folder), readonly=False)
         if typ != "OK":
@@ -1199,13 +1365,24 @@ def mail_read_message(conn, username, account_id, folder, uid):
         meta_line = fdata[0][0].decode("utf-8", errors="replace")
         raw_bytes = fdata[0][1]
         m_fl = re.search(r"FLAGS\s+\(([^)]*)\)", meta_line, re.I)
-        fl_low = (m_fl.group(1) if m_fl else "").lower()
+        fl_str = m_fl.group(1) if m_fl else ""
+        fl_low = fl_str.lower()
 
         # Mark as Seen
         try:
             M.uid("STORE", str(uid), "+FLAGS.SILENT", "(\\Seen)")
         except Exception:
             pass
+
+        if acc.get("cache_enabled"):
+            uv = mc._get_uidvalidity_from_imap(M)
+            parsed = mc.cache_upsert_full_message(conn, username, acc, folder, uid, raw_bytes, fl_str, uidvalidity=uv, mark_seen=True)
+            mc._refresh_folder_counts_from_cache(conn, username, acc["id"], folder)
+            tags_map, snooze_map = _load_msg_meta_maps(conn, username, [acc["id"]])
+            key = (int(acc["id"]), str(folder), str(uid))
+            parsed["tags"] = tags_map.get(key, [])
+            parsed["snooze"] = snooze_map.get(key)
+            return parsed
 
         msg = BytesParser(policy=policy.default).parsebytes(raw_bytes)
         body_html, body_text, attachments, ics_texts = _extract_message_parts(msg)
@@ -1252,15 +1429,28 @@ def _find_folder_by_role(M, role_name):
     return ""
 
 
-def mail_message_action(conn, username, account_id, folder, uids_csv, op, target_folder=""):
+def mail_message_action(conn, username, account_id, folder, uids_csv, op, target_folder="", _from_queue=False):
+    import mail_cache as mc
     uids = [u.strip() for u in str(uids_csv or "").split(",") if re.match(r"^\d+$", u.strip())]
     if not uids:
         raise RuntimeError("No valid message UIDs selected.")
     uid_seq = ",".join(uids)
     op = str(op or "").strip().lower()
+    if op not in ("mark_read", "mark_unread", "star", "unstar", "move", "delete"):
+        raise RuntimeError(f"Unsupported mail action: {op}")
+    if op == "move" and not target_folder:
+        raise RuntimeError("Target folder is required.")
+
     acc = _get_account_row(conn, username, account_id, with_password=True)
-    M = _connect_imap(acc)
+    if acc.get("cache_enabled") and not _from_queue:
+        try:
+            mc.apply_local_message_action(conn, username, acc["id"], folder, uids, op, target_folder)
+        except Exception:
+            pass
+
+    M = None
     try:
+        M = _connect_imap(acc)
         typ, _ = M.select(_quote_imap_box(folder), readonly=False)
         if typ != "OK":
             raise RuntimeError(f"Cannot open folder: {folder}")
@@ -1274,8 +1464,6 @@ def mail_message_action(conn, username, account_id, folder, uids_csv, op, target
         elif op == "unstar":
             M.uid("STORE", uid_seq, "-FLAGS.SILENT", "(\\Flagged)")
         elif op == "move":
-            if not target_folder:
-                raise RuntimeError("Target folder is required.")
             ctyp, _ = M.uid("COPY", uid_seq, _quote_imap_box(target_folder))
             if ctyp != "OK":
                 raise RuntimeError(f"Failed to move message(s) to {target_folder}.")
@@ -1294,21 +1482,32 @@ def mail_message_action(conn, username, account_id, folder, uids_csv, op, target
             else:
                 M.uid("STORE", uid_seq, "+FLAGS.SILENT", "(\\Deleted)")
                 M.expunge()
-        else:
-            raise RuntimeError(f"Unsupported mail action: {op}")
         return {"ok": True, "count": len(uids)}
+    except Exception as e:
+        if acc.get("cache_enabled") and not _from_queue and mc.is_connectivity_error(e):
+            qid = mc.enqueue_offline_action(conn, username, acc["id"], op, folder, uid_seq, target_folder)
+            with conn.cursor() as cur:
+                cur.execute("UPDATE mail_accounts SET last_sync_status='offline', last_sync_error=%s WHERE id=%s", (_format_safe_mail_error(e)[:500], int(acc["id"])))
+            return {"ok": True, "count": len(uids), "queued_offline": True, "queue_id": qid}
+        raise
     finally:
-        try:
-            M.logout()
-        except Exception:
-            pass
+        if M:
+            try:
+                M.logout()
+            except Exception:
+                pass
 
 
 def _fetch_attachment_bytes(conn, username, account_id, folder, uid, part_id):
+    import mail_cache as mc
     if not re.match(r"^\d+$", str(uid or "")) or not re.match(r"^\d+$", str(part_id or "")):
         raise RuntimeError("Invalid attachment reference.")
     target_idx = int(part_id)
     acc = _get_account_row(conn, username, account_id, with_password=True)
+    if acc.get("cache_enabled"):
+        hit = mc.get_cached_attachment_bytes(conn, username, acc["id"], folder, uid, target_idx)
+        if hit is not None:
+            return hit
     M = _connect_imap(acc)
     try:
         typ, _ = M.select(_quote_imap_box(folder), readonly=True)
@@ -1328,6 +1527,11 @@ def _fetch_attachment_bytes(conn, username, account_id, folder, uid, part_id):
                 fname = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", os.path.basename(fname)).strip(".") or f"attachment_{part_idx}"
                 ctype = (part.get_content_type() or "application/octet-stream").lower()
                 payload = part.get_payload(decode=True) or b""
+                if acc.get("cache_enabled") and 0 < len(payload) <= max(int(acc.get("cache_att_max_mb") or 10), 25) * 1024 * 1024:
+                    try:
+                        mc.store_cached_attachment_bytes(conn, username, acc["id"], folder, uid, part_idx, fname, ctype, payload)
+                    except Exception:
+                        pass
                 return fname, ctype, payload
         raise RuntimeError("Attachment not found.")
     finally:
@@ -1384,7 +1588,8 @@ def _strip_html(h):
     return s.strip()
 
 
-def mail_send_or_draft(conn, username, account_id, payload_json, staged_files_json, is_draft=False, resolve_share_file_fn=None):
+def mail_send_or_draft(conn, username, account_id, payload_json, staged_files_json, is_draft=False, resolve_share_file_fn=None, _from_queue=False):
+    import mail_cache as mc
     d = json.loads(payload_json or "{}")
     staged_list = json.loads(staged_files_json or "[]")
     acc = _get_account_row(conn, username, account_id, with_password=True)
@@ -1491,8 +1696,9 @@ def mail_send_or_draft(conn, username, account_id, payload_json, staged_files_js
     raw_msg = msg.as_bytes()
     if is_draft:
         new_draft_uid = ""
-        M = _connect_imap(acc)
+        M = None
         try:
+            M = _connect_imap(acc)
             drafts_box = replace_draft_folder or _find_folder_by_role(M, "drafts") or "Drafts"
             atyp, adata = M.append(_quote_imap_box(drafts_box), "(\\Draft \\Seen)", None, raw_msg)
             # Parse APPENDUID if server supports UIDPLUS
@@ -1527,11 +1733,21 @@ def mail_send_or_draft(conn, username, account_id, payload_json, staged_files_js
                                 new_draft_uid = uids[-1].decode("ascii")
                 except Exception:
                     pass
+        except Exception as e:
+            if acc.get("cache_enabled") and not _from_queue and mc.is_connectivity_error(e):
+                persisted = mc.persist_staged_files_for_queue(staged_list)
+                qid = mc.enqueue_offline_action(
+                    conn, username, acc["id"], "draft", replace_draft_folder or "Drafts", "", "",
+                    payload_json=payload_json or "{}", attachments_json=json.dumps(persisted),
+                )
+                return {"ok": True, "draft": True, "queued_offline": True, "queue_id": qid}
+            raise
         finally:
-            try:
-                M.logout()
-            except Exception:
-                pass
+            if M:
+                try:
+                    M.logout()
+                except Exception:
+                    pass
         return {"ok": True, "draft": True, "draft_uid": new_draft_uid, "draft_folder": drafts_box}
 
     # Build recipient list including BCC without leaking BCC header
@@ -1544,14 +1760,34 @@ def mail_send_or_draft(conn, username, account_id, payload_json, staged_files_js
     if not rcpts:
         raise RuntimeError("No valid recipient email address found.")
 
-    S = _connect_smtp(acc)
+    S = None
     try:
+        S = _connect_smtp(acc)
         S.sendmail(acc["email_address"], rcpts, raw_msg)
+    except Exception as e:
+        if acc.get("cache_enabled") and not _from_queue and mc.is_connectivity_error(e):
+            persisted = mc.persist_staged_files_for_queue(staged_list)
+            qid = mc.enqueue_offline_action(
+                conn, username, acc["id"], "send", "", "", "",
+                payload_json=payload_json or "{}", attachments_json=json.dumps(persisted),
+            )
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE mail_accounts SET last_sync_status='offline', last_sync_error=%s WHERE id=%s",
+                    (_format_safe_mail_error(e)[:500], int(acc["id"])),
+                )
+            try:
+                ensure_mail_queue_timer()
+            except Exception:
+                pass
+            return {"ok": True, "sent": False, "queued_offline": True, "queue_id": qid, "recipients": len(rcpts)}
+        raise
     finally:
-        try:
-            S.quit()
-        except Exception:
-            pass
+        if S:
+            try:
+                S.quit()
+            except Exception:
+                pass
 
     # Best-effort copy to IMAP Sent folder & delete superseded draft
     try:
@@ -1565,6 +1801,8 @@ def mail_send_or_draft(conn, username, account_id, payload_json, staged_files_js
                 if M.select(_quote_imap_box(dbox), readonly=False)[0] == "OK":
                     M.uid("STORE", replace_draft_uid, "+FLAGS.SILENT", "(\\Deleted)")
                     M.expunge()
+                if acc.get("cache_enabled"):
+                    mc.apply_local_message_action(conn, username, acc["id"], dbox, [replace_draft_uid], "delete")
         finally:
             M.logout()
     except Exception:
@@ -1739,11 +1977,22 @@ def mail_autoconfig(email_addr):
     return {"found": False, "tried": tried}
 
 
-def mail_folder_action(conn, username, account_id, folder, op):
+def mail_folder_action(conn, username, account_id, folder, op, _from_queue=False):
+    import mail_cache as mc
     op = str(op or "").strip().lower()
+    if op not in ("mark_all_read", "empty_folder"):
+        raise RuntimeError(f"Unsupported folder action: {op}")
+    if op == "empty_folder" and _detect_folder_role(folder, "") not in ("trash", "junk"):
+        raise RuntimeError("Empty folder is only allowed for Trash or Spam/Junk folders.")
     acc = _get_account_row(conn, username, account_id, with_password=True)
-    M = _connect_imap(acc)
+    if acc.get("cache_enabled") and not _from_queue:
+        try:
+            mc.apply_local_folder_action(conn, username, acc["id"], folder, op)
+        except Exception:
+            pass
+    M = None
     try:
+        M = _connect_imap(acc)
         typ, _ = M.select(_quote_imap_box(folder), readonly=False)
         if typ != "OK":
             raise RuntimeError(f"Cannot open folder: {folder}")
@@ -1754,21 +2003,23 @@ def mail_folder_action(conn, username, account_id, folder, op):
                 M.uid("STORE", b",".join(uids).decode("ascii"), "+FLAGS.SILENT", "(\\Seen)")
             return {"ok": True, "count": len(uids)}
         elif op == "empty_folder":
-            role = _detect_folder_role(folder, "")
-            if role not in ("trash", "junk"):
-                raise RuntimeError("Empty folder is only allowed for Trash or Spam/Junk folders.")
             styp, sdata = M.uid("SEARCH", None, "ALL")
             uids = sdata[0].split() if (styp == "OK" and sdata and sdata[0]) else []
             if uids:
                 M.uid("STORE", b",".join(uids).decode("ascii"), "+FLAGS.SILENT", "(\\Deleted)")
                 M.expunge()
             return {"ok": True, "count": len(uids)}
-        raise RuntimeError(f"Unsupported folder action: {op}")
+    except Exception as e:
+        if acc.get("cache_enabled") and not _from_queue and mc.is_connectivity_error(e):
+            qid = mc.enqueue_offline_action(conn, username, acc["id"], op, folder)
+            return {"ok": True, "count": 0, "queued_offline": True, "queue_id": qid}
+        raise
     finally:
-        try:
-            M.logout()
-        except Exception:
-            pass
+        if M:
+            try:
+                M.logout()
+            except Exception:
+                pass
 
 
 def mail_get_raw_eml(conn, username, account_id, folder, uid):
@@ -2361,6 +2612,7 @@ def mail_snooze_dismiss(conn, username, snooze_id):
 
 
 def mail_process_queue(conn, username=None, resolve_share_file_fn=None):
+    import mail_cache as mc
     sent_count = 0
     err_count = 0
     snooze_due = 0
@@ -2385,7 +2637,7 @@ def mail_process_queue(conn, username=None, resolve_share_file_fn=None):
         try:
             mail_send_or_draft(
                 conn, u, acc_id, row["payload_json"], row.get("attachments_json") or "[]",
-                is_draft=False, resolve_share_file_fn=resolve_share_file_fn,
+                is_draft=False, resolve_share_file_fn=resolve_share_file_fn, _from_queue=True,
             )
             with conn.cursor() as cur:
                 cur.execute(
@@ -2434,11 +2686,35 @@ def mail_process_queue(conn, username=None, resolve_share_file_fn=None):
         with conn.cursor() as cur:
             cur.execute("UPDATE mail_snoozes SET status='due' WHERE id=%s", (int(sn["id"]),))
 
-    return {"ok": True, "sent": sent_count, "errors": err_count, "snoozes_due": snooze_due}
+    # Replay pending offline queue items (offline sends, drafts, flag/move/delete actions)
+    off_res = {"processed": 0, "failed": 0}
+    try:
+        off_res = mc.flush_offline_queue(conn, username=username, resolve_share_file_fn=resolve_share_file_fn)
+    except Exception:
+        pass
+
+    # Background incremental IMAP sync for due accounts when called from systemd timer
+    sync_res = {"accounts_synced": 0, "accounts_errors": 0}
+    if username is None:
+        try:
+            sync_res = mc.sync_due_accounts(conn, resolve_share_file_fn=resolve_share_file_fn)
+        except Exception:
+            pass
+
+    return {
+        "ok": True,
+        "sent": sent_count,
+        "errors": err_count,
+        "snoozes_due": snooze_due,
+        "offline_processed": off_res.get("processed", 0),
+        "offline_failed": off_res.get("failed", 0),
+        "accounts_synced": sync_res.get("accounts_synced", 0),
+        "accounts_errors": sync_res.get("accounts_errors", 0),
+    }
 
 
 def ensure_mail_queue_timer():
-    """Best-effort setup of systemd timer running mail_process_queue every minute."""
+    """Best-effort setup of systemd timer running mail_process_queue & IMAP local cache sync every minute."""
     svc_file = "/etc/systemd/system/isrbox-mail-queue.service"
     tmr_file = "/etc/systemd/system/isrbox-mail-queue.timer"
     if not os.path.isdir("/run/systemd/system") or os.geteuid() != 0:
@@ -2448,12 +2724,12 @@ def ensure_mail_queue_timer():
     try:
         with open(svc_file, "w", encoding="utf-8") as f:
             f.write(
-                "[Unit]\nDescription=IsrBox Mail Scheduled Send & Snooze Queue\nAfter=network-online.target mariadb.service\n\n"
+                "[Unit]\nDescription=IsrBox Mail Cache Sync, Offline Queue & Scheduled Send\nAfter=network-online.target mariadb.service\n\n"
                 "[Service]\nType=oneshot\nExecStart=/usr/bin/python3 /opt/samba-manager/bin/samba-manager-db.py --run-mail-queue\n"
             )
         with open(tmr_file, "w", encoding="utf-8") as f:
             f.write(
-                "[Unit]\nDescription=Run IsrBox Mail Queue every minute\n\n"
+                "[Unit]\nDescription=Run IsrBox Mail Queue & Cache Sync every minute\n\n"
                 "[Timer]\nOnBootSec=1min\nOnUnitActiveSec=1min\nUnit=isrbox-mail-queue.service\n\n"
                 "[Install]\nWantedBy=timers.target\n"
             )
@@ -2463,9 +2739,55 @@ def ensure_mail_queue_timer():
         pass
 
 
+# ==================== LOCAL CACHE & OFFLINE QUEUE WRAPPERS ====================
+
+def mail_cache_status(conn, username):
+    import mail_cache as mc
+    return mc.get_cache_status(conn, username)
+
+
+def mail_cache_config(conn, username, payload_json):
+    import mail_cache as mc
+    return mc.save_cache_config(conn, username, payload_json)
+
+
+def mail_cache_sync(conn, username, account_id=0, full=False, resolve_share_file_fn=None):
+    import mail_cache as mc
+    acc_id = int(account_id or 0)
+    full_b = str(full).lower() in ("1", "true", "yes")
+    if acc_id > 0:
+        res = mc.sync_account(conn, username, acc_id, full=full_b, quick=False, resolve_share_file_fn=resolve_share_file_fn)
+        return {"ok": bool(res.get("ok")), "results": [res], "offline": bool(res.get("offline")), "error": res.get("error") or ""}
+    with conn.cursor() as cur:
+        cur.execute("SELECT id FROM mail_accounts WHERE username=%s ORDER BY id ASC", (username,))
+        acc_ids = [int(r["id"]) for r in cur.fetchall()]
+    results = []
+    any_ok = False
+    any_off = False
+    for aid in acc_ids:
+        r = mc.sync_account(conn, username, aid, full=full_b, quick=False, resolve_share_file_fn=resolve_share_file_fn)
+        results.append(r)
+        if r.get("ok"):
+            any_ok = True
+        if r.get("offline"):
+            any_off = True
+    return {"ok": (any_ok or not acc_ids), "results": results, "offline": any_off}
+
+
+def mail_cache_purge(conn, username, account_id=0):
+    import mail_cache as mc
+    return mc.purge_account_cache(conn, username, int(account_id or 0))
+
+
+def mail_offline_queue_op(conn, username, queue_id, op, resolve_share_file_fn=None):
+    import mail_cache as mc
+    return mc.offline_queue_manage(conn, username, queue_id, op, resolve_share_file_fn=resolve_share_file_fn)
+
+
 # ==================== UNREAD SUMMARY & AI DIGEST SOURCE ====================
 
 def mail_unread_summary(conn, username, include_recent=False, resolve_share_file_fn=None):
+    import mail_cache as mc
     try:
         mail_process_queue(conn, username=username, resolve_share_file_fn=resolve_share_file_fn)
     except Exception:
@@ -2486,7 +2808,28 @@ def mail_unread_summary(conn, username, include_recent=False, resolve_share_file
     total_unseen = 0
     per_account = []
     recent_unread = []
+    offline_accounts = 0
     for acc in accs:
+        if acc.get("last_sync_status") == "offline":
+            offline_accounts += 1
+        # Fast path: read directly from local MariaDB cache if enabled & synced
+        if acc.get("cache_enabled") and acc.get("last_sync_at"):
+            try:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT unseen_count FROM mail_cache_folders WHERE username=%s AND account_id=%s AND (role='inbox' OR LOWER(folder)='inbox') LIMIT 1",
+                        (username, int(acc["id"])),
+                    )
+                    frow = cur.fetchone()
+                    unseen = int(frow["unseen_count"]) if frow else 0
+                total_unseen += unseen
+                per_account.append({"id": int(acc["id"]), "label": acc.get("label") or acc.get("email_address"), "unseen": unseen, "offline": (acc.get("last_sync_status") == "offline")})
+                if include_recent and unseen > 0:
+                    c_res = mc.query_cached_messages(conn, username, [acc], folder="INBOX", page=1, limit=10, filter_mode="unread")
+                    recent_unread.extend(c_res.get("messages") or [])
+                continue
+            except Exception:
+                pass
         M = None
         try:
             acc["password"] = decrypt_secret(acc["password_enc"])
@@ -2522,6 +2865,8 @@ def mail_unread_summary(conn, username, include_recent=False, resolve_share_file
         "per_account": per_account,
         "due_snoozes": due_snoozes,
         "recent_unread": recent_unread[:15],
+        "offline_accounts": offline_accounts,
+        "pending_queue": mc.get_pending_queue_count(conn, username),
     }
 
 

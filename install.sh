@@ -607,7 +607,7 @@ UNIT
 
 cat <<UNIT > /etc/systemd/system/isrbox-mail-queue.service
 [Unit]
-Description=IsrBox Mail Scheduled Send & Snooze Queue
+Description=IsrBox Mail Cache Sync, Offline Queue & Scheduled Send
 After=network-online.target mariadb.service
 
 [Service]
@@ -617,7 +617,7 @@ UNIT
 
 cat <<UNIT > /etc/systemd/system/isrbox-mail-queue.timer
 [Unit]
-Description=Run IsrBox Mail Queue every minute
+Description=Run IsrBox Mail Queue & Cache Sync every minute
 
 [Timer]
 OnBootSec=1min

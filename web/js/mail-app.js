@@ -449,6 +449,10 @@
                     <button type="button" class="cmd-btn ml-bulk" data-op="delete" title="${mT('Delete', 'Supprimer')}">🗑️</button>
                   </div>
                 </div>
+                <div class="ml-offline-banner">
+                  <span class="ml-off-txt"></span>
+                  <button type="button" class="cmd-btn ml-off-retry" style="padding:2px 7px;font-size:.72rem">🔄 ${mT('Sync now', 'Synchroniser')}</button>
+                </div>
                 <div class="ml-msg-list"></div>
                 <div class="ml-pager">
                   <button type="button" class="cmd-btn ml-prev-p">◀</button>
@@ -554,17 +558,38 @@
     const evoMailBadge = b.querySelector('.ml-evo-mail-badge');
     const evoCtBadge = b.querySelector('.ml-evo-ct-badge');
     const evoEvBadge = b.querySelector('.ml-evo-ev-badge');
+    const offlineBanner = b.querySelector('.ml-offline-banner');
+    const offlineTxt = b.querySelector('.ml-off-txt');
+    const offlineRetryBtn = b.querySelector('.ml-off-retry');
+
+    function updateOfflineBanner(isOffline, pendingQueue = 0) {
+      state.isOffline = !!isOffline;
+      state.pendingQueue = parseInt(pendingQueue, 10) || 0;
+      if (state.isOffline || state.pendingQueue > 0) {
+        const parts = [];
+        if (state.isOffline) parts.push(`📡 ${mT('Offline mode (local database)', 'Mode hors-ligne (base locale)')}`);
+        if (state.pendingQueue > 0) parts.push(`📤 ${state.pendingQueue} ${mT('queued', 'en attente')}`);
+        offlineTxt.textContent = parts.join(' • ');
+        offlineBanner.classList.add('show');
+      } else {
+        offlineBanner.classList.remove('show');
+      }
+    }
 
     function setSyncState(mode, errMsg = '') {
       state.busy = (mode === 'syncing');
       [topLed, sideLed].forEach(led => {
-        led.classList.remove('ok', 'syncing', 'err');
-        led.classList.add(mode === 'syncing' ? 'syncing' : (mode === 'err' ? 'err' : 'ok'));
+        led.classList.remove('ok', 'syncing', 'err', 'offline');
+        led.classList.add(mode === 'syncing' ? 'syncing' : (mode === 'err' ? 'err' : (mode === 'offline' ? 'offline' : 'ok')));
       });
       if (mode === 'syncing') {
         const msg = mT('Syncing...', 'Synchro...');
         sideSyncTxt.textContent = msg;
         topLedBox.title = msg;
+      } else if (mode === 'offline') {
+        const msg = mT('Offline (Local DB)', 'Hors-ligne (Base locale)');
+        sideSyncTxt.textContent = msg;
+        topLedBox.title = errMsg || msg;
       } else if (mode === 'err') {
         sideSyncTxt.textContent = mT('Error', 'Erreur');
         topLedBox.title = errMsg || mT('Sync error', 'Erreur synchro');
@@ -1335,8 +1360,8 @@
           <div style="font-size:.76rem;font-weight:600;color:var(--win-muted)">📎 ${mT('Attachments', 'Pièces jointes')} (${m.attachments.length}) <small style="font-weight:400">(${mT('click to preview', 'cliquer pour prévisualiser')})</small></div>
           <div class="ml-att-chips">
             ${m.attachments.map(a => `
-              <div class="ml-att-chip clickable ml-att-prev" data-pid="${escHtml(a.part_id)}" title="${mT('Click to preview', 'Cliquer pour prévisualiser')}">
-                <span>${typeof getFileIcon === 'function' ? getFileIcon(a.filename, false) : '📄'} ${escHtml(a.filename)} <small>(${typeof formatBytes === 'function' ? formatBytes(a.size) : (a.size + ' B')})</small></span>
+              <div class="ml-att-chip clickable ml-att-prev" data-pid="${escHtml(a.part_id)}" title="${a.cached ? mT('Available offline • Click to preview', 'Disponible hors-ligne • Cliquer pour prévisualiser') : mT('Click to preview', 'Cliquer pour prévisualiser')}">
+                <span>${typeof getFileIcon === 'function' ? getFileIcon(a.filename, false) : '📄'} ${escHtml(a.filename)} <small>(${typeof formatBytes === 'function' ? formatBytes(a.size) : (a.size + ' B')})</small>${a.cached ? `<span class="ml-att-cached-dot" title="${mT('Cached locally (available offline)', 'En cache local (disponible hors-ligne)')}">●</span>` : ''}</span>
                 <a class="cmd-btn" href="/api/mail.php?download_att=1&account_id=${encodeURIComponent(mAccId)}&folder=${encodeURIComponent(m.folder)}&uid=${encodeURIComponent(m.uid)}&part_id=${encodeURIComponent(a.part_id)}" title="${mT('Download', 'Télécharger')}" onclick="event.stopPropagation()">⬇️</a>
                 <button type="button" class="cmd-btn ml-att-save" data-pid="${escHtml(a.part_id)}" data-fn="${escHtml(a.filename)}" title="${mT('Save to IsrBox share', 'Enregistrer sur IsrBox')}">💾</button>
               </div>`).join('')}
@@ -2220,7 +2245,16 @@
               onCommit: async () => {
                 setSyncState('syncing');
                 const res = await transmitMail('send', payload, snapPc);
-                if (res.ok) { showToast(mT('Message sent!', 'Message envoyé !'), 'ok'); loadFolders(true); }
+                if (res.ok) {
+                  if (res.queued_offline) {
+                    showToast(mT('Offline: message queued and will send automatically when back online.', 'Hors-ligne : message mis en file d\'attente, envoi automatique dès le retour d\'Internet.'), 'ok');
+                    updateOfflineBanner(true, (state.pendingQueue || 0) + 1);
+                    setSyncState('offline');
+                  } else {
+                    showToast(mT('Message sent!', 'Message envoyé !'), 'ok');
+                    loadFolders(true);
+                  }
+                }
               },
               onUndo: () => {
                 showToast(mT('Send cancelled — draft restored', 'Envoi annulé — message rouvert'), 'ok');
@@ -2244,8 +2278,19 @@
           const res = await transmitMail(isDraft ? 'save_draft' : 'send', payload, pcFiles);
           if (!res.ok) return;
           closeCompose();
-          showToast(isDraft ? mT('Draft saved!', 'Brouillon enregistré !') : mT('Message sent!', 'Message envoyé !'), 'ok');
-          loadFolders(true);
+          if (res.queued_offline) {
+            showToast(
+              isDraft
+                ? mT('Offline: draft queued locally, will sync when back online.', 'Hors-ligne : brouillon en file d\'attente, synchronisé dès le retour d\'Internet.')
+                : mT('Offline: message queued locally, will send automatically when back online.', 'Hors-ligne : message mis en file d\'attente, envoi automatique dès le retour d\'Internet.'),
+              'ok'
+            );
+            updateOfflineBanner(true, (state.pendingQueue || 0) + 1);
+            setSyncState('offline');
+          } else {
+            showToast(isDraft ? mT('Draft saved!', 'Brouillon enregistré !') : mT('Message sent!', 'Message envoyé !'), 'ok');
+            loadFolders(true);
+          }
         } catch (err) {
           setSyncState('err', 'Network error');
           showToast(mT('Network error', 'Erreur réseau'), 'err');
@@ -2825,9 +2870,16 @@
               <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="cfg-dnot" ${prefs.desktopNotif ? 'checked' : ''}> 🖥️ ${mT('Browser desktop notifications', 'Notifications bureau du navigateur')}</label>
               <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="cfg-rimg" ${prefs.allowRemoteByDefault ? 'checked' : ''}> 🖼️ ${mT('Automatically load remote images (less private)', 'Charger automatiquement les images distantes (moins confidentiel)')}</label>
             </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:16px">
               <button type="button" class="btn-win" id="cfg-gen-save">💾 ${mT('Save Mail Settings', 'Enregistrer les paramètres Messagerie')}</button>
               <button type="button" class="btn-win sec" id="cfg-reset-panes">↔️ ${mT('Reset column widths', 'Réinitialiser la largeur des colonnes')}</button>
+            </div>
+            <div style="border-top:1px solid var(--win-border);padding-top:12px" id="cfg-cache-section">
+              <div style="font-weight:700;font-size:.86rem;margin-bottom:6px">🗄️ ${mT('Local Database Cache & Offline Mode (MariaDB)', 'Base de données locale & Mode Hors-ligne (MariaDB)')}</div>
+              <div style="font-size:.76rem;color:var(--win-muted);margin-bottom:10px">
+                ${mT('Stores emails and attachments locally on IsrBox for instant loading, fast local search, and full LAN offline usage (outgoing mail & actions are queued automatically).', 'Stocke vos emails et pièces jointes dans la base MariaDB de l\'IsrBox pour un affichage instantané, une recherche ultra-rapide et un fonctionnement hors-ligne (les envois et actions sont mis en file d\'attente).')}
+              </div>
+              <div id="cfg-cache-body" style="font-size:.8rem;color:var(--win-muted)">⏳ ${mT('Loading cache status...', 'Chargement de l\'état du cache...')}</div>
             </div>`;
           cfgBody.querySelector('#cfg-gen-save').onclick = () => {
             prefs.refreshSec = parseInt(cfgBody.querySelector('#cfg-ref').value, 10) || 0;
@@ -2860,6 +2912,177 @@
             if (state.section === 'contacts') renderContactsWorkspace(false);
             showToast(mT('Column widths reset!', 'Largeur des colonnes réinitialisée !'), 'ok');
           };
+
+          const cacheBody = cfgBody.querySelector('#cfg-cache-body');
+          let selCacheAcc = 0;
+          const fmtSz = (n) => typeof formatBytes === 'function' ? formatBytes(n || 0) : `${Math.round((n || 0) / 1024)} Ko`;
+          async function loadCachePanel() {
+            const st = await mailApi('cache_status');
+            if (!st.ok) {
+              cacheBody.innerHTML = `<div style="color:#ef4444">${escHtml(st.error || 'Error')}</div>`;
+              return;
+            }
+            const accs = st.accounts || [];
+            if (!accs.length) {
+              cacheBody.innerHTML = `<div>${mT('Add a mail account first to configure local database caching.', 'Ajoutez d\'abord un compte mail pour configurer le cache local.')}</div>`;
+              return;
+            }
+            const refAcc = selCacheAcc > 0 ? (accs.find(a => a.id === selCacheAcc) || accs[0]) : accs[0];
+            const tot = st.totals || {};
+            const qItems = st.queue || [];
+            cacheBody.innerHTML = `
+              <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px">
+                <div style="padding:8px;border:1px solid var(--win-border);border-radius:8px;background:var(--win-bg)">
+                  <div style="font-size:.7rem;color:var(--win-muted)">${mT('Cached emails', 'Emails en base')}</div>
+                  <div style="font-weight:700;font-size:.95rem;color:var(--win-text)">${tot.messages || 0} <small style="font-weight:400;font-size:.72rem">(${tot.bodies || 0} ${mT('full', 'complets')})</small></div>
+                </div>
+                <div style="padding:8px;border:1px solid var(--win-border);border-radius:8px;background:var(--win-bg)">
+                  <div style="font-size:.7rem;color:var(--win-muted)">${mT('DB size', 'Taille BDD')}</div>
+                  <div style="font-weight:700;font-size:.95rem;color:var(--win-text)">${fmtSz(tot.db_bytes)}</div>
+                </div>
+                <div style="padding:8px;border:1px solid var(--win-border);border-radius:8px;background:var(--win-bg)">
+                  <div style="font-size:.7rem;color:var(--win-muted)">${mT('Cached attachments', 'PJ en cache')}</div>
+                  <div style="font-weight:700;font-size:.95rem;color:var(--win-text)">${tot.attachments || 0} <small style="font-weight:400;font-size:.72rem">(${fmtSz(tot.att_bytes)})</small></div>
+                </div>
+                <div style="padding:8px;border:1px solid var(--win-border);border-radius:8px;background:var(--win-bg)">
+                  <div style="font-size:.7rem;color:var(--win-muted)">${mT('Offline queue', 'File hors-ligne')}</div>
+                  <div style="font-weight:700;font-size:.95rem;color:${(st.pending_queue || 0) > 0 ? '#f59e0b' : 'var(--win-text)'}">${st.pending_queue || 0}</div>
+                </div>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
+                <label class="ep-fld">
+                  ${mT('Target account', 'Compte ciblé')}
+                  <select id="mc-cache-acc">
+                    <option value="0" ${selCacheAcc === 0 ? 'selected' : ''}>🌐 ${mT('All accounts', 'Tous les comptes')}</option>
+                    ${accs.map(a => `<option value="${a.id}" ${selCacheAcc === a.id ? 'selected' : ''}>${escHtml(a.label)} (${a.messages} msgs${a.last_sync_status === 'offline' ? ' · 📡 Hors-ligne' : ''})</option>`).join('')}
+                  </select>
+                </label>
+                <label class="ep-fld">
+                  ${mT('Sync history depth', 'Profondeur de synchronisation')}
+                  <select id="mc-cache-days">
+                    <option value="30" ${refAcc.sync_days === 30 ? 'selected' : ''}>30 ${mT('days', 'jours')}</option>
+                    <option value="90" ${refAcc.sync_days === 90 ? 'selected' : ''}>90 ${mT('days (recommended)', 'jours (recommandé)')}</option>
+                    <option value="180" ${refAcc.sync_days === 180 ? 'selected' : ''}>6 ${mT('months', 'mois')}</option>
+                    <option value="365" ${refAcc.sync_days === 365 ? 'selected' : ''}>1 ${mT('year', 'an')}</option>
+                    <option value="0" ${refAcc.sync_days === 0 ? 'selected' : ''}>${mT('All emails (full archive)', 'Tous les emails (archive complète)')}</option>
+                  </select>
+                </label>
+                <label class="ep-fld">
+                  ${mT('Background IMAP sync', 'Synchro IMAP en arrière-plan')}
+                  <select id="mc-cache-int">
+                    <option value="0" ${refAcc.sync_interval_min === 0 ? 'selected' : ''}>${mT('Manual only', 'Manuelle uniquement')}</option>
+                    <option value="1" ${refAcc.sync_interval_min === 1 ? 'selected' : ''}>1 min</option>
+                    <option value="2" ${refAcc.sync_interval_min === 2 ? 'selected' : ''}>2 min</option>
+                    <option value="5" ${refAcc.sync_interval_min === 5 ? 'selected' : ''}>5 min (${mT('recommended', 'recommandé')})</option>
+                    <option value="15" ${refAcc.sync_interval_min === 15 ? 'selected' : ''}>15 min</option>
+                    <option value="30" ${refAcc.sync_interval_min === 30 ? 'selected' : ''}>30 min</option>
+                    <option value="60" ${refAcc.sync_interval_min === 60 ? 'selected' : ''}>1 ${mT('hour', 'heure')}</option>
+                  </select>
+                </label>
+                <label class="ep-fld">
+                  ${mT('Auto-cache attachments (max size)', 'Mise en cache auto des pièces jointes')}
+                  <select id="mc-cache-att">
+                    <option value="0" ${refAcc.cache_att_max_mb === 0 ? 'selected' : ''}>${mT('On demand only', 'À la demande uniquement')}</option>
+                    <option value="2" ${refAcc.cache_att_max_mb === 2 ? 'selected' : ''}>≤ 2 Mo</option>
+                    <option value="5" ${refAcc.cache_att_max_mb === 5 ? 'selected' : ''}>≤ 5 Mo</option>
+                    <option value="10" ${refAcc.cache_att_max_mb === 10 ? 'selected' : ''}>≤ 10 Mo (${mT('default', 'défaut')})</option>
+                    <option value="25" ${refAcc.cache_att_max_mb === 25 ? 'selected' : ''}>≤ 25 Mo</option>
+                  </select>
+                </label>
+              </div>
+              <label style="display:flex;align-items:center;gap:8px;margin-bottom:10px;font-size:.82rem;color:var(--win-text)">
+                <input type="checkbox" id="mc-cache-en" ${refAcc.cache_enabled ? 'checked' : ''}>
+                🗄️ ${mT('Enable local MariaDB mail cache & offline mode', 'Activer la base locale MariaDB & le mode hors-ligne')}
+              </label>
+              <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+                <button type="button" class="btn-win" id="mc-cache-save">💾 ${mT('Save Cache Settings', 'Enregistrer le cache')}</button>
+                <button type="button" class="btn-win sec" id="mc-cache-sync">🔄 ${mT('Sync Now', 'Synchroniser maintenant')}</button>
+                <button type="button" class="btn-win sec" id="mc-cache-resync">🔁 ${mT('Full Resync', 'Resynchro complète')}</button>
+                <button type="button" class="btn-win sec" id="mc-cache-purge" style="color:#ef4444">🧹 ${mT('Clear Cache', 'Vider le cache')}</button>
+              </div>
+              <div style="font-size:.74rem;color:var(--win-muted);margin-bottom:8px">
+                ${accs.map(a => {
+                  const dot = a.last_sync_status === 'ok' ? '🟢' : (a.last_sync_status === 'offline' ? '🟠' : (a.last_sync_status === 'error' ? '🔴' : '⚪'));
+                  return `<div>${dot} <strong>${escHtml(a.label)}</strong> : ${a.folders} ${mT('folders', 'dossiers')} · ${a.messages} msgs (${a.bodies} ${mT('bodies', 'corps')}) · ${a.attachments} PJ (${fmtSz(a.att_bytes)}) · ${a.last_sync_at ? mT('Last sync', 'Dernière synchro') + ' ' + escHtml(a.last_sync_at) : mT('Never synced', 'Jamais synchronisé')}${a.last_sync_error ? ` — <span style="color:#ef4444">${escHtml(a.last_sync_error)}</span>` : ''}</div>`;
+                }).join('')}
+              </div>
+              ${qItems.length ? `
+                <div style="margin-top:8px;border:1px solid var(--win-border);border-radius:8px;padding:8px;background:var(--win-bg)">
+                  <div style="font-weight:600;font-size:.78rem;margin-bottom:6px;color:var(--win-text)">📤 ${mT('Offline Queue (pending actions & emails)', 'File d\'attente hors-ligne (actions & envois)')} (${qItems.length})</div>
+                  ${qItems.map(q => `
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0;border-top:1px solid var(--win-border);font-size:.75rem">
+                      <div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+                        <span style="font-weight:600">[${escHtml(q.action_type)}]</span> ${escHtml(q.summary)}
+                        <small style="color:${q.status === 'error' ? '#ef4444' : '#f59e0b'}">(${escHtml(q.status)}${q.last_error ? ': ' + escHtml(q.last_error) : ''})</small>
+                      </div>
+                      <div style="display:flex;gap:4px;flex-shrink:0">
+                        <button type="button" class="cmd-btn mc-q-op" data-id="${q.id}" data-op="retry" title="${mT('Retry now', 'Réessayer')}">🔁</button>
+                        <button type="button" class="cmd-btn mc-q-op" data-id="${q.id}" data-op="delete" title="${mT('Delete', 'Supprimer')}">🗑️</button>
+                      </div>
+                    </div>`).join('')}
+                </div>` : ''}
+            `;
+            cacheBody.querySelector('#mc-cache-acc').onchange = (e) => {
+              selCacheAcc = parseInt(e.target.value, 10) || 0;
+              loadCachePanel();
+            };
+            cacheBody.querySelector('#mc-cache-save').onclick = async () => {
+              const payload = {
+                account_id: selCacheAcc,
+                cache_enabled: cacheBody.querySelector('#mc-cache-en').checked,
+                sync_days: parseInt(cacheBody.querySelector('#mc-cache-days').value, 10),
+                sync_interval_min: parseInt(cacheBody.querySelector('#mc-cache-int').value, 10),
+                cache_att_max_mb: parseInt(cacheBody.querySelector('#mc-cache-att').value, 10),
+              };
+              const res = await mailApi('cache_config', { payload: JSON.stringify(payload) });
+              if (res.ok) {
+                showToast(mT('Local cache settings saved!', 'Paramètres de base locale enregistrés !'), 'ok');
+                loadCachePanel();
+              } else showToast(res.error || 'Error', 'err');
+            };
+            const doCacheSync = async (full) => {
+              const btn = cacheBody.querySelector(full ? '#mc-cache-resync' : '#mc-cache-sync');
+              btn.disabled = true;
+              setSyncState('syncing');
+              try {
+                const res = await mailApi('cache_sync', { account_id: selCacheAcc, full: full ? '1' : '0' });
+                if (res.offline) {
+                  showToast(mT('IMAP unreachable — staying in offline mode.', 'Serveur IMAP inaccessible — maintien du mode hors-ligne.'), 'err');
+                  setSyncState('offline');
+                } else if (res.ok) {
+                  showToast(mT('Mail database synchronized!', 'Base de mails synchronisée !'), 'ok');
+                  await loadFolders(true);
+                  await loadMessages(true);
+                } else {
+                  showToast(res.error || 'Sync error', 'err');
+                  setSyncState('err', res.error);
+                }
+                loadCachePanel();
+              } finally {
+                btn.disabled = false;
+              }
+            };
+            cacheBody.querySelector('#mc-cache-sync').onclick = () => doCacheSync(false);
+            cacheBody.querySelector('#mc-cache-resync').onclick = () => doCacheSync(true);
+            cacheBody.querySelector('#mc-cache-purge').onclick = async () => {
+              if (!confirm(mT('Clear local cached emails and attachments? (Your emails remain untouched on the IMAP server.)', 'Vider le cache local (emails et pièces jointes en base) ? Vos emails restent intacts sur le serveur IMAP.'))) return;
+              const res = await mailApi('cache_purge', { account_id: selCacheAcc });
+              if (res.ok) {
+                showToast(mT('Local mail cache cleared!', 'Cache local vidé !'), 'ok');
+                loadCachePanel();
+              } else showToast(res.error || 'Error', 'err');
+            };
+            cacheBody.querySelectorAll('.mc-q-op').forEach(btn => {
+              btn.onclick = async () => {
+                const res = await mailApi('offline_queue_op', { queue_id: btn.dataset.id, op: btn.dataset.op });
+                if (res.ok) {
+                  showToast(btn.dataset.op === 'retry' ? mT('Queue item retried', 'Action relancée') : mT('Queue item removed', 'Élément supprimé'), 'ok');
+                  loadCachePanel();
+                } else showToast(res.error || 'Error', 'err');
+              };
+            });
+          }
+          loadCachePanel();
         } else if (activeTab === 'contacts_cfg') {
           cfgBody.innerHTML = `
             <div style="font-weight:700;font-size:.86rem;margin-bottom:8px">📇 ${mT('Contacts Preferences', 'Préférences des Contacts')}</div>
@@ -3201,7 +3424,8 @@
         state.lastInboxUnseen = curUnseen;
         if (state.section === 'mail') renderLeftSidebar();
         updateEvoBadges();
-        setSyncState('ok');
+        updateOfflineBanner(res.offline, res.pending_queue || 0);
+        setSyncState(res.offline ? 'offline' : 'ok');
       } catch (e) {
         setSyncState('err', 'Network error');
       }
@@ -3230,7 +3454,8 @@
         state.total = res.total || 0;
         if (!silent) state.selectedUids.clear();
         renderMessages();
-        setSyncState('ok');
+        updateOfflineBanner(res.offline, res.pending_queue || 0);
+        setSyncState(res.offline ? 'offline' : 'ok');
       } catch (e) {
         setSyncState('err', 'Network error');
       }
@@ -3262,11 +3487,28 @@
         }
         renderMessages();
         renderReader();
-        setSyncState('ok');
+        setSyncState(res.offline ? 'offline' : 'ok');
       } catch (e) {
         setSyncState('err', 'Network error');
       }
     }
+
+    async function syncMailNow(silent = false) {
+      if (!state.accountId && !state.unifiedMode) return;
+      setSyncState('syncing');
+      try {
+        const syncRes = await mailApi('cache_sync', { account_id: state.unifiedMode ? 0 : state.accountId, full: '0' });
+        if (syncRes.offline) {
+          if (!silent) showToast(mT('Offline mode — showing local database.', 'Mode hors-ligne — affichage depuis la base locale.'), 'ok');
+        } else if (!syncRes.ok && syncRes.error && !silent) {
+          showToast(syncRes.error, 'err');
+        }
+      } catch (_) {}
+      await loadMetaCollections();
+      await loadFolders(silent);
+      await loadMessages(silent);
+    }
+    offlineRetryBtn.onclick = () => syncMailNow(false);
 
     let autoRefreshTimer = null;
     function scheduleAutoRefresh() {
@@ -3297,7 +3539,7 @@
     b.querySelector('.ml-refresh').onclick = async () => {
       if (state.section === 'contacts') { await loadContacts(); renderLeftSidebar(); renderContactsWorkspace(); }
       else if (state.section === 'calendar') { await loadEvents(); renderLeftSidebar(); renderCalendarWorkspace(); }
-      else { await loadMetaCollections(); await loadFolders(false); await loadMessages(false); }
+      else { await syncMailNow(false); }
     };
     b.querySelector('.ml-thread-toggle').onclick = (e) => {
       prefs.threadView = !prefs.threadView;

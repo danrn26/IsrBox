@@ -388,6 +388,27 @@ if ($act === 'accounts_list') {
     $aid = (string)(int)($_POST['account_id'] ?? 0);
     [$rc, $out] = call_mgr(['--api-mail-caldav-sync', $cur_user, $aid]);
     api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'cache_status') {
+    [$rc, $out] = call_mgr(['--api-mail-cache-status', $cur_user]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'cache_config') {
+    $payload = (string)($_POST['payload'] ?? '{}');
+    [$rc, $out] = call_mgr(['--api-mail-cache-config', $cur_user, $payload]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'cache_sync') {
+    $aid = (string)(int)($_POST['account_id'] ?? 0);
+    $full = !empty($_POST['full']) ? '1' : '0';
+    [$rc, $out] = call_mgr(['--api-mail-cache-sync', $cur_user, $aid, $full]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'cache_purge') {
+    $aid = (string)(int)($_POST['account_id'] ?? 0);
+    [$rc, $out] = call_mgr(['--api-mail-cache-purge', $cur_user, $aid]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
+} elseif ($act === 'offline_queue_op') {
+    $qid = (string)(int)($_POST['queue_id'] ?? 0);
+    $op = mail_clean($_POST['op'] ?? '', 16);
+    [$rc, $out] = call_mgr(['--api-mail-offline-queue-op', $cur_user, $qid, $op]);
+    api_json($rc === 0 ? array_merge(['ok' => true], mail_decode_json($out)) : ['ok' => false, 'error' => $out]);
 } elseif ($act === 'send' || $act === 'save_draft' || $act === 'scheduled_save') {
     $accId = (string)(int)($_POST['account_id'] ?? 0);
     $payload = (string)($_POST['payload'] ?? '{}');

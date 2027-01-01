@@ -152,6 +152,7 @@ def api_do_update(conn):
         "webdav_manager.py", "webdav_server.py", "office_manager.py", "office_wopi_server.py",
         "quickconnect_manager.py", "archive_manager.py", "photos_manager.py", "network_manager.py",
         "app_store_manager.py", "ai_manager.py", "contacts_manager.py", "calendar_manager.py",
+        "mail_cache.py",
     ):
         fp = os.path.join(BIN_DIR, pyf)
         if os.path.isfile(fp):
@@ -692,6 +693,15 @@ def ensure_schema(conn, force=False):
             ("color", "ALTER TABLE mail_accounts ADD COLUMN color VARCHAR(16) NOT NULL DEFAULT '#38bdf8' AFTER label"),
             ("signature_html", "ALTER TABLE mail_accounts ADD COLUMN signature_html MEDIUMTEXT AFTER signature"),
             ("alias_signatures", "ALTER TABLE mail_accounts ADD COLUMN alias_signatures TEXT AFTER signature_html"),
+            ("cache_enabled", "ALTER TABLE mail_accounts ADD COLUMN cache_enabled TINYINT(1) NOT NULL DEFAULT 1 AFTER allow_self_signed"),
+            ("sync_days", "ALTER TABLE mail_accounts ADD COLUMN sync_days INT NOT NULL DEFAULT 90 AFTER cache_enabled"),
+            ("sync_interval_min", "ALTER TABLE mail_accounts ADD COLUMN sync_interval_min INT NOT NULL DEFAULT 5 AFTER sync_days"),
+            ("cache_att_max_mb", "ALTER TABLE mail_accounts ADD COLUMN cache_att_max_mb INT NOT NULL DEFAULT 10 AFTER sync_interval_min"),
+            ("last_sync_at", "ALTER TABLE mail_accounts ADD COLUMN last_sync_at DATETIME NULL AFTER cache_att_max_mb"),
+            ("last_sync_status", "ALTER TABLE mail_accounts ADD COLUMN last_sync_status VARCHAR(24) NOT NULL DEFAULT 'idle' AFTER last_sync_at"),
+            ("last_sync_error", "ALTER TABLE mail_accounts ADD COLUMN last_sync_error TEXT AFTER last_sync_status"),
+            ("quota_json", "ALTER TABLE mail_accounts ADD COLUMN quota_json TEXT AFTER last_sync_error"),
+            ("delimiter", "ALTER TABLE mail_accounts ADD COLUMN delimiter VARCHAR(8) NOT NULL DEFAULT '/' AFTER quota_json"),
         ):
             cur.execute(f"SHOW COLUMNS FROM mail_accounts LIKE '{col}'")
             if not cur.fetchone():
@@ -960,6 +970,101 @@ def ensure_schema(conn, force=False):
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 INDEX idx_caldav_user (username)
             ) ENGINE=InnoDB
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS mail_cache_folders (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                username VARCHAR(64) NOT NULL,
+                account_id INT NOT NULL,
+                folder VARCHAR(255) NOT NULL,
+                display_name VARCHAR(255) NOT NULL DEFAULT '',
+                role VARCHAR(24) NOT NULL DEFAULT 'custom',
+                flags_str VARCHAR(255) NOT NULL DEFAULT '',
+                uidvalidity BIGINT NOT NULL DEFAULT 0,
+                uidnext BIGINT NOT NULL DEFAULT 0,
+                total_count INT NOT NULL DEFAULT 0,
+                unseen_count INT NOT NULL DEFAULT 0,
+                last_sync_at DATETIME NULL,
+                UNIQUE KEY uniq_mcf (username, account_id, folder(180)),
+                INDEX idx_mcf_acc (username, account_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS mail_cache_messages (
+                id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                username VARCHAR(64) NOT NULL,
+                account_id INT NOT NULL,
+                folder VARCHAR(255) NOT NULL,
+                uid BIGINT NOT NULL,
+                uidvalidity BIGINT NOT NULL DEFAULT 0,
+                subject VARCHAR(500) NOT NULL DEFAULT '',
+                sender VARCHAR(500) NOT NULL DEFAULT '',
+                to_addr VARCHAR(500) NOT NULL DEFAULT '',
+                cc_addr TEXT,
+                reply_to VARCHAR(500) NOT NULL DEFAULT '',
+                message_id VARCHAR(255) NOT NULL DEFAULT '',
+                in_reply_to VARCHAR(255) NOT NULL DEFAULT '',
+                references_hdr TEXT,
+                thread_key VARCHAR(255) NOT NULL DEFAULT '',
+                date_iso VARCHAR(40) NOT NULL DEFAULT '',
+                date_ts DATETIME NULL,
+                size_bytes INT NOT NULL DEFAULT 0,
+                seen TINYINT(1) NOT NULL DEFAULT 0,
+                starred TINYINT(1) NOT NULL DEFAULT 0,
+                answered TINYINT(1) NOT NULL DEFAULT 0,
+                has_attachments TINYINT(1) NOT NULL DEFAULT 0,
+                body_fetched TINYINT(1) NOT NULL DEFAULT 0,
+                body_html MEDIUMTEXT,
+                body_text MEDIUMTEXT,
+                attachments_json MEDIUMTEXT,
+                ics_json MEDIUMTEXT,
+                auth_security_json TEXT,
+                unsubscribe_json TEXT,
+                synced_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                UNIQUE KEY uniq_mcm (username, account_id, folder(150), uid),
+                INDEX idx_mcm_list (username, account_id, folder(150), date_ts, uid),
+                INDEX idx_mcm_date (username, date_ts),
+                INDEX idx_mcm_seen (username, account_id, folder(150), seen),
+                FULLTEXT KEY ft_mcm_search (subject, sender, to_addr, body_text)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS mail_cache_attachments (
+                id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                username VARCHAR(64) NOT NULL,
+                account_id INT NOT NULL,
+                folder VARCHAR(255) NOT NULL,
+                uid BIGINT NOT NULL,
+                part_id INT NOT NULL,
+                filename VARCHAR(255) NOT NULL DEFAULT '',
+                content_type VARCHAR(128) NOT NULL DEFAULT 'application/octet-stream',
+                size_bytes INT NOT NULL DEFAULT 0,
+                storage_path VARCHAR(512) NOT NULL,
+                sha256 VARCHAR(64) NOT NULL DEFAULT '',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE KEY uniq_mca (username, account_id, folder(150), uid, part_id),
+                INDEX idx_mca_acc (username, account_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS mail_offline_queue (
+                id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                username VARCHAR(64) NOT NULL,
+                account_id INT NOT NULL,
+                action_type VARCHAR(32) NOT NULL,
+                folder VARCHAR(255) NOT NULL DEFAULT '',
+                uids_csv TEXT,
+                target_folder VARCHAR(255) NOT NULL DEFAULT '',
+                payload_json MEDIUMTEXT,
+                attachments_json TEXT,
+                status VARCHAR(16) NOT NULL DEFAULT 'pending',
+                retries INT NOT NULL DEFAULT 0,
+                last_error TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                processed_at DATETIME NULL,
+                INDEX idx_moq_status (status, created_at),
+                INDEX idx_moq_user (username, status)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
         """)
         cur.execute("""
             CREATE TABLE IF NOT EXISTS user_2fa (
@@ -4902,6 +5007,27 @@ def dispatch_command(argv, conn):
                 conn, argv[2], argv[3], argv[4], argv[5],
                 is_draft=(cmd == "--api-mail-draft"),
                 resolve_share_file_fn=_resolve_share_att
+            ))
+        elif cmd == "--api-mail-cache-status":
+            return json.dumps(mh.mail_cache_status(conn, argv[2]))
+        elif cmd == "--api-mail-cache-config":
+            return json.dumps(mh.mail_cache_config(conn, argv[2], argv[3]))
+        elif cmd == "--api-mail-cache-sync":
+            return json.dumps(mh.mail_cache_sync(
+                conn, argv[2],
+                account_id=argv[3] if len(argv) > 3 else 0,
+                full=(len(argv) > 4 and str(argv[4]) == "1"),
+                resolve_share_file_fn=_resolve_share_att,
+            ))
+        elif cmd == "--api-mail-cache-purge":
+            return json.dumps(mh.mail_cache_purge(
+                conn, argv[2],
+                account_id=argv[3] if len(argv) > 3 else 0,
+            ))
+        elif cmd == "--api-mail-offline-queue-op":
+            return json.dumps(mh.mail_offline_queue_op(
+                conn, argv[2], argv[3], argv[4],
+                resolve_share_file_fn=_resolve_share_att,
             ))
         raise RuntimeError(f"Unknown mail command: {cmd}")
     elif cmd.startswith("--api-firefox-"):

@@ -1120,7 +1120,11 @@
       Array.from(f.atts.files || []).forEach((file) => fd.append('attachments[]', file, file.name));
       const resp = await fetch(API.fullUrl('/api/mail.php'), { method: 'POST', credentials: 'include', body: fd });
       const res = await resp.json().catch(() => ({ ok: false, error: 'Error' }));
-      if (res && res.ok) { closeSheet(); toast(t('mail_sent'), 'ok'); loadMailMessages(); }
+      if (res && res.ok) {
+        closeSheet();
+        toast(res.queued_offline ? '📤 Hors-ligne : message mis en file d\'attente' : t('mail_sent'), 'ok');
+        loadMailMessages();
+      }
       else toast(res?.error || 'Error', 'err');
     };
   }
