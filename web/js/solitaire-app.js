@@ -77,11 +77,30 @@
     return deck;
   }
 
-  function canPlaceOnFoundation(card, pile) {
-    if (!card) return false;
+  const SUIT_INDEX = Object.fromEntries(SUITS.map((s, i) => [s.key, i]));
+
+  function canPlaceOnFoundation(card, pile, fIdx = -1) {
+    if (!card || !Array.isArray(pile)) return false;
+    if (fIdx >= 0 && fIdx < 4 && SUITS[fIdx] && card.suit !== SUITS[fIdx].key) {
+      return false;
+    }
     if (!pile.length) return card.rank === 1;
     const top = pile[pile.length - 1];
     return top.suit === card.suit && card.rank === top.rank + 1;
+  }
+
+  function realignFoundations(g) {
+    if (!g || !Array.isArray(g.foundations) || g.foundations.length !== 4) return;
+    const aligned = [[], [], [], []];
+    for (const pile of g.foundations) {
+      if (Array.isArray(pile) && pile.length && pile[0] && SUIT_INDEX[pile[0].suit] !== undefined) {
+        const targetIdx = SUIT_INDEX[pile[0].suit];
+        if (!aligned[targetIdx].length) {
+          aligned[targetIdx] = pile;
+        }
+      }
+    }
+    g.foundations = aligned;
   }
 
   function canPlaceOnTableau(card, col) {
@@ -183,6 +202,7 @@
       if (!g || !Array.isArray(g.tableau) || g.tableau.length !== 7 || !Array.isArray(g.foundations) || g.foundations.length !== 4) {
         return null;
       }
+      realignFoundations(g);
       return g;
     } catch (_) {
       return null;
@@ -199,7 +219,7 @@
     if (g.waste.length) {
       const wc = g.waste[g.waste.length - 1];
       for (let f = 0; f < 4; f++) {
-        if (canPlaceOnFoundation(wc, g.foundations[f])) {
+        if (canPlaceOnFoundation(wc, g.foundations[f], f)) {
           return { src: { zone: 'waste' }, dst: { zone: 'foundation', idx: f }, cardId: wc.id };
         }
       }
@@ -210,7 +230,7 @@
       if (!col.length) continue;
       const top = col[col.length - 1];
       for (let f = 0; f < 4; f++) {
-        if (canPlaceOnFoundation(top, g.foundations[f])) {
+        if (canPlaceOnFoundation(top, g.foundations[f], f)) {
           return { src: { zone: 'tableau', idx: c, cardIdx: col.length - 1 }, dst: { zone: 'foundation', idx: f }, cardId: top.id };
         }
       }
@@ -258,14 +278,30 @@
     return g.tableau.every(col => col.every(c => c.faceUp));
   }
 
+  // Classic playing-card pip coordinates [x%, y%, flipped] for ranks 2..10
+  const PIP_LAYOUTS = {
+    2:  [[50,18,0],[50,82,1]],
+    3:  [[50,18,0],[50,50,0],[50,82,1]],
+    4:  [[28,18,0],[72,18,0],[28,82,1],[72,82,1]],
+    5:  [[28,18,0],[72,18,0],[50,50,0],[28,82,1],[72,82,1]],
+    6:  [[28,18,0],[72,18,0],[28,50,0],[72,50,0],[28,82,1],[72,82,1]],
+    7:  [[28,18,0],[72,18,0],[50,34,0],[28,50,0],[72,50,0],[28,82,1],[72,82,1]],
+    8:  [[28,18,0],[72,18,0],[50,34,0],[28,50,0],[72,50,0],[50,66,1],[28,82,1],[72,82,1]],
+    9:  [[28,15,0],[72,15,0],[28,38,0],[72,38,0],[50,50,0],[28,62,1],[72,62,1],[28,85,1],[72,85,1]],
+    10: [[28,15,0],[72,15,0],[50,27,0],[28,38,0],[72,38,0],[28,62,1],[72,62,1],[50,73,1],[28,85,1],[72,85,1]],
+  };
+
   function renderCardInner(card) {
     const s = SUIT_MAP[card.suit];
     const rLbl = RANKS[card.rank];
     let centerHtml = '';
     if (card.rank >= 11) {
       centerHtml = `<div class="sol-c-court"><span class="sol-crown">${COURT_GLYPH[card.rank]}</span><span>${rLbl}${s.sym}</span></div>`;
-    } else {
+    } else if (card.rank === 1) {
       centerHtml = `<span class="sol-c-suit-lg">${s.sym}</span>`;
+    } else {
+      const pts = PIP_LAYOUTS[card.rank] || [];
+      centerHtml = `<div class="sol-c-pips">${pts.map(([x, y, fl]) => `<span class="sol-pip${fl ? ' flip' : ''}" style="left:${x}%;top:${y}%">${s.sym}</span>`).join('')}</div>`;
     }
     return `
       <div class="sol-c-top"><span class="sol-c-rank">${rLbl}</span><span class="sol-c-suit-sm">${s.sym}</span></div>
@@ -291,6 +327,7 @@
     let game = loadSavedGame() || dealNewGame(prefs.drawMode);
     if (game.won) game = dealNewGame(prefs.drawMode);
     let undoStack = [];
+    let selectedSrc = null; // click-to-select + click-to-move support
     let autoTimer = null;
     let hintTimer = null;
     let confettiRaf = null;
@@ -545,9 +582,42 @@
       render();
     }
 
+    function clearSelection() {
+      selectedSrc = null;
+      shell.querySelectorAll('.sol-selected').forEach(el => el.classList.remove('sol-selected'));
+    }
+
+    function sameSrc(a, b) {
+      if (!a || !b || a.zone !== b.zone) return false;
+      if (a.zone === 'waste') return true;
+      if (a.zone === 'foundation') return a.idx === b.idx;
+      if (a.zone === 'tableau') return a.idx === b.idx && a.cardIdx === b.cardIdx;
+      return false;
+    }
+
+    function applySelectionVisual() {
+      shell.querySelectorAll('.sol-selected').forEach(el => el.classList.remove('sol-selected'));
+      if (!selectedSrc) return;
+      if (selectedSrc.zone === 'waste') {
+        const wCards = wasteEl.querySelectorAll('.sol-card');
+        if (wCards.length) wCards[wCards.length - 1].classList.add('sol-selected');
+      } else if (selectedSrc.zone === 'foundation') {
+        const fCards = foundEls[selectedSrc.idx]?.querySelectorAll('.sol-card');
+        if (fCards && fCards.length) fCards[fCards.length - 1].classList.add('sol-selected');
+      } else if (selectedSrc.zone === 'tableau') {
+        const cCards = colEls[selectedSrc.idx]?.querySelectorAll('.sol-card');
+        if (cCards) {
+          for (let i = selectedSrc.cardIdx; i < cCards.length; i++) {
+            cCards[i].classList.add('sol-selected');
+          }
+        }
+      }
+    }
+
     function executeMove(src, dst) {
       if (game.won) return false;
       clearHints();
+      clearSelection();
 
       // Extract moving card(s)
       let cards = [];
@@ -566,11 +636,11 @@
         return false;
       }
 
-      // Validate target
+      // Validate target (foundations strictly match their suit slot ♠ ♥ ♦ ♣)
       if (dst.zone === 'foundation') {
         if (cards.length !== 1) return false;
         if (src.zone === 'foundation' && src.idx === dst.idx) return false;
-        if (!canPlaceOnFoundation(cards[0], game.foundations[dst.idx])) return false;
+        if (!canPlaceOnFoundation(cards[0], game.foundations[dst.idx], dst.idx)) return false;
       } else if (dst.zone === 'tableau') {
         if (src.zone === 'tableau' && src.idx === dst.idx) return false;
         if (!canPlaceOnTableau(cards[0], game.tableau[dst.idx])) return false;
@@ -623,15 +693,17 @@
         if (col && src.cardIdx >= 0 && src.cardIdx < col.length && col[src.cardIdx].faceUp) {
           cards = col.slice(src.cardIdx);
         }
+      } else if (src.zone === 'foundation') {
+        const fp = game.foundations[src.idx];
+        if (fp && fp.length) cards = [fp[fp.length - 1]];
       }
       if (!cards.length) return false;
 
-      // Priority 1: Foundation (single card)
-      if (cards.length === 1) {
-        for (let f = 0; f < 4; f++) {
-          if (canPlaceOnFoundation(cards[0], game.foundations[f])) {
-            return executeMove(src, { zone: 'foundation', idx: f });
-          }
+      // Priority 1: Matching Suit Foundation (single card)
+      if (cards.length === 1 && src.zone !== 'foundation') {
+        const fIdx = SUIT_INDEX[cards[0].suit];
+        if (fIdx !== undefined && canPlaceOnFoundation(cards[0], game.foundations[fIdx], fIdx)) {
+          return executeMove(src, { zone: 'foundation', idx: fIdx });
         }
       }
       if (foundationOnly) return false;
@@ -643,10 +715,14 @@
           return executeMove(src, { zone: 'tableau', idx: c });
         }
       }
-      for (let c = 0; c < 7; c++) {
-        if (src.zone === 'tableau' && src.idx === c) continue;
-        if (game.tableau[c].length === 0 && canPlaceOnTableau(cards[0], game.tableau[c])) {
-          return executeMove(src, { zone: 'tableau', idx: c });
+      // Avoid shuffling a King already sitting at the base of a tableau column to another empty column
+      const isBaseKing = (src.zone === 'tableau' && src.cardIdx === 0 && cards[0].rank === 13);
+      if (!isBaseKing) {
+        for (let c = 0; c < 7; c++) {
+          if (src.zone === 'tableau' && src.idx === c) continue;
+          if (game.tableau[c].length === 0 && canPlaceOnTableau(cards[0], game.tableau[c])) {
+            return executeMove(src, { zone: 'tableau', idx: c });
+          }
         }
       }
       return false;
@@ -654,20 +730,20 @@
 
     function runAutoComplete() {
       if (!canAutoComplete(game) || autoTimer) return;
+      clearSelection();
       syncControls();
       autoTimer = setInterval(() => {
         if (game.won) { stopAutoComplete(); return; }
-        // Find lowest rank available on tableau top that fits a foundation
+        // Find lowest rank available on tableau top that fits its suit foundation
         let best = null;
         for (let c = 0; c < 7; c++) {
           const col = game.tableau[c];
           if (!col.length) continue;
           const top = col[col.length - 1];
-          for (let f = 0; f < 4; f++) {
-            if (canPlaceOnFoundation(top, game.foundations[f])) {
-              if (!best || top.rank < best.rank) {
-                best = { rank: top.rank, src: { zone: 'tableau', idx: c, cardIdx: col.length - 1 }, dst: { zone: 'foundation', idx: f } };
-              }
+          const f = SUIT_INDEX[top.suit];
+          if (f !== undefined && canPlaceOnFoundation(top, game.foundations[f], f)) {
+            if (!best || top.rank < best.rank) {
+              best = { rank: top.rank, src: { zone: 'tableau', idx: c, cardIdx: col.length - 1 }, dst: { zone: 'foundation', idx: f } };
             }
           }
         }
@@ -684,6 +760,7 @@
       stopAutoComplete();
       stopVictoryConfetti();
       clearHints();
+      clearSelection();
       winOverlay.classList.remove('show');
       if (game.started && !game.won) {
         const st = loadStats();
@@ -703,6 +780,7 @@
     function doUndo() {
       if (!undoStack.length || autoTimer) return;
       clearHints();
+      clearSelection();
       winOverlay.classList.remove('show');
       stopVictoryConfetti();
       const prev = undoStack.pop();
@@ -716,6 +794,7 @@
     function showHint() {
       if (game.won || autoTimer) return;
       clearHints();
+      clearSelection();
       const h = findBestHint(game);
       if (!h) {
         if (typeof showToast === 'function') showToast(tr('No legal moves left.', 'Aucun coup légal disponible.', 'No quedan movimientos.'), 'warn');
@@ -738,33 +817,36 @@
       hintTimer = setTimeout(clearHints, 2200);
     }
 
-    /* ── Pointer Drag & Drop ──────────────────────────────────────────── */
+    /* ── Pointer Drag & Drop + Click-to-Select/Move ──────────────────── */
     function bindCardInteractions(cardEl, src) {
-      cardEl.addEventListener('dblclick', (e) => {
-        e.stopPropagation();
-        tryAutoSend(src, false);
-      });
       cardEl.addEventListener('contextmenu', (e) => {
         e.preventDefault();
         e.stopPropagation();
+        clearSelection();
         tryAutoSend(src, true);
       });
 
       cardEl.addEventListener('pointerdown', (e) => {
         if (e.button !== 0 || game.won || autoTimer) return;
+        e.preventDefault();
         e.stopPropagation();
+        if (typeof focusOSWindow === 'function') focusOSWindow(meta.id);
 
         // Gather cards in stack
         let cards = [];
         let domCards = [];
         if (src.zone === 'waste') {
+          if (!game.waste.length) return;
           cards = [game.waste[game.waste.length - 1]];
           domCards = [cardEl];
         } else if (src.zone === 'foundation') {
-          cards = [game.foundations[src.idx][game.foundations[src.idx].length - 1]];
+          const fp = game.foundations[src.idx];
+          if (!fp || !fp.length) return;
+          cards = [fp[fp.length - 1]];
           domCards = [cardEl];
         } else if (src.zone === 'tableau') {
           const col = game.tableau[src.idx];
+          if (!col || src.cardIdx < 0 || src.cardIdx >= col.length) return;
           cards = col.slice(src.cardIdx);
           const allInCol = Array.from(colEls[src.idx].querySelectorAll('.sol-card'));
           domCards = allInCol.slice(src.cardIdx);
@@ -786,23 +868,25 @@
           shell.querySelectorAll('.sol-drop-ok').forEach(el => el.classList.remove('sol-drop-ok'));
         };
 
-        const findDropTarget = (x, y, w, h) => {
+        const findDropTarget = (x, y, w, h, px, py) => {
           const cRect = { left: x, top: y, right: x + w, bottom: y + h };
           let best = null;
-          let bestArea = 0;
+          let bestScore = 0;
 
-          const overlap = (r) => {
+          const calcScore = (r) => {
             const dx = Math.max(0, Math.min(cRect.right, r.right) - Math.max(cRect.left, r.left));
             const dy = Math.max(0, Math.min(cRect.bottom, r.bottom) - Math.max(cRect.top, r.top));
-            return dx * dy;
+            const area = dx * dy;
+            const inside = (px >= r.left - 8 && px <= r.right + 8 && py >= r.top - 8 && py <= r.bottom + 8);
+            return area + (inside ? 1200 : 0);
           };
 
           if (cards.length === 1) {
             foundEls.forEach((fEl, idx) => {
               if (src.zone === 'foundation' && src.idx === idx) return;
-              if (!canPlaceOnFoundation(cards[0], game.foundations[idx])) return;
-              const area = overlap(fEl.getBoundingClientRect());
-              if (area > bestArea) { bestArea = area; best = { zone: 'foundation', idx, el: fEl }; }
+              if (!canPlaceOnFoundation(cards[0], game.foundations[idx], idx)) return;
+              const sc = calcScore(fEl.getBoundingClientRect());
+              if (sc > bestScore) { bestScore = sc; best = { zone: 'foundation', idx, el: fEl }; }
             });
           }
 
@@ -812,20 +896,21 @@
             const cCards = cEl.querySelectorAll('.sol-card');
             const targetEl = cCards.length ? cCards[cCards.length - 1] : cEl.querySelector('.sol-col-base');
             if (!targetEl) return;
-            const area = overlap(targetEl.getBoundingClientRect());
-            if (area > bestArea) { bestArea = area; best = { zone: 'tableau', idx, el: cCards.length ? targetEl : cEl }; }
+            const sc = calcScore(targetEl.getBoundingClientRect());
+            if (sc > bestScore) { bestScore = sc; best = { zone: 'tableau', idx, el: cCards.length ? targetEl : cEl }; }
           });
 
-          return bestArea > 200 ? best : null;
+          return bestScore > 150 ? best : null;
         };
 
         const onMove = (ev) => {
           const dx = ev.clientX - startX;
           const dy = ev.clientY - startY;
-          if (!dragging && Math.hypot(dx, dy) < 5) return;
+          if (!dragging && Math.hypot(dx, dy) < 7) return;
           if (!dragging) {
             dragging = true;
             clearHints();
+            clearSelection();
             dragLayer = document.createElement('div');
             dragLayer.className = 'sol-drag-layer';
             dragStack = document.createElement('div');
@@ -854,7 +939,7 @@
           dragStack.style.top = ny + 'px';
 
           clearTargetHighlight();
-          activeTarget = findDropTarget(nx, ny, rect0.width, rect0.height);
+          activeTarget = findDropTarget(nx, ny, rect0.width, rect0.height, ev.clientX, ev.clientY);
           if (activeTarget && activeTarget.el) activeTarget.el.classList.add('sol-drop-ok');
         };
 
@@ -862,13 +947,35 @@
           window.removeEventListener('pointermove', onMove);
           window.removeEventListener('pointerup', onUp);
           window.removeEventListener('pointercancel', onUp);
-          if (!dragging) return;
-          clearTargetHighlight();
-          if (dragLayer) dragLayer.remove();
-          domCards.forEach(d => d.classList.remove('is-hidden-drag'));
-          if (activeTarget) {
-            executeMove(src, { zone: activeTarget.zone, idx: activeTarget.idx });
+          if (dragging) {
+            clearTargetHighlight();
+            if (dragLayer) dragLayer.remove();
+            domCards.forEach(d => d.classList.remove('is-hidden-drag'));
+            if (activeTarget) {
+              executeMove(src, { zone: activeTarget.zone, idx: activeTarget.idx });
+            }
+            return;
           }
+
+          // Click interaction (no drag):
+          // 1) Clicking the already-selected card auto-sends it (foundation first, then best tableau column)
+          if (selectedSrc && sameSrc(selectedSrc, src)) {
+            clearSelection();
+            tryAutoSend(src, false);
+            return;
+          }
+          // 2) Clicking another card while a card/stack is selected attempts to place onto this card's pile
+          if (selectedSrc) {
+            const targetDst = src.zone === 'tableau'
+              ? { zone: 'tableau', idx: src.idx }
+              : (src.zone === 'foundation' ? { zone: 'foundation', idx: src.idx } : null);
+            if (targetDst && executeMove(selectedSrc, targetDst)) {
+              return;
+            }
+          }
+          // 3) Otherwise select this card/stack (ready to click destination or click again to auto-send)
+          selectedSrc = { ...src };
+          applySelectionVisual();
         };
 
         window.addEventListener('pointermove', onMove);
@@ -917,10 +1024,10 @@
         }
       }
 
-      // 3. Foundations
-      const glyphs = ['♠', '♥', '♦', '♣'];
+      // 3. Foundations (strictly matched to ♠ ♥ ♦ ♣)
       foundEls.forEach((fEl, fIdx) => {
-        fEl.innerHTML = `<span class="sol-slot-glyph">${glyphs[fIdx]}</span>`;
+        const suitDef = SUITS[fIdx];
+        fEl.innerHTML = `<span class="sol-slot-glyph ${suitDef.color}">${suitDef.sym}</span>`;
         const pile = game.foundations[fIdx];
         if (pile.length) {
           const c = pile[pile.length - 1];
@@ -962,11 +1069,39 @@
         cEl.style.minHeight = Math.max(160, topPx + 145) + 'px';
       });
 
+      applySelectionVisual();
       syncControls();
     }
 
-    /* ── Wire Toolbar & Modals ────────────────────────────────────────── */
-    stockEl.onclick = () => drawFromStock();
+    /* ── Wire Empty Slot Clicks, Toolbar & Modals ─────────────────────── */
+    stockEl.onclick = () => { clearSelection(); drawFromStock(); };
+
+    foundEls.forEach((fEl, fIdx) => {
+      fEl.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || !selectedSrc) return;
+        e.stopPropagation();
+        if (!executeMove(selectedSrc, { zone: 'foundation', idx: fIdx })) {
+          clearSelection();
+        }
+      });
+    });
+
+    colEls.forEach((cEl, cIdx) => {
+      cEl.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || !selectedSrc) return;
+        if (e.target.closest('.sol-card')) return;
+        e.stopPropagation();
+        if (!executeMove(selectedSrc, { zone: 'tableau', idx: cIdx })) {
+          clearSelection();
+        }
+      });
+    });
+
+    board.addEventListener('pointerdown', (e) => {
+      if (!e.target.closest('.sol-card, .sol-found-slot, .sol-col')) {
+        clearSelection();
+      }
+    });
 
     shell.querySelector('.act-new').onclick = () => {
       if (game.started && !game.won && game.moves > 2) {

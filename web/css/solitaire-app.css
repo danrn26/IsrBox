@@ -5,7 +5,7 @@
   --sol-slot-border:rgba(255, 255, 255, 0.22);
   --sol-back-a:#2563eb;
   --sol-back-b:#1e3a8a;
-  --sol-card-w:clamp(74px, 9.6vw, 108px);
+  --sol-card-w:clamp(64px, 9.2vw, 106px);
   --sol-card-h:calc(var(--sol-card-w) * 1.4);
   display:flex; flex-direction:column; height:100%; min-height:0;
   background:var(--sol-bg); color:#f8fafc; overflow:hidden; position:relative; user-select:none;
@@ -33,15 +33,15 @@
 /* Top HUD Bar */
 .sol-topbar {
   position:relative; z-index:10; display:flex; align-items:center; justify-content:space-between;
-  gap:10px; flex-wrap:wrap; padding:8px 14px;
+  gap:8px; flex-wrap:wrap; padding:7px 12px;
   background:rgba(7, 13, 24, 0.42); backdrop-filter:blur(16px); -webkit-backdrop-filter:blur(16px);
   border-bottom:1px solid rgba(255, 255, 255, 0.12); flex-shrink:0;
 }
-.sol-bar-group { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.sol-bar-group { display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
 
 .sol-btn {
   display:inline-flex; align-items:center; justify-content:center; gap:5px;
-  padding:5px 10px; border-radius:8px; font-size:.79rem; font-weight:600; cursor:pointer;
+  padding:5px 9px; border-radius:8px; font-size:.77rem; font-weight:600; cursor:pointer;
   border:1px solid rgba(255, 255, 255, 0.16); background:rgba(255, 255, 255, 0.09); color:#f8fafc;
   transition:background .14s, border-color .14s, transform .12s; white-space:nowrap;
 }
@@ -67,24 +67,24 @@
 }
 .sol-seg button {
   border:none; background:transparent; color:rgba(248, 250, 252, 0.72); border-radius:6px;
-  padding:4px 9px; font-size:.75rem; font-weight:700; cursor:pointer; transition:background .12s, color .12s;
+  padding:4px 8px; font-size:.74rem; font-weight:700; cursor:pointer; transition:background .12s, color .12s;
 }
 .sol-seg button.active { background:rgba(255, 255, 255, 0.20); color:#ffffff; }
 
 .sol-hud {
-  display:flex; align-items:center; gap:8px;
+  display:flex; align-items:center; gap:6px;
 }
 .sol-stat-pill {
-  display:inline-flex; align-items:center; gap:5px; padding:4px 10px; border-radius:999px;
+  display:inline-flex; align-items:center; gap:4px; padding:4px 9px; border-radius:999px;
   background:rgba(0, 0, 0, 0.30); border:1px solid rgba(255, 255, 255, 0.12);
-  font-size:.77rem; font-variant-numeric:tabular-nums;
+  font-size:.75rem; font-variant-numeric:tabular-nums;
 }
 .sol-stat-pill small { color:rgba(226, 232, 240, 0.72); font-weight:500; }
 .sol-stat-pill strong { color:#ffffff; font-weight:700; }
 
-.sol-felt-dots { display:inline-flex; align-items:center; gap:5px; padding:0 4px; }
+.sol-felt-dots { display:inline-flex; align-items:center; gap:5px; padding:0 3px; }
 .sol-fdot {
-  width:16px; height:16px; border-radius:50%; border:2px solid rgba(255, 255, 255, 0.35);
+  width:15px; height:15px; border-radius:50%; border:2px solid rgba(255, 255, 255, 0.35);
   cursor:pointer; padding:0; transition:transform .14s, border-color .14s;
 }
 .sol-fdot:hover { transform:scale(1.15); }
@@ -94,18 +94,25 @@
 .sol-fdot[data-f="burgundy"] { background:#881337; }
 .sol-fdot[data-f="slate"] { background:#334155; }
 
-/* Tabletop Board */
+/* Tabletop Board (container-responsive so cards never clip on smaller windows) */
 .sol-board {
   position:relative; z-index:2; flex:1; min-height:0; overflow-y:auto; overflow-x:hidden;
-  padding:18px 20px 26px; display:flex; flex-direction:column; gap:18px;
-  max-width:980px; width:100%; margin:0 auto;
+  padding:16px 16px 26px; display:flex; flex-direction:column; gap:16px;
+  max-width:980px; width:100%; margin:0 auto; box-sizing:border-box;
+  container-type:inline-size;
+}
+@supports (width: 10cqi) {
+  .sol-board {
+    --sol-card-w:clamp(56px, 12.2cqi, 106px);
+    --sol-card-h:calc(var(--sol-card-w) * 1.4);
+  }
 }
 
 .sol-top-row {
-  display:grid; grid-template-columns:repeat(7, 1fr); gap:12px; align-items:start;
+  display:grid; grid-template-columns:repeat(7, minmax(0, 1fr)); gap:10px; align-items:start;
 }
 .sol-tableau-row {
-  display:grid; grid-template-columns:repeat(7, 1fr); gap:12px; align-items:start; flex:1; min-height:360px;
+  display:grid; grid-template-columns:repeat(7, minmax(0, 1fr)); gap:10px; align-items:start; flex:1; min-height:360px;
 }
 
 /* Card Slot Base */
@@ -125,8 +132,9 @@
   box-shadow:0 0 22px rgba(251, 191, 36, 0.65);
 }
 .sol-slot-glyph {
-  font-size:1.75rem; opacity:0.28; pointer-events:none; font-weight:700;
+  font-size:1.75rem; opacity:0.32; pointer-events:none; font-weight:700;
 }
+.sol-slot-glyph.red { color:#fca5a5; opacity:0.46; }
 .sol-stock-slot { cursor:pointer; }
 .sol-stock-slot:hover { background:rgba(255, 255, 255, 0.12); border-color:rgba(255, 255, 255, 0.40); }
 .sol-stock-badge {
@@ -192,6 +200,10 @@
   content:'◆'; position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
   font-size:1.45rem; color:rgba(255, 255, 255, 0.28); pointer-events:none;
 }
+.sol-card.sol-selected {
+  box-shadow:0 0 0 3px #38bdf8, 0 10px 24px rgba(56, 189, 248, 0.60) !important;
+  transform:translateY(-4px);
+}
 .sol-card.sol-hint-src {
   box-shadow:0 0 0 3px #fbbf24, 0 0 26px rgba(251, 191, 36, 0.85) !important;
   transform:translateY(-3px);
@@ -207,14 +219,22 @@
   display:flex; align-items:center; justify-content:space-between; line-height:1;
   pointer-events:none;
 }
-.sol-c-rank { font-size:clamp(.84rem, 1.3vw, 1.05rem); font-weight:800; letter-spacing:-.03em; }
-.sol-c-suit-sm { font-size:clamp(.82rem, 1.25vw, 1.02rem); }
+.sol-c-rank { font-size:clamp(.82rem, 1.25vw, 1.05rem); font-weight:800; letter-spacing:-.03em; }
+.sol-c-suit-sm { font-size:clamp(.80rem, 1.2vw, 1.02rem); }
 
 .sol-c-center {
   position:absolute; inset:22px 6px 20px; display:flex; flex-direction:column;
   align-items:center; justify-content:center; pointer-events:none;
 }
 .sol-c-suit-lg { font-size:clamp(1.75rem, 3.1vw, 2.55rem); line-height:1; opacity:0.92; }
+.sol-c-pips {
+  position:relative; width:100%; height:100%;
+}
+.sol-pip {
+  position:absolute; transform:translate(-50%, -50%);
+  font-size:clamp(.78rem, 1.35vw, 1.12rem); line-height:1;
+}
+.sol-pip.flip { transform:translate(-50%, -50%) rotate(180deg); }
 .sol-c-court {
   width:72%; height:76%; border-radius:7px; border:1.5px solid currentColor;
   display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px;
