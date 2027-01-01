@@ -1558,7 +1558,7 @@ function monBuildPerfInnerHtml(d) {
     const led = isOk ? 'ok' : 'warn';
     const stLbl = isOk ? fwTri('Optimized', 'Optimisé', 'Optimizado') : fwTri('Default', 'Standard', 'Estándar');
     return `
-      <div class="mon-svc-item st-${led}">
+      <div class="mon-svc-item st-${led}" title="${escHtml(title + ' — ' + detail)}">
         <div class="mon-svc-left">
           <span class="mon-led ${led}" aria-label="${escHtml(stLbl)}"></span>
           <div class="mon-svc-info">
@@ -1571,14 +1571,14 @@ function monBuildPerfInnerHtml(d) {
   };
 
   const mdbDetail = mdb.tuned
-    ? `InnoDB ${mdb.buffer_pool_mb || rec.innodb_buffer_pool_mb || '?'}M · flush=${mdb.flush_trx_commit ?? 2} · max_conn=${mdb.max_connections || 200}`
-    : `${fwTri('Recommended', 'Recommandé', 'Recomendado')}: InnoDB ${rec.innodb_buffer_pool_mb || 512}M · max_conn=200`;
+    ? `InnoDB ${mdb.buffer_pool_mb || rec.innodb_buffer_pool_mb || '?'}M · flush=${mdb.flush_trx_commit ?? 2} · ${mdb.max_connections || 200} conn.`
+    : `${fwTri('Rec.', 'Rec.', 'Rec.')} ${rec.innodb_buffer_pool_mb || 512}M · 200 conn.`;
   const opcDetail = opc.tuned
     ? `OPcache ${rec.opcache_memory_mb || 128}M (${opc.conf_dirs_count || 1} SAPI)`
-    : fwTri('Enable 128M bytecode RAM cache', 'Activer cache bytecode PHP en RAM', 'Activar caché bytecode PHP en RAM');
+    : `${fwTri('Rec.', 'Rec.', 'Rec.')} OPcache ${rec.opcache_memory_mb || 128}M RAM`;
   const apDetail = ap.tuned
-    ? `KeepAlive On · MaxWorkers=${rec.apache_max_workers || 75}${ap.http2_loaded ? ' · HTTP/2' : ''}`
-    : `${fwTri('Recommended', 'Recommandé', 'Recomendado')}: KeepAlive + ${rec.apache_max_workers || 75} workers`;
+    ? `KeepAlive · ${rec.apache_max_workers || 75} workers${ap.http2_loaded ? ' · H2' : ''}`
+    : `${fwTri('Rec.', 'Rec.', 'Rec.')} KeepAlive · ${rec.apache_max_workers || 75} workers`;
 
   return `
     <div class="mon-meta-strip" style="margin-bottom:12px">
@@ -1618,7 +1618,7 @@ function monBuildPerfInnerHtml(d) {
     <div class="mon-svc-grid">
       ${mkLedItem('🗄️', 'MariaDB Tuning', mdbDetail, !!mdb.tuned)}
       ${mkLedItem('🐘', 'PHP OPcache', opcDetail, !!opc.tuned)}
-      ${mkLedItem('🌐', 'Apache KeepAlive & Workers', apDetail, !!ap.tuned)}
+      ${mkLedItem('🌐', 'Apache KeepAlive', apDetail, !!ap.tuned)}
     </div>`;
 }
 
@@ -1660,13 +1660,12 @@ async function admPerfClearCache(btn) {
 }
 
 async function admPerfApplyTuning(btn) {
-  const ok = await winConfirm(
+  const ok = confirm(
     fwTri(
       'Apply RAM-scaled tuning for MariaDB (InnoDB buffer pool), PHP OPcache, and Apache2 KeepAlive/Workers? MariaDB will restart briefly (2-5s) and Apache will reload safely.',
-      'Appliquer l’optimisation automatique adaptée à la RAM pour MariaDB (InnoDB buffer pool), PHP OPcache et Apache2 (KeepAlive & Workers) ? MariaDB redémarrera brièvement (2-5 s) et Apache sera rechargé en toute sécurité.',
+      'Appliquer l’optimisation automatique adaptée à la RAM pour MariaDB (InnoDB buffer pool), PHP OPcache et Apache2 (KeepAlive & Workers) ?\n\nMariaDB redémarrera brièvement (2-5 s) et Apache sera rechargé en toute sécurité.',
       '¿Aplicar la optimización automática para MariaDB, PHP OPcache y Apache2? MariaDB se reiniciará brevemente (2-5 s).'
-    ),
-    { title: '⚡ ' + fwTri('Server Performance Tuning', 'Optimisation Serveur', 'Optimización del Servidor') }
+    )
   );
   if (!ok) return;
   const orig = btn ? btn.innerHTML : '';
@@ -1674,6 +1673,7 @@ async function admPerfApplyTuning(btn) {
     btn.disabled = true;
     btn.innerHTML = '⏳ ' + escHtml(fwTri('Optimizing…', 'Optimisation…', 'Optimizando…'));
   }
+  const adminWin = Array.from(windowsRegistry.values()).find(m => m.type === 'admin');
   try {
     const fd = new FormData();
     fd.append('csrf', CSRF_TOKEN);
@@ -1683,13 +1683,20 @@ async function admPerfApplyTuning(btn) {
     const j = await r.json();
     if (j.ok) {
       showToast('⚡ ' + (j.message || fwTri('Server tuning applied.', 'Optimisation serveur appliquée.', 'Optimización aplicada.')), 'ok');
-      const adminWin = Array.from(windowsRegistry.values()).find(m => m.type === 'admin');
       if (adminWin) await refreshAdminMonitoring(adminWin);
     } else {
       showToast(j.error || 'Error', 'err');
     }
   } catch (e) {
-    showToast(t('err_network'), 'err');
+    // Apache reload may briefly drop the in-flight connection; re-check live status after 1.8s
+    await new Promise(res => setTimeout(res, 1800));
+    if (adminWin) await refreshAdminMonitoring(adminWin);
+    const allOk = !!(adminStatusData && adminStatusData.monitoring && adminStatusData.monitoring.perf && adminStatusData.monitoring.perf.server && adminStatusData.monitoring.perf.server.all_tuned);
+    if (allOk) {
+      showToast('⚡ ' + fwTri('Server tuning applied (Apache reloaded).', 'Optimisation serveur appliquée (Apache rechargé).', 'Optimización aplicada (Apache recargado).'), 'ok');
+    } else {
+      showToast(t('err_network'), 'err');
+    }
   } finally {
     if (btn) {
       btn.disabled = false;
