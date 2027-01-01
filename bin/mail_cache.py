@@ -2,6 +2,7 @@
 
 import os
 import re
+import pwd
 import json
 import time
 import fcntl
@@ -11,6 +12,7 @@ import socket
 import hashlib
 import imaplib
 import smtplib
+import subprocess
 from datetime import datetime, timedelta, timezone
 from email import policy
 from email.parser import BytesParser
@@ -18,6 +20,7 @@ from contextlib import contextmanager
 
 APP_DIR = "/opt/samba-manager"
 MAIL_CACHE_DIR = f"{APP_DIR}/data/mail_cache"
+MAIL_CACHE_SUBDIR_NAME = ".isrbox_mail_cache"
 MAIL_QUEUE_DIR = f"{APP_DIR}/data/mail_queue"
 UPLOAD_TMP_DIR = f"{APP_DIR}/tmp"
 
@@ -32,6 +35,37 @@ def _mh():
 def _safe_user_seg(username):
     clean = re.sub(r"[^a-zA-Z0-9._-]", "_", str(username or "user")).strip(".") or "user"
     return clean[:64]
+
+
+def _get_data_dir(conn):
+    """Read IsrBox Samba data_dir from MariaDB settings (default /data)."""
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT v FROM settings WHERE k='data_dir' LIMIT 1")
+            row = cur.fetchone()
+            if row and row.get("v"):
+                return str(row["v"]).strip()
+    except Exception:
+        pass
+    return "/data"
+
+
+def get_cache_root(conn=None):
+    """Return active attachment cache root: <data_dir>/.isrbox_mail_cache when data_dir exists (so Linux UID quota counts attachments), else fallback MAIL_CACHE_DIR."""
+    if conn is not None:
+        dd = _get_data_dir(conn)
+        if dd and os.path.isdir(dd):
+            return os.path.join(dd, MAIL_CACHE_SUBDIR_NAME)
+    return MAIL_CACHE_DIR
+
+
+def _allowed_cache_roots(conn=None):
+    roots = [MAIL_CACHE_DIR]
+    if conn is not None:
+        r = get_cache_root(conn)
+        if r not in roots:
+            roots.insert(0, r)
+    return roots
 
 
 def _folder_hash(folder):
@@ -121,9 +155,13 @@ def _is_path_in_dir(path, base_dir):
         return False
 
 
-def _unlink_cache_files(paths):
+def _is_allowed_cache_path(path, conn=None):
+    return any(_is_path_in_dir(path, r) for r in _allowed_cache_roots(conn))
+
+
+def _unlink_cache_files(paths, conn=None):
     for p in paths or []:
-        if p and _is_path_in_dir(p, MAIL_CACHE_DIR) and os.path.isfile(p):
+        if p and _is_allowed_cache_path(p, conn) and os.path.isfile(p):
             try:
                 os.unlink(p)
             except OSError:
@@ -145,25 +183,296 @@ def _unlink_queue_files(attachments_json):
         pass
 
 
+def _chown_for_user_quota(path, username):
+    """Best-effort chown to Linux user UID (gid=0) so Linux usrquota accounts for cached attachments."""
+    if os.geteuid() != 0:
+        return
+    try:
+        pw = pwd.getpwnam(username)
+        os.chown(path, pw.pw_uid, 0)
+    except Exception:
+        pass
+
+
+def _get_linux_quota_used_bytes(username, data_dir):
+    """Query Linux filesystem quota usage (bytes) for username on data_dir's mount point."""
+    try:
+        res = subprocess.run(
+            ["quota", "-u", "-w", "-p", str(username)],
+            capture_output=True, text=True, timeout=5,
+        )
+        lines = [ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()]
+        if len(lines) >= 3:
+            # Parse lines starting from row 3 (filesystem blocks soft hard ...)
+            # Match mount point if multiple filesystems exist, else take first data row
+            target_dev = None
+            try:
+                if data_dir and os.path.exists(data_dir):
+                    target_dev = os.stat(data_dir).st_dev
+            except OSError:
+                target_dev = None
+            fallback_kb = 0
+            for ln in lines[2:]:
+                parts = ln.split()
+                if len(parts) < 4:
+                    continue
+                fs_tok = parts[0]
+                blocks_tok = parts[1].rstrip("*")
+                if not blocks_tok.isdigit():
+                    continue
+                kb = int(blocks_tok)
+                if fallback_kb == 0:
+                    fallback_kb = kb
+                if target_dev is not None and fs_tok.startswith("/"):
+                    try:
+                        # Check mount point via df or direct match
+                        df_r = subprocess.run(["df", "--output=source", data_dir], capture_output=True, text=True, timeout=3)
+                        src_lines = [x.strip() for x in (df_r.stdout or "").splitlines() if x.strip()]
+                        if len(src_lines) >= 2 and src_lines[-1] == fs_tok:
+                            return kb * 1024
+                    except Exception:
+                        pass
+            return fallback_kb * 1024
+    except Exception:
+        pass
+    return 0
+
+
+def get_mail_usage_by_user(conn, data_dir=None):
+    """Return dict {username: {mail_db_bytes, att_on_data_dir_bytes, att_legacy_bytes, mail_att_bytes, mail_bytes}}."""
+    dd = data_dir or _get_data_dir(conn)
+    dd_cache_prefix = os.path.realpath(os.path.join(dd, MAIL_CACHE_SUBDIR_NAME)) + os.sep if dd else ""
+    usage = {}
+    with conn.cursor() as cur:
+        cur.execute(
+            """SELECT username,
+                      COALESCE(SUM(LENGTH(COALESCE(body_html,'')) + LENGTH(COALESCE(body_text,'')) + 512), 0) AS db_bytes
+               FROM mail_cache_messages GROUP BY username"""
+        )
+        for r in cur.fetchall():
+            u = r["username"]
+            usage[u] = {
+                "mail_db_bytes": int(r.get("db_bytes") or 0),
+                "att_on_data_dir_bytes": 0,
+                "att_legacy_bytes": 0,
+                "mail_att_bytes": 0,
+                "mail_bytes": int(r.get("db_bytes") or 0),
+            }
+        cur.execute("SELECT username, storage_path, size_bytes FROM mail_cache_attachments")
+        for r in cur.fetchall():
+            u = r["username"]
+            sz = int(r.get("size_bytes") or 0)
+            sp = str(r.get("storage_path") or "")
+            ent = usage.setdefault(u, {
+                "mail_db_bytes": 0, "att_on_data_dir_bytes": 0, "att_legacy_bytes": 0,
+                "mail_att_bytes": 0, "mail_bytes": 0,
+            })
+            if dd_cache_prefix and sp.startswith(dd_cache_prefix):
+                ent["att_on_data_dir_bytes"] += sz
+            else:
+                ent["att_legacy_bytes"] += sz
+            ent["mail_att_bytes"] += sz
+            ent["mail_bytes"] = ent["mail_db_bytes"] + ent["mail_att_bytes"]
+    return usage
+
+
+def get_user_unified_quota(conn, username, linux_used_bytes=None):
+    """Compute unified Samba Files + Mail Cache (MariaDB + attachments) usage against smb_users.quota_gb."""
+    dd = _get_data_dir(conn)
+    dd_cache_prefix = os.path.realpath(os.path.join(dd, MAIL_CACHE_SUBDIR_NAME)) + os.sep if dd else ""
+
+    quota_gb = 0
+    mail_db_bytes = 0
+    att_on_data_dir_bytes = 0
+    att_legacy_bytes = 0
+
+    with conn.cursor() as cur:
+        cur.execute("SELECT quota_gb FROM smb_users WHERE username=%s LIMIT 1", (username,))
+        urow = cur.fetchone()
+        if urow and urow.get("quota_gb"):
+            quota_gb = max(0, int(urow["quota_gb"]))
+
+        cur.execute(
+            """SELECT COALESCE(SUM(LENGTH(COALESCE(body_html,'')) + LENGTH(COALESCE(body_text,'')) + 512), 0) AS db_bytes
+               FROM mail_cache_messages WHERE username=%s""",
+            (username,),
+        )
+        mrow = cur.fetchone()
+        mail_db_bytes = int((mrow or {}).get("db_bytes") or 0)
+
+        cur.execute(
+            "SELECT storage_path, size_bytes FROM mail_cache_attachments WHERE username=%s",
+            (username,),
+        )
+        for r in cur.fetchall():
+            sz = int(r.get("size_bytes") or 0)
+            sp = str(r.get("storage_path") or "")
+            if dd_cache_prefix and sp.startswith(dd_cache_prefix):
+                att_on_data_dir_bytes += sz
+            else:
+                att_legacy_bytes += sz
+
+    if linux_used_bytes is None:
+        linux_used_bytes = _get_linux_quota_used_bytes(username, dd)
+    linux_used_bytes = max(0, int(linux_used_bytes or 0))
+
+    # Avoid double-counting: attachments stored under <data_dir>/.isrbox_mail_cache/<user>
+    # are owned by <user>, so Linux usrquota already counts them inside linux_used_bytes.
+    files_bytes = max(0, linux_used_bytes - att_on_data_dir_bytes)
+    mail_att_bytes = att_on_data_dir_bytes + att_legacy_bytes
+    mail_bytes = mail_db_bytes + mail_att_bytes
+    total_used_bytes = files_bytes + mail_bytes
+    quota_bytes = quota_gb * 1024 * 1024 * 1024
+    free_bytes = max(0, quota_bytes - total_used_bytes) if quota_bytes > 0 else 0
+    pct = round(min(100.0, (total_used_bytes / quota_bytes) * 100.0), 1) if quota_bytes > 0 else 0.0
+
+    return {
+        "quota_gb": quota_gb,
+        "quota_bytes": quota_bytes,
+        "files_bytes": files_bytes,
+        "mail_db_bytes": mail_db_bytes,
+        "mail_att_bytes": mail_att_bytes,
+        "mail_bytes": mail_bytes,
+        "total_used_bytes": total_used_bytes,
+        "free_bytes": free_bytes,
+        "pct": pct,
+        "over_quota": bool(quota_bytes > 0 and total_used_bytes >= quota_bytes),
+        "files_full": bool(quota_bytes > 0 and files_bytes >= quota_bytes),
+    }
+
+
+def enforce_user_mail_quota(conn, username, needed_bytes=0, linux_used_bytes=None):
+    """Ensure user's unified (Samba files + Mail cache) stays within smb_users.quota_gb.
+    Auto-evicts oldest cached attachments first, then oldest cached email bodies (never touches Samba files or IMAP)."""
+    q = get_user_unified_quota(conn, username, linux_used_bytes=linux_used_bytes)
+    if q["quota_bytes"] <= 0:
+        return {"allowed": True, "evicted_attachments": 0, "evicted_bodies": 0, "freed_bytes": 0, "quota": q}
+
+    needed_bytes = max(0, int(needed_bytes or 0))
+    projected = q["total_used_bytes"] + needed_bytes
+    if projected <= q["quota_bytes"]:
+        return {"allowed": True, "evicted_attachments": 0, "evicted_bodies": 0, "freed_bytes": 0, "quota": q}
+
+    # Add small headroom (min 2% of quota or 50 MB) so eviction doesn't thrash on every message
+    headroom = min(50 * 1024 * 1024, int(q["quota_bytes"] * 0.02))
+    target_free = (projected - q["quota_bytes"]) + headroom
+    freed = 0
+    ev_att = 0
+    ev_bod = 0
+
+    # Phase 1: Evict oldest cached attachments from disk
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT id, storage_path, size_bytes FROM mail_cache_attachments WHERE username=%s ORDER BY created_at ASC, id ASC LIMIT 500",
+            (username,),
+        )
+        att_rows = cur.fetchall()
+    del_att_ids = []
+    del_paths = []
+    for r in att_rows:
+        if freed >= target_free:
+            break
+        del_att_ids.append(int(r["id"]))
+        if r.get("storage_path"):
+            del_paths.append(r["storage_path"])
+        freed += int(r.get("size_bytes") or 0)
+        ev_att += 1
+    if del_att_ids:
+        with conn.cursor() as cur:
+            for i in range(0, len(del_att_ids), 200):
+                chunk = del_att_ids[i:i + 200]
+                ph = ",".join(["%s"] * len(chunk))
+                cur.execute(f"DELETE FROM mail_cache_attachments WHERE username=%s AND id IN ({ph})", [username] + chunk)
+        _unlink_cache_files(del_paths, conn)
+
+    # Phase 2: If still over quota, evict oldest cached email bodies (keeping headers intact!)
+    if freed < target_free:
+        with conn.cursor() as cur:
+            cur.execute(
+                """SELECT id, (LENGTH(COALESCE(body_html,'')) + LENGTH(COALESCE(body_text,''))) AS bsz
+                   FROM mail_cache_messages
+                   WHERE username=%s AND body_fetched=1
+                   ORDER BY date_ts ASC, id ASC LIMIT 500""",
+                (username,),
+            )
+            bod_rows = cur.fetchall()
+        ev_msg_ids = []
+        for r in bod_rows:
+            if freed >= target_free:
+                break
+            ev_msg_ids.append(int(r["id"]))
+            freed += int(r.get("bsz") or 0)
+            ev_bod += 1
+        if ev_msg_ids:
+            with conn.cursor() as cur:
+                for i in range(0, len(ev_msg_ids), 200):
+                    chunk = ev_msg_ids[i:i + 200]
+                    ph = ",".join(["%s"] * len(chunk))
+                    cur.execute(
+                        f"UPDATE mail_cache_messages SET body_fetched=0, body_html='', body_text='' WHERE username=%s AND id IN ({ph})",
+                        [username] + chunk,
+                    )
+
+    # Recompute unified quota (adjust simulated linux_used_bytes if passed in tests)
+    adj_linux = max(0, linux_used_bytes - freed) if linux_used_bytes is not None else None
+    q_after = get_user_unified_quota(conn, username, linux_used_bytes=adj_linux)
+    allowed = (q_after["total_used_bytes"] + needed_bytes) <= q_after["quota_bytes"]
+    return {
+        "allowed": allowed,
+        "evicted_attachments": ev_att,
+        "evicted_bodies": ev_bod,
+        "freed_bytes": freed,
+        "quota": q_after,
+    }
+
+
 def store_cached_attachment_bytes(conn, username, account_id, folder, uid, part_id, fname, ctype, payload):
-    """Save attachment bytes on disk under MAIL_CACHE_DIR and record in mail_cache_attachments."""
+    """Save attachment bytes on disk under <data_dir>/.isrbox_mail_cache/<user>/ (UID-owned for Linux quota) and record in mail_cache_attachments."""
     if not payload:
         return ""
+    # Enforce user's unified Samba + Mail quota before writing
+    enf = enforce_user_mail_quota(conn, username, needed_bytes=len(payload))
+    if not enf.get("allowed"):
+        return ""
+
     uid_int = int(uid)
     part_int = int(part_id)
     acc_id = int(account_id)
     fhash = _folder_hash(folder)
-    target_dir = os.path.join(MAIL_CACHE_DIR, _safe_user_seg(username), str(acc_id), fhash)
-    os.makedirs(target_dir, mode=0o700, exist_ok=True)
-    target_path = os.path.join(target_dir, f"{uid_int}_{part_int}.bin")
-    tmp_path = target_path + f".tmp.{os.getpid()}"
-    with open(tmp_path, "wb") as f:
-        f.write(payload)
+    root_dir = get_cache_root(conn)
+    os.makedirs(root_dir, mode=0o700, exist_ok=True)
     try:
-        os.chmod(tmp_path, 0o600)
+        os.chmod(root_dir, 0o700)
     except OSError:
         pass
-    os.replace(tmp_path, target_path)
+    user_dir = os.path.join(root_dir, _safe_user_seg(username))
+    acc_dir = os.path.join(user_dir, str(acc_id))
+    target_dir = os.path.join(acc_dir, fhash)
+    os.makedirs(target_dir, mode=0o700, exist_ok=True)
+    for d_path in (user_dir, acc_dir, target_dir):
+        _chown_for_user_quota(d_path, username)
+
+    target_path = os.path.join(target_dir, f"{uid_int}_{part_int}.bin")
+    tmp_path = target_path + f".tmp.{os.getpid()}"
+    try:
+        with open(tmp_path, "wb") as f:
+            f.write(payload)
+        try:
+            os.chmod(tmp_path, 0o600)
+        except OSError:
+            pass
+        _chown_for_user_quota(tmp_path, username)
+        os.replace(tmp_path, target_path)
+    except OSError as e:
+        if os.path.exists(tmp_path):
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        if e.errno in (errno.EDQUOT, errno.ENOSPC):
+            return ""
+        raise
+
     sha = hashlib.sha256(payload).hexdigest()
     safe_name = str(fname or f"attachment_{part_int}")[:255]
     safe_ctype = str(ctype or "application/octet-stream")[:128]
@@ -193,7 +502,7 @@ def get_cached_attachment_bytes(conn, username, account_id, folder, uid, part_id
     if not row:
         return None
     sp = row.get("storage_path") or ""
-    if not _is_path_in_dir(sp, MAIL_CACHE_DIR) or not os.path.isfile(sp):
+    if not _is_allowed_cache_path(sp, conn) or not os.path.isfile(sp):
         return None
     try:
         with open(sp, "rb") as f:
@@ -227,8 +536,9 @@ def _auto_cache_attachments_from_msg(conn, username, account_id, folder, uid, ms
         if 0 < len(payload) <= max_bytes:
             clean_name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", os.path.basename(fname or f"attachment_{part_idx}")).strip(".") or f"attachment_{part_idx}"
             try:
-                store_cached_attachment_bytes(conn, username, account_id, folder, uid, part_idx, clean_name, ctype, payload)
-                cached_part_ids.add(str(part_idx))
+                saved_p = store_cached_attachment_bytes(conn, username, account_id, folder, uid, part_idx, clean_name, ctype, payload)
+                if saved_p:
+                    cached_part_ids.add(str(part_idx))
             except Exception:
                 pass
     return cached_part_ids
@@ -419,7 +729,7 @@ def _delete_cached_folder_messages(conn, username, account_id, folder, uids=None
                     f"DELETE FROM mail_cache_messages WHERE username=%s AND account_id=%s AND folder=%s AND uid IN ({ph})",
                     [username, acc_id, str(folder)] + chunk,
                 )
-    _unlink_cache_files(paths)
+    _unlink_cache_files(paths, conn)
 
 
 def _get_uidvalidity_from_imap(M):
@@ -548,27 +858,32 @@ def _sync_single_folder_on_conn(conn, M, username, acc, folder_info, full=False,
 
     # 4. Backfill full bodies + auto-cache attachments for newest messages missing body_fetched=1
     if max_bodies > 0:
-        with conn.cursor() as cur:
-            cur.execute(
-                """SELECT uid FROM mail_cache_messages
-                   WHERE username=%s AND account_id=%s AND folder=%s AND body_fetched=0
-                   ORDER BY date_ts DESC, uid DESC LIMIT %s""",
-                (username, acc_id, fname, int(max_bodies)),
-            )
-            missing_body_uids = [int(r["uid"]) for r in cur.fetchall()]
-        for u_int in missing_body_uids:
-            try:
-                ftyp, fdata = M.uid("FETCH", str(u_int), "(FLAGS BODY.PEEK[])")
-                if ftyp != "OK" or not fdata or not isinstance(fdata[0], tuple):
+        q_chk = enforce_user_mail_quota(conn, username)
+        if q_chk.get("allowed"):
+            with conn.cursor() as cur:
+                cur.execute(
+                    """SELECT uid FROM mail_cache_messages
+                       WHERE username=%s AND account_id=%s AND folder=%s AND body_fetched=0
+                       ORDER BY date_ts DESC, uid DESC LIMIT %s""",
+                    (username, acc_id, fname, int(max_bodies)),
+                )
+                missing_body_uids = [int(r["uid"]) for r in cur.fetchall()]
+            for u_int in missing_body_uids:
+                try:
+                    ftyp, fdata = M.uid("FETCH", str(u_int), "(FLAGS BODY.PEEK[])")
+                    if ftyp != "OK" or not fdata or not isinstance(fdata[0], tuple):
+                        continue
+                    meta_line = fdata[0][0].decode("utf-8", errors="replace")
+                    raw_bytes = fdata[0][1]
+                    m_fl = re.search(r"FLAGS\s+\(([^)]*)\)", meta_line, re.I)
+                    fl_str = m_fl.group(1) if m_fl else ""
+                    cache_upsert_full_message(conn, username, acc, fname, u_int, raw_bytes, fl_str, uidvalidity=uidvalidity, mark_seen=False)
+                    fetched_bodies += 1
+                    if fetched_bodies % 5 == 0:
+                        if not enforce_user_mail_quota(conn, username).get("allowed"):
+                            break
+                except Exception:
                     continue
-                meta_line = fdata[0][0].decode("utf-8", errors="replace")
-                raw_bytes = fdata[0][1]
-                m_fl = re.search(r"FLAGS\s+\(([^)]*)\)", meta_line, re.I)
-                fl_str = m_fl.group(1) if m_fl else ""
-                cache_upsert_full_message(conn, username, acc, fname, u_int, raw_bytes, fl_str, uidvalidity=uidvalidity, mark_seen=False)
-                fetched_bodies += 1
-            except Exception:
-                continue
 
     # Update folder metadata & counts
     with conn.cursor() as cur:
@@ -676,13 +991,19 @@ def sync_account(conn, username, account_id, full=False, quick=False, target_fol
                 total_deleted += res["deleted"]
                 remaining_body_budget = max(0, remaining_body_budget - res["bodies"])
 
+            # Final unified Samba + Mail quota enforcement pass (auto-evicts oldest cache if over user quota)
+            q_enf = enforce_user_mail_quota(conn, username)
+            sync_err_note = ""
+            if not q_enf.get("allowed"):
+                sync_err_note = "Quota disque utilisateur atteint — mise en cache des nouveaux corps/pièces jointes en pause."
+
             with conn.cursor() as cur:
                 cur.execute(
                     """UPDATE mail_accounts
-                       SET last_sync_at=NOW(), last_sync_status='ok', last_sync_error='',
+                       SET last_sync_at=NOW(), last_sync_status='ok', last_sync_error=%s,
                            quota_json=%s, delimiter=%s
                        WHERE id=%s""",
-                    (json.dumps(quota) if quota else "", delim[:8], acc_id),
+                    (sync_err_note, json.dumps(quota) if quota else "", delim[:8], acc_id),
                 )
 
             return {
@@ -693,6 +1014,9 @@ def sync_account(conn, username, account_id, full=False, quick=False, target_fol
                 "bodies_cached": total_bodies,
                 "deleted_messages": total_deleted,
                 "queue_flushed": q_res.get("processed", 0),
+                "evicted_attachments": q_enf.get("evicted_attachments", 0),
+                "evicted_bodies": q_enf.get("evicted_bodies", 0),
+                "local_quota": q_enf.get("quota"),
                 "offline": False,
             }
         except Exception as e:
@@ -767,6 +1091,7 @@ def get_cached_folders(conn, username, acc):
     return {
         "folders": folders,
         "quota": quota,
+        "local_quota": get_user_unified_quota(conn, username),
         "delimiter": acc.get("delimiter") or "/",
         "cached": True,
         "offline": (acc.get("last_sync_status") == "offline"),
@@ -944,7 +1269,7 @@ def get_cached_message(conn, username, acc, folder, uid):
     cached_parts = {
         str(ar["part_id"])
         for ar in att_rows
-        if ar.get("storage_path") and _is_path_in_dir(ar["storage_path"], MAIL_CACHE_DIR) and os.path.isfile(ar["storage_path"])
+        if ar.get("storage_path") and _is_allowed_cache_path(ar["storage_path"], conn) and os.path.isfile(ar["storage_path"])
     }
 
     if not row.get("body_fetched"):
@@ -1219,7 +1544,7 @@ def purge_account_cache(conn, username, account_id=0):
                 "UPDATE mail_accounts SET last_sync_at=NULL, last_sync_status='idle', last_sync_error='' WHERE username=%s AND id=%s",
                 (username, acc_id),
             )
-            acc_dir = os.path.join(MAIL_CACHE_DIR, _safe_user_seg(username), str(acc_id))
+            sub_segs = (_safe_user_seg(username), str(acc_id))
         else:
             cur.execute("SELECT storage_path FROM mail_cache_attachments WHERE username=%s", (username,))
             paths = [r["storage_path"] for r in cur.fetchall() if r.get("storage_path")]
@@ -1230,19 +1555,21 @@ def purge_account_cache(conn, username, account_id=0):
                 "UPDATE mail_accounts SET last_sync_at=NULL, last_sync_status='idle', last_sync_error='' WHERE username=%s",
                 (username,),
             )
-            acc_dir = os.path.join(MAIL_CACHE_DIR, _safe_user_seg(username))
+            sub_segs = (_safe_user_seg(username),)
 
-    _unlink_cache_files(paths)
-    if _is_path_in_dir(acc_dir, MAIL_CACHE_DIR) and os.path.isdir(acc_dir):
-        try:
-            shutil.rmtree(acc_dir, ignore_errors=True)
-        except Exception:
-            pass
+    _unlink_cache_files(paths, conn)
+    for root in _allowed_cache_roots(conn):
+        acc_dir = os.path.join(root, *sub_segs)
+        if _is_path_in_dir(acc_dir, root) and os.path.isdir(acc_dir):
+            try:
+                shutil.rmtree(acc_dir, ignore_errors=True)
+            except Exception:
+                pass
     return {"ok": True, "purged_files": len(paths)}
 
 
 def get_cache_status(conn, username):
-    """Return full local DB cache statistics, per-account config, and offline queue items."""
+    """Return full local DB cache statistics, unified Samba+Mail quota, per-account config, and offline queue items."""
     with conn.cursor() as cur:
         cur.execute(
             """SELECT id, label, email_address, color, cache_enabled, sync_days, sync_interval_min,
@@ -1348,6 +1675,7 @@ def get_cache_status(conn, username):
     return {
         "accounts": accounts_out,
         "totals": totals,
+        "local_quota": get_user_unified_quota(conn, username),
         "queue": queue_out,
         "pending_queue": sum(1 for q in queue_out if q["status"] in ("pending", "error")),
     }

@@ -3356,12 +3356,40 @@ def api_status(conn):
         cur.execute("SELECT username, public_key, ip_address, enabled, internet_access FROM wg_peers ORDER BY username")
         db_wg_peers = cur.fetchall()
 
+    mail_usage = {}
+    try:
+        script_dir = os.path.dirname(os.path.abspath(__file__))
+        if script_dir not in sys.path:
+            sys.path.insert(0, script_dir)
+        import mail_cache as mc
+        mail_usage = mc.get_mail_usage_by_user(conn, data_dir)
+    except Exception:
+        mail_usage = {}
+
     users = []
     for u in db_users:
         uname = u["username"]
         grps = [m["group_name"] for m in db_members if m["username"] == uname]
         q = u_used.get(uname, {"used_kb": 0, "hard_kb": u["quota_gb"] * 1048576})
-        users.append({"name": uname, "groups": grps, "used_kb": q["used_kb"], "hard_kb": q["hard_kb"]})
+        mu = mail_usage.get(uname, {})
+        linux_bytes = int(q["used_kb"] or 0) * 1024
+        att_on_dd = int(mu.get("att_on_data_dir_bytes") or 0)
+        att_leg = int(mu.get("att_legacy_bytes") or 0)
+        mail_db_b = int(mu.get("mail_db_bytes") or 0)
+        files_b = max(0, linux_bytes - att_on_dd)
+        mail_att_b = att_on_dd + att_leg
+        mail_b = mail_db_b + mail_att_b
+        total_used_kb = (files_b + mail_b) // 1024
+        users.append({
+            "name": uname,
+            "groups": grps,
+            "used_kb": total_used_kb,
+            "files_kb": files_b // 1024,
+            "mail_kb": mail_b // 1024,
+            "mail_db_kb": mail_db_b // 1024,
+            "mail_att_kb": mail_att_b // 1024,
+            "hard_kb": q["hard_kb"],
+        })
 
     groups = []
     for g in db_groups:
@@ -6060,7 +6088,15 @@ def dispatch_command(argv, conn):
         q = int(argv[3]) if argv[3].isdigit() else 0
         set_user_quota(u, q, data_dir)
         sync_system_to_db(conn)
-        log_audit(conn, "QUOTA_USER", u, f"Quota={q} GB")
+        try:
+            script_dir = os.path.dirname(os.path.abspath(__file__))
+            if script_dir not in sys.path:
+                sys.path.insert(0, script_dir)
+            import mail_cache as mc
+            mc.enforce_user_mail_quota(conn, u)
+        except Exception:
+            pass
+        log_audit(conn, "QUOTA_USER", u, f"Quota={q} GB (Files + Mail)")
         return "OK"
     elif cmd == "--api-del-user":
         data_dir = get_data_dir(conn)
@@ -6083,6 +6119,19 @@ def dispatch_command(argv, conn):
             u_dir = os.path.realpath(os.path.join(users_root, u))
             if u_dir.startswith(users_root + os.sep) and os.path.isdir(u_dir):
                 shutil.rmtree(u_dir, ignore_errors=True)
+        try:
+            script_dir = os.path.dirname(os.path.abspath(__file__))
+            if script_dir not in sys.path:
+                sys.path.insert(0, script_dir)
+            import mail_cache as mc
+            mc.purge_account_cache(conn, u, 0)
+            with conn.cursor() as cur:
+                cur.execute("SELECT attachments_json FROM mail_offline_queue WHERE username=%s", (u,))
+                for qr in cur.fetchall():
+                    mc._unlink_queue_files(qr.get("attachments_json"))
+                cur.execute("DELETE FROM mail_offline_queue WHERE username=%s", (u,))
+        except Exception:
+            pass
         try:
             with conn.cursor() as cur:
                 cur.execute("DELETE FROM webdav_app_passwords WHERE username=%s", (u,))

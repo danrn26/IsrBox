@@ -607,6 +607,9 @@ function renderAdminHub(meta, opts = {}) {
       const slug = u.name.replace(/[^a-zA-Z0-9_-]/g, '_');
       const curQ = Math.round((u.hard_kb || 0) / 1048576);
       const usedGb = ((u.used_kb || 0) / 1048576).toFixed(2);
+      const filesGb = ((u.files_kb != null ? u.files_kb : (u.used_kb || 0)) / 1048576).toFixed(2);
+      const mailKb = u.mail_kb || 0;
+      const mailLbl = mailKb >= 1048576 ? `${(mailKb / 1048576).toFixed(2)} GB` : `${(mailKb / 1024).toFixed(1)} MB`;
       const pct = u.hard_kb > 0 ? Math.min(100, Math.round((u.used_kb / u.hard_kb) * 100)) : 0;
       const gTags = (u.groups || []).length ? u.groups.map(g => `<span class="tag">${escHtml(g)}</span>`).join('') : '-';
       const presetsHtml = QUOTA_PRESETS.map(([v, l]) => `<button type="button" class="preset-btn" onclick="setSiblingInputVal(this, ${v})">${l}</button>`).join('');
@@ -615,6 +618,7 @@ function renderAdminHub(meta, opts = {}) {
         <td><strong>${escHtml(u.name)}</strong></td>
         <td>
           <small>${u.hard_kb > 0 ? `${usedGb} / ${curQ} GB (${pct}%)` : `${usedGb} GB / ∞`}</small>
+          ${mailKb > 0 ? `<div style="font-size:.71rem;color:var(--win-muted);margin-top:1px" title="${escHtml(fwTri('Unified user quota (Samba files + local mail cache)', 'Quota global utilisateur (fichiers Samba + cache mails)', 'Cuota unificada (archivos Samba + caché correo)'))}">📁 ${filesGb} GB · 📧 ${mailLbl}</div>` : ''}
           ${u.hard_kb > 0 ? `<div class="bar ${pct>=95?'crit':(pct>=80?'warn':'')}"><div style="width:${pct}%"></div></div>` : ''}
           <div style="margin-top:4px">${gTags}</div>
         </td>

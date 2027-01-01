@@ -621,6 +621,7 @@ def mail_list_folders(conn, username, account_id, force_sync=False):
         return {
             "folders": _list_folders_on_conn(M),
             "quota": _get_imap_quota(M),
+            "local_quota": mc.get_user_unified_quota(conn, username),
             "delimiter": _get_imap_delimiter(M),
             "cached": False,
         }

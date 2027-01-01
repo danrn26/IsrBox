@@ -762,16 +762,32 @@
 
         const pendSched = state.scheduled.filter(s => s.status === 'pending').length;
         const pendSnooze = state.snoozes.length;
-        const quotaHtml = state.quota ? (() => {
+        const fmtQSz = (b) => typeof formatBytes === 'function' ? formatBytes(b || 0) : `${((b || 0) / 1048576).toFixed(1)} Mo`;
+        const imapQuotaHtml = state.quota ? (() => {
           const usedMb = (state.quota.used_kb / 1024).toFixed(1);
           const limMb = (state.quota.limit_kb / 1024).toFixed(0);
           const cls = state.quota.pct >= 90 ? 'crit' : (state.quota.pct >= 75 ? 'warn' : '');
           return `
-            <div class="ml-quota-box" title="${usedMb} Mo / ${limMb} Mo (${state.quota.pct}%)">
-              <div style="display:flex;justify-content:space-between"><span>💾 Quota</span><span>${state.quota.pct}%</span></div>
+            <div class="ml-quota-box" title="IMAP : ${usedMb} Mo / ${limMb} Mo (${state.quota.pct}%)">
+              <div style="display:flex;justify-content:space-between"><span>☁️ IMAP</span><span>${state.quota.pct}%</span></div>
               <div class="ml-quota-bar"><div class="ml-quota-fill ${cls}" style="width:${state.quota.pct}%"></div></div>
             </div>`;
         })() : '';
+        const localQuotaHtml = (state.localQuota && state.localQuota.quota_bytes > 0) ? (() => {
+          const lq = state.localQuota;
+          const pct = Math.min(100, Math.round(lq.pct || 0));
+          const cls = pct >= 95 ? 'crit' : (pct >= 80 ? 'warn' : '');
+          const tip = `${mT('IsrBox Unified Quota', 'Quota global IsrBox')} : ${fmtQSz(lq.total_used_bytes)} / ${lq.quota_gb} Go (${mT('Files', 'Fichiers')}: ${fmtQSz(lq.files_bytes)} · ${mT('Mail', 'Mails')}: ${fmtQSz(lq.mail_bytes)})`;
+          return `
+            <div class="ml-quota-box" title="${escHtml(tip)}">
+              <div style="display:flex;justify-content:space-between"><span>💾 IsrBox</span><span>${pct}%</span></div>
+              <div class="ml-quota-bar"><div class="ml-quota-fill ${cls}" style="width:${pct}%"></div></div>
+              <div style="font-size:.66rem;color:var(--win-muted);margin-top:2px;display:flex;justify-content:space-between">
+                <span>📁 ${fmtQSz(lq.files_bytes)}</span><span>📧 ${fmtQSz(lq.mail_bytes)}</span>
+              </div>
+            </div>`;
+        })() : '';
+        const quotaHtml = `${localQuotaHtml}${imapQuotaHtml}`;
 
         const tagsRows = state.tags.map(t => `
           <div class="ml-folder-row ml-tag-row ${String(state.activeTagId) === String(t.id) ? 'active' : ''}" data-tid="${t.id}">
@@ -2930,7 +2946,30 @@
             const refAcc = selCacheAcc > 0 ? (accs.find(a => a.id === selCacheAcc) || accs[0]) : accs[0];
             const tot = st.totals || {};
             const qItems = st.queue || [];
+            const lq = st.local_quota || null;
+            if (lq) state.localQuota = lq;
+            const lqHtml = lq ? (() => {
+              const hasLim = (lq.quota_bytes || 0) > 0;
+              const pct = hasLim ? Math.min(100, Math.round(lq.pct || 0)) : 0;
+              const barCol = pct >= 95 ? '#ef4444' : (pct >= 80 ? '#f59e0b' : '#22c55e');
+              return `
+                <div style="padding:9px 10px;border:1px solid ${lq.over_quota ? '#ef4444' : 'var(--win-border)'};border-radius:8px;background:var(--win-bg);margin-bottom:10px">
+                  <div style="display:flex;justify-content:space-between;align-items:center;font-size:.78rem;margin-bottom:5px">
+                    <strong>💾 ${mT('Unified User Quota (Files + Mail)', 'Quota global utilisateur (Fichiers + Mails)')}</strong>
+                    <span style="font-weight:700;color:${lq.over_quota ? '#ef4444' : 'var(--win-text)'}">
+                      ${hasLim ? `${fmtSz(lq.total_used_bytes)} / ${lq.quota_gb} Go (${pct}%)` : `${fmtSz(lq.total_used_bytes)} / ∞ (${mT('Unlimited', 'Illimité')})`}
+                    </span>
+                  </div>
+                  ${hasLim ? `<div style="height:7px;border-radius:999px;background:var(--win-border);overflow:hidden;margin-bottom:5px"><div style="height:100%;width:${pct}%;background:${barCol};transition:width .25s"></div></div>` : ''}
+                  <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;font-size:.72rem;color:var(--win-muted)">
+                    <span>📁 ${mT('Samba Files', 'Fichiers Samba')} : <strong>${fmtSz(lq.files_bytes)}</strong> · 📧 ${mT('Local Mail (DB + Att.)', 'Mails locaux (BDD + PJ)')} : <strong>${fmtSz(lq.mail_bytes)}</strong></span>
+                    <span>${hasLim ? mT('Auto-evicts oldest mail cache if quota is reached (IMAP & files untouched)', 'Nettoyage auto du cache mail le plus ancien si quota atteint (fichiers & IMAP intacts)') : ''}</span>
+                  </div>
+                  ${lq.files_full ? `<div style="margin-top:5px;font-size:.74rem;color:#ef4444">⚠️ ${mT('Your Samba files have reached your global quota. Free disk space to resume local email caching.', 'Vos fichiers Samba atteignent le quota global. Libérez de l\'espace disque pour reprendre le cache local des mails.')}</div>` : ''}
+                </div>`;
+            })() : '';
             cacheBody.innerHTML = `
+              ${lqHtml}
               <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px">
                 <div style="padding:8px;border:1px solid var(--win-border);border-radius:8px;background:var(--win-bg)">
                   <div style="font-size:.7rem;color:var(--win-muted)">${mT('Cached emails', 'Emails en base')}</div>
@@ -3409,6 +3448,7 @@
         if (!res.ok) { setSyncState('err', res.error); if (!silent) showToast(res.error || 'IMAP error', 'err'); return; }
         state.folders = res.folders || [];
         state.quota = res.quota || null;
+        if (res.local_quota) state.localQuota = res.local_quota;
         state.delimiter = res.delimiter || '/';
         if (!state.folders.some(f => f.name === state.folder)) {
           const inbox = state.folders.find(f => f.role === 'inbox');
