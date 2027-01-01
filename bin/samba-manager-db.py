@@ -3981,7 +3981,30 @@ def api_status(conn):
         "app_store": _get_store_admin_overview(conn, opt_mods),
         "quickconnect": _get_qc_admin_overview(),
         "chat": _get_chat_admin_overview(conn),
+        "user_limit": _get_user_limit_info(conn, len(users)),
     }
+
+
+def _get_user_limit_info(conn, current_users=None):
+    try:
+        if BIN_DIR not in sys.path:
+            sys.path.insert(0, BIN_DIR)
+        import pro_manager as pm
+        return pm.get_user_limit_info(conn=conn, current_users=current_users)
+    except Exception:
+        cnt = int(current_users or 0)
+        return {
+            "edition": "free",
+            "plan": "free",
+            "plan_label": "IsrBox Free",
+            "license_valid": False,
+            "max_users": 10,
+            "user_count": cnt,
+            "remaining": max(0, 10 - cnt),
+            "at_limit": cnt >= 10,
+            "exceeded": cnt > 10,
+            "upgrade_url": "https://isrgo.com/#pricing",
+        }
 
 def _get_chat_mod():
     if BIN_DIR not in sys.path:
@@ -6733,6 +6756,10 @@ def dispatch_command(argv, conn):
         q = int(argv[4]) if len(argv) > 4 and argv[4].isdigit() else 0
         if not u or not p:
             raise RuntimeError("Missing parameters")
+        if BIN_DIR not in sys.path:
+            sys.path.insert(0, BIN_DIR)
+        import pro_manager as pm
+        pm.check_can_add_user(conn, u)
         if run(["id", "--", u]).returncode != 0:
             run(["useradd", "-M", "-s", "/usr/sbin/nologin", "--", u])
         run(["usermod", "-aG", "smbusers", "--", u])

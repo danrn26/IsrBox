@@ -686,20 +686,50 @@ function renderAdminHub(meta, opts = {}) {
       </tr>`;
     }).join('');
 
+    const ulim = d.user_limit || { plan_label: 'IsrBox Free', max_users: 10, user_count: users.length, at_limit: users.length >= 10, upgrade_url: 'https://isrgo.com/#pricing' };
+    const uMax = Number(ulim.max_users || 0);
+    const uAtLimit = !!(uMax > 0 && users.length >= uMax);
+    const uNearLimit = !!(uMax > 0 && !uAtLimit && users.length >= Math.ceil(uMax * 0.8));
+    const uPillStyle = uAtLimit
+      ? 'background:rgba(239,68,68,.18);color:#f87171;border:1px solid rgba(239,68,68,.38);'
+      : (uNearLimit ? 'background:rgba(245,158,11,.18);color:#fbbf24;border:1px solid rgba(245,158,11,.38);' : '');
+    const uCounterTxt = uMax > 0 ? `${users.length} / ${uMax}` : `${users.length}`;
+    const uUpgradeUrl = String(ulim.upgrade_url || 'https://isrgo.com/#pricing');
+    const limitBannerHtml = uAtLimit ? `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 14px;border-radius:10px;background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.4);margin-bottom:12px;font-size:.84rem;">
+        <div>
+          <strong style="color:#fbbf24;">👑 ${escHtml(fwTri(
+            `User limit reached (${users.length}/${uMax} on ${ulim.plan_label})`,
+            `Limite d'utilisateurs atteinte (${users.length}/${uMax} sur ${ulim.plan_label})`,
+            `Límite de usuarios alcanzado (${users.length}/${uMax} en ${ulim.plan_label})`
+          ))}</strong><br>
+          <span style="color:var(--win-muted);">${escHtml(fwTri(
+            'Upgrade to IsrBox Pro (25 users) or Pro+ (50 users) to add more accounts.',
+            'Passez à IsrBox Pro (25 utilisateurs) ou Pro+ (50 utilisateurs) pour ajouter plus de comptes.',
+            'Actualiza a IsrBox Pro (25 usuarios) o Pro+ (50 usuarios) para añadir más cuentas.'
+          ))}</span>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <a href="${escHtml(uUpgradeUrl)}" target="_blank" rel="noopener" class="btn-win" style="text-decoration:none;background:linear-gradient(135deg,#f59e0b,#d97706);color:#0b0d12;border:none;font-weight:700;">👑 ${escHtml(fwTri('Upgrade on isrgo.com', 'Passer à Pro (isrgo.com)', 'Actualizar en isrgo.com'))}</a>
+          <button type="button" class="btn-win sec" onclick="admNavTo('pro')">🔑 ${escHtml(fwTri('Activate Pro Key', 'Activer ma clé Pro', 'Activar clave Pro'))}</button>
+        </div>
+      </div>` : '';
+
     box.innerHTML = `
       <div class="card">
         <div class="card-header">
-          <h2>👤 ${escHtml(t('adm_users_h'))} <span class="sec-pill">${users.length}</span></h2>
+          <h2>👤 ${escHtml(t('adm_users_h'))} <span class="sec-pill" style="${uPillStyle}">${escHtml(uCounterTxt)}</span> <span class="sec-pill" style="font-size:.72rem;opacity:.88;">${escHtml(ulim.plan_label || 'IsrBox Free')}</span></h2>
           <input type="search" class="adm-inline-search" placeholder="${escHtml(fwTri('Filter users...', 'Filtrer les utilisateurs...', 'Filtrar usuarios...'))}" oninput="const q=this.value.trim().toLowerCase();this.closest('.card').querySelectorAll('.adm-user-row').forEach(tr=>{tr.style.display=!q||tr.dataset.uname.includes(q)?'':'none';})">
         </div>
+        ${limitBannerHtml}
         <details class="sec-details" style="margin:0 0 12px 0">
           <summary><span>➕ ${escHtml(fwTri('Add a new user', 'Ajouter un nouvel utilisateur', 'Añadir un nuevo usuario'))}</span><span style="font-size:.73rem;color:var(--win-muted)">▾</span></summary>
           <form onsubmit="handleAdminForm(event, this)" class="add-bar" style="margin-top:10px;margin-bottom:0">
             <input type="hidden" name="sub_action" value="add_user">
-            <input type="text" name="user" placeholder="${escHtml(t('ph_username'))}" required pattern="[a-zA-Z0-9._-]+">
-            <input type="password" name="pass" placeholder="${escHtml(t('ph_password'))}" required>
-            <input type="number" name="quota" placeholder="GB" min="0" value="0">
-            <button type="submit" class="btn-win">${escHtml(t('btn_add'))}</button>
+            <input type="text" name="user" placeholder="${escHtml(t('ph_username'))}" required pattern="[a-zA-Z0-9._-]+" ${uAtLimit ? 'disabled' : ''}>
+            <input type="password" name="pass" placeholder="${escHtml(t('ph_password'))}" required ${uAtLimit ? 'disabled' : ''}>
+            <input type="number" name="quota" placeholder="GB" min="0" value="0" ${uAtLimit ? 'disabled' : ''}>
+            <button type="submit" class="btn-win" ${uAtLimit ? 'disabled' : ''}>${escHtml(t('btn_add'))}</button>
           </form>
         </details>
         <table class="win-table">

@@ -35,6 +35,8 @@ EMBEDDED_PUBKEY_FILE = os.path.join(APP_DIR, "bin", "pro_public.pem")
 LOCAL_PUBKEY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pro_public.pem")
 
 LICENSE_PREFIX = "ISRBOX-PRO."
+FREE_MAX_USERS = 10
+UPGRADE_URL = "https://isrgo.com/#pricing"
 MAX_PACK_BYTES = 120 * 1024 * 1024  # 120 MB safety cap
 SAFE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,48}\Z")
 
@@ -317,24 +319,83 @@ def save_update_config(payload) -> dict:
     return {"ok": True, "config": cfg}
 
 
+def get_user_limit_info(conn=None, current_users=None, lic=None) -> dict:
+    """Compute effective Samba user quota based on active Ed25519 license (10 on Free)."""
+    if lic is None:
+        lic = verify_license_key(read_stored_license())
+    if current_users is not None:
+        user_count = max(0, int(current_users))
+    else:
+        user_count = 0
+        if conn is not None:
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT COUNT(*) AS c FROM smb_users")
+                    row = cur.fetchone()
+                    if isinstance(row, dict):
+                        user_count = int(row.get("c") or 0)
+                    elif row:
+                        user_count = int(row[0] or 0)
+            except Exception:
+                user_count = 0
+
+    payload = lic.get("payload") or {}
+    if lic.get("valid"):
+        plan = str(payload.get("plan") or "pro").lower()
+        plan_label = "IsrBox Pro+" if plan == "pro_cloud" else "IsrBox Pro"
+        max_users = max(0, int(payload.get("max_users") or 0))
+    else:
+        plan = "free"
+        plan_label = "IsrBox Free"
+        max_users = FREE_MAX_USERS
+
+    at_limit = bool(max_users > 0 and user_count >= max_users)
+    exceeded = bool(max_users > 0 and user_count > max_users)
+    remaining = max(0, max_users - user_count) if max_users > 0 else None
+    return {
+        "edition": "pro" if lic.get("valid") else "free",
+        "plan": plan,
+        "plan_label": plan_label,
+        "license_valid": bool(lic.get("valid")),
+        "max_users": max_users,
+        "user_count": user_count,
+        "remaining": remaining,
+        "at_limit": at_limit,
+        "exceeded": exceeded,
+        "upgrade_url": UPGRADE_URL,
+    }
+
+
+def check_can_add_user(conn, username: str = "") -> dict:
+    """Enforce Free (10) / Pro (25) / Pro+ (50) user limit before adding a new Samba user."""
+    u = str(username or "").strip()
+    if conn is not None and u:
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1 FROM smb_users WHERE username=%s LIMIT 1", (u,))
+                if cur.fetchone():
+                    return get_user_limit_info(conn)
+        except Exception:
+            pass
+    info = get_user_limit_info(conn)
+    if info["at_limit"]:
+        raise RuntimeError(
+            f"Limite d'utilisateurs atteinte ({info['user_count']}/{info['max_users']} sur {info['plan_label']}). "
+            f"Passez à IsrBox Pro (25 utilisateurs) ou Pro+ (50 utilisateurs) sur {UPGRADE_URL} "
+            f"puis activez votre clé dans Administration → Édition Pro."
+        )
+    return info
+
+
 def get_pro_status(conn=None, pro_dir: str = PRO_DIR) -> dict:
     """Return full status bundle for Admin panel and Desktop/Mobile boot."""
     raw_key = read_stored_license()
     lic = verify_license_key(raw_key)
     pack = discover_pro_pack(pro_dir=pro_dir, license_payload=lic.get("payload") if lic["valid"] else None)
 
-    user_count = 0
-    user_limit_exceeded = False
-    if conn is not None:
-        try:
-            with conn.cursor() as cur:
-                cur.execute("SELECT COUNT(*) AS c FROM smb_users")
-                user_count = int((cur.fetchone() or {}).get("c") or 0)
-        except Exception:
-            user_count = 0
-    max_u = int((lic.get("payload") or {}).get("max_users") or 0)
-    if lic["valid"] and max_u > 0 and user_count > max_u:
-        user_limit_exceeded = True
+    ulim = get_user_limit_info(conn=conn, lic=lic)
+    user_count = ulim["user_count"]
+    user_limit_exceeded = bool(lic["valid"] and ulim["exceeded"])
 
     active = bool(lic["valid"] and pack["installed"] and not user_limit_exceeded)
     pubkey_ok = bool(_read_pubkey_path())
@@ -352,6 +413,7 @@ def get_pro_status(conn=None, pro_dir: str = PRO_DIR) -> dict:
         "license_masked": masked_key,
         "license": lic.get("payload") or {},
         "user_count": user_count,
+        "user_limit": ulim,
         "user_limit_exceeded": user_limit_exceeded,
         "pro_installed": bool(pack["installed"]),
         "pro_version": pack["version"],
