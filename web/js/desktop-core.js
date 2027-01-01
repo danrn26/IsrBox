@@ -1862,6 +1862,7 @@ function toggleStartMenu(forceState = null) {
   else sm.classList.toggle('open', forceState);
   if (sm.classList.contains('open')) {
     toggleAppearancePopover(false);
+    if (typeof toggleNotificationCenter === 'function') toggleNotificationCenter(false);
     const inp = document.getElementById('start-app-search');
     if (inp) {
       inp.value = '';
@@ -1879,6 +1880,7 @@ function toggleAppearancePopover(forceState = null) {
   if (btn) btn.classList.toggle('open', open);
   if (open) {
     toggleStartMenu(false);
+    if (typeof toggleNotificationCenter === 'function') toggleNotificationCenter(false);
     syncAppearanceUI();
   }
 }
@@ -1975,7 +1977,7 @@ function deskPxToCell(left, top, bounds) {
 function layoutDesktopIcons() {
   const desk = document.getElementById('desktop-area');
   if (!desk) return;
-  const icons = Array.from(desk.querySelectorAll('.desktop-icon:not(.store-hidden)'));
+  const icons = Array.from(desk.querySelectorAll('.desktop-icon:not(.store-hidden):not(.user-desk-hidden)'));
   const bounds = getDesktopGridBounds();
   const saved = loadDesktopIconPositions();
   const occupied = new Set();
@@ -4943,6 +4945,7 @@ function hideContextMenus() {
   if (m1) m1.style.display = 'none';
   if (m2) m2.style.display = 'none';
   if (m3) m3.style.display = 'none';
+  if (typeof hideShellContextMenu === 'function') hideShellContextMenu();
 }
 document.addEventListener('click', (e) => { if (!e.target.closest('.ctx-menu')) hideContextMenus(); });
 

@@ -46,6 +46,7 @@
         badge.remove();
       }
     });
+    if (typeof window.setTaskbarPinBadge === 'function') window.setTaskbarPinBadge('mail', n);
   }
 
   let _watcherStarted = false;
@@ -78,13 +79,24 @@
           const rawP = localStorage.getItem('isrmail_prefs_' + userKey);
           if (rawP) prefs = Object.assign(prefs, JSON.parse(rawP));
         } catch (_) {}
+        const dnd = typeof window.isIsrDndEnabled === 'function' && window.isIsrDndEnabled();
 
         if (_lastGlobalUnseen !== null && total > _lastGlobalUnseen) {
           const diff = total - _lastGlobalUnseen;
-          const msgTxt = mT(`📧 ${diff} new email(s) received`, `📧 ${diff} nouveau(x) mail(s) reçu(s)`, `📧 ${diff} nuevo(s) correo(s)`);
-          if (typeof showToast === 'function') showToast(msgTxt, 'ok');
-          if (prefs.soundNotif !== false) playMailChime();
-          if (prefs.desktopNotif && 'Notification' in window && Notification.permission === 'granted') {
+          const msgTxt = mT(`${diff} new email(s) received`, `${diff} nouveau(x) mail(s) reçu(s)`, `${diff} nuevo(s) correo(s)`);
+          if (typeof window.pushIsrNotification === 'function') {
+            window.pushIsrNotification({
+              app: 'mail',
+              title: mT('IsrBox Mail', 'Messagerie IsrBox', 'Correo IsrBox'),
+              body: msgTxt,
+              level: 'ok',
+              onClick: () => typeof openMailWindow === 'function' && openMailWindow(),
+            });
+          } else if (typeof showToast === 'function') {
+            showToast('📧 ' + msgTxt, 'ok');
+          }
+          if (!dnd && prefs.soundNotif !== false) playMailChime();
+          if (!dnd && prefs.desktopNotif && 'Notification' in window && Notification.permission === 'granted') {
             try { new Notification('IsrBox Mail', { body: msgTxt }); } catch (_) {}
           }
         }
@@ -93,9 +105,19 @@
         (res.due_snoozes || []).forEach(sn => {
           if (_notifiedSnoozes.has(sn.id)) return;
           _notifiedSnoozes.add(sn.id);
-          const snMsg = `🔔 ${mT('Mail reminder', 'Rappel mail')}: ${sn.subject || '(Sans objet)'}`;
-          if (typeof showToast === 'function') showToast(snMsg, 'ok');
-          if (prefs.soundNotif !== false) playMailChime();
+          const subj = sn.subject || '(Sans objet)';
+          if (typeof window.pushIsrNotification === 'function') {
+            window.pushIsrNotification({
+              app: 'mail',
+              title: mT('Mail reminder', 'Rappel mail', 'Recordatorio correo'),
+              body: subj,
+              level: 'info',
+              onClick: () => typeof openMailWindow === 'function' && openMailWindow(),
+            });
+          } else if (typeof showToast === 'function') {
+            showToast(`🔔 ${mT('Mail reminder', 'Rappel mail')}: ${subj}`, 'ok');
+          }
+          if (!dnd && prefs.soundNotif !== false) playMailChime();
         });
       } catch (_) {}
     };

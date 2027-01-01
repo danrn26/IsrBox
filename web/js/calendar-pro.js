@@ -1512,10 +1512,20 @@
           seen[rem.key] = Date.now();
           changed = true;
           const whenTxt = rem.mins_left <= 1 ? mT('starting now!', 'commence maintenant !') : mT(`in ${rem.mins_left} min`, `dans ${rem.mins_left} min`);
-          if (typeof showToast === 'function') {
-            showToast(`🔔 ${rem.title} (${whenTxt})${rem.location ? ' · ' + rem.location : ''}`, 'info');
+          const bodyTxt = `${rem.title} (${whenTxt})${rem.location ? ' · ' + rem.location : ''}`;
+          const dnd = typeof window.isIsrDndEnabled === 'function' && window.isIsrDndEnabled();
+          if (typeof window.pushIsrNotification === 'function') {
+            window.pushIsrNotification({
+              app: 'calendar',
+              title: mT('Calendar Reminder', 'Rappel Agenda', 'Recordatorio'),
+              body: bodyTxt,
+              level: 'info',
+              onClick: () => typeof openCalendarWindow === 'function' && openCalendarWindow(),
+            });
+          } else if (typeof showToast === 'function') {
+            showToast(`🔔 ${bodyTxt}`, 'info');
           }
-          if (window.IsrMailExtras && typeof window.IsrMailExtras.playMailChime === 'function') {
+          if (!dnd && window.IsrMailExtras && typeof window.IsrMailExtras.playMailChime === 'function') {
             window.IsrMailExtras.playMailChime();
           }
         });

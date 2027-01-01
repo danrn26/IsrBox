@@ -89,6 +89,7 @@
         badge.remove();
       }
     });
+    if (typeof window.setTaskbarPinBadge === 'function') window.setTaskbarPinBadge('chat', count);
   }
 
   // Background unread watcher (visibility-aware)
@@ -109,10 +110,20 @@
         updateChatDesktopBadge(tot);
         if (_lastChatUnread !== null && tot > _lastChatUnread) {
           const diff = tot - _lastChatUnread;
-          if (typeof showToast === 'function') {
-            showToast(`💬 ${cT(`${diff} new chat message(s)`, `${diff} nouveau(x) message(s) Chat`, `${diff} mensaje(s) nuevo(s)`)}`, 'ok');
+          const bodyTxt = cT(`${diff} new chat message(s)`, `${diff} nouveau(x) message(s) reçu(s)`, `${diff} mensaje(s) nuevo(s)`);
+          const dnd = typeof window.isIsrDndEnabled === 'function' && window.isIsrDndEnabled();
+          if (typeof window.pushIsrNotification === 'function') {
+            window.pushIsrNotification({
+              app: 'chat',
+              title: 'IsrBox Chat',
+              body: bodyTxt,
+              level: 'ok',
+              onClick: () => typeof openChatWindow === 'function' && openChatWindow(),
+            });
+          } else if (typeof showToast === 'function') {
+            showToast(`💬 ${bodyTxt}`, 'ok');
           }
-          if (window.IsrMailExtras && typeof window.IsrMailExtras.playMailChime === 'function') {
+          if (!dnd && window.IsrMailExtras && typeof window.IsrMailExtras.playMailChime === 'function') {
             window.IsrMailExtras.playMailChime();
           }
         }

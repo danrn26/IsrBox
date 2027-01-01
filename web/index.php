@@ -890,11 +890,16 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
   </div>
 </div>
 
+<div id="notif-center-panel" class="notif-center-panel" aria-live="polite"></div>
+<div id="isr-notif-toasts" class="isr-notif-toasts" aria-live="polite"></div>
+
 <div class="taskbar">
   <button type="button" class="start-btn" onclick="toggleStartMenu()">
     <span class="start-btn-ico" data-app-icon="isrbox" data-icon-size="xs">⊞</span>
     <span data-i18n="start">Démarrer</span>
   </button>
+  <div id="taskbar-pins" class="taskbar-pins"></div>
+  <div id="taskbar-pins-sep" class="taskbar-pins-sep" style="display:none"></div>
   <div id="taskbar-apps" class="taskbar-apps"></div>
   <div class="taskbar-tray">
     <?php if ($is_admin): ?>
@@ -915,6 +920,10 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
     <a class="tray-logout-btn" href="?logout=1" title="Déconnexion / Sign out" aria-label="Déconnexion">
       <svg viewBox="0 0 20 20" fill="none" width="15" height="15" aria-hidden="true"><path d="M12.5 5.5V4.2A1.7 1.7 0 0 0 10.8 2.5H5.2A1.7 1.7 0 0 0 3.5 4.2V15.8A1.7 1.7 0 0 0 5.2 17.5H10.8A1.7 1.7 0 0 0 12.5 15.8V14.5M8.5 10H17M14.2 7.2L17 10L14.2 12.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </a>
+    <button type="button" id="tray-notif-btn" class="tray-icon-btn tray-notif-btn" onclick="toggleNotificationCenter()" title="Centre de notifications / Notifications" aria-label="Notifications">
+      <svg viewBox="0 0 20 20" fill="none" width="16" height="16" aria-hidden="true"><path d="M10 2.6a4.8 4.8 0 0 0-4.8 4.8v2.7c0 .9-.35 1.75-.98 2.38l-.52.52h12.6l-.52-.52a3.37 3.37 0 0 1-.98-2.38V7.4A4.8 4.8 0 0 0 10 2.6Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8.1 15.3a2 2 0 0 0 3.8 0" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      <span id="tray-notif-badge" class="tray-notif-badge" style="display:none">0</span>
+    </button>
     <div id="taskbar-clock" class="taskbar-clock" onclick="openSettingsWindow('datetime')" title="Date &amp; Heure / Date &amp; Time"></div>
   </div>
 </div>
@@ -1672,6 +1681,7 @@ window.rescheduleTaskbarClock = rescheduleTaskbarClock;
 <script src="/js/user-prefs.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/isrbox-icons.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/desktop-core.js?v=<?= htmlspecialchars($app_version) ?>"></script>
+<script src="/js/desktop-shell-pro.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/editor-shared.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/notepad-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/epub-studio.js?v=<?= htmlspecialchars($app_version) ?>"></script>
