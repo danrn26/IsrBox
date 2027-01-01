@@ -353,6 +353,11 @@ def main():
             aim.ensure_ai_tasks_timer(bin_dir)
         except Exception:
             pass
+        try:
+            import mail_helper as mh
+            mh.ensure_mail_queue_timer()
+        except Exception:
+            pass
 
     def _periodic_tmp_cleanup():
         while True:

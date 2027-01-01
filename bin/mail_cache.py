@@ -1499,8 +1499,35 @@ def flush_offline_queue(conn, username=None, account_id=None, resolve_share_file
     return {"processed": processed, "failed": failed}
 
 
-def sync_due_accounts(conn, username=None, resolve_share_file_fn=None):
-    """Run incremental sync on all accounts whose sync interval has elapsed."""
+def _open_isolated_db():
+    """Open a dedicated MariaDB connection for a background sync worker thread."""
+    import pymysql
+    cfg_path = "/opt/samba-manager/config/mariadb.cnf"
+    cfg = {}
+    with open(cfg_path, "r", encoding="utf-8") as f:
+        for line in f:
+            if "=" in line and not line.strip().startswith("#"):
+                k, v = line.strip().split("=", 1)
+                cfg[k.strip()] = v.strip()
+    return pymysql.connect(
+        host=cfg.get("DB_HOST", "127.0.0.1"),
+        port=int(cfg.get("DB_PORT", 3306)),
+        user=cfg["DB_USER"],
+        password=cfg["DB_PASS"],
+        database=cfg["DB_NAME"],
+        charset="utf8mb4",
+        cursorclass=pymysql.cursors.DictCursor,
+        autocommit=True,
+        connect_timeout=5,
+        read_timeout=60,
+        write_timeout=60,
+    )
+
+
+def sync_due_accounts(conn, username=None, resolve_share_file_fn=None, max_workers=4):
+    """Run incremental IMAP sync on all accounts whose sync interval has elapsed (parallel for multi-user)."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
     synced = 0
     errors = 0
     with conn.cursor() as cur:
@@ -1509,7 +1536,7 @@ def sync_due_accounts(conn, username=None, resolve_share_file_fn=None):
                 """SELECT id, username FROM mail_accounts
                    WHERE username=%s AND cache_enabled=1 AND sync_interval_min > 0
                      AND (last_sync_at IS NULL OR TIMESTAMPDIFF(MINUTE, last_sync_at, NOW()) >= sync_interval_min)
-                   ORDER BY last_sync_at ASC LIMIT 10""",
+                   ORDER BY last_sync_at ASC LIMIT 15""",
                 (username,),
             )
         else:
@@ -1517,17 +1544,106 @@ def sync_due_accounts(conn, username=None, resolve_share_file_fn=None):
                 """SELECT id, username FROM mail_accounts
                    WHERE cache_enabled=1 AND sync_interval_min > 0
                      AND (last_sync_at IS NULL OR TIMESTAMPDIFF(MINUTE, last_sync_at, NOW()) >= sync_interval_min)
-                   ORDER BY last_sync_at ASC LIMIT 15"""
+                   ORDER BY last_sync_at ASC LIMIT 40"""
             )
         due = cur.fetchall()
 
-    for row in due:
-        res = sync_account(conn, row["username"], int(row["id"]), full=False, quick=False, resolve_share_file_fn=resolve_share_file_fn)
-        if res.get("ok"):
-            synced += 1
-        else:
-            errors += 1
+    if not due:
+        return {"accounts_synced": 0, "accounts_errors": 0}
+
+    if len(due) == 1 or max_workers <= 1:
+        for row in due:
+            res = sync_account(conn, row["username"], int(row["id"]), full=False, quick=False, resolve_share_file_fn=resolve_share_file_fn)
+            if res.get("ok"):
+                synced += 1
+            else:
+                errors += 1
+        return {"accounts_synced": synced, "accounts_errors": errors}
+
+    def _sync_one(row):
+        w_conn = None
+        try:
+            w_conn = _open_isolated_db()
+            return sync_account(w_conn, row["username"], int(row["id"]), full=False, quick=False, resolve_share_file_fn=resolve_share_file_fn)
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+        finally:
+            if w_conn is not None:
+                try:
+                    w_conn.close()
+                except Exception:
+                    pass
+
+    workers = min(int(max_workers), len(due))
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        futs = [ex.submit(_sync_one, row) for row in due]
+        for fut in as_completed(futs):
+            try:
+                res = fut.result()
+                if res and res.get("ok"):
+                    synced += 1
+                else:
+                    errors += 1
+            except Exception:
+                errors += 1
+
     return {"accounts_synced": synced, "accounts_errors": errors}
+
+
+def sync_due_dav_accounts(conn, interval_min=15):
+    """Run background CardDAV & CalDAV/ICS sync for accounts not synced within `interval_min` minutes."""
+    card_ok, card_err = 0, 0
+    cal_ok, cal_err = 0, 0
+    iv = max(5, int(interval_min or 15))
+
+    # 1) External CardDAV addressbooks
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT id, username FROM mail_carddav_accounts "
+                "WHERE last_sync_at IS NULL OR TIMESTAMPDIFF(MINUTE, last_sync_at, NOW()) >= %s "
+                "ORDER BY last_sync_at ASC LIMIT 10",
+                (iv,),
+            )
+            card_due = cur.fetchall()
+        if card_due:
+            import contacts_manager as cm
+            for row in card_due:
+                try:
+                    cm.carddav_sync_account(conn, row["username"], int(row["id"]))
+                    card_ok += 1
+                except Exception:
+                    card_err += 1
+    except Exception:
+        pass
+
+    # 2) External CalDAV / ICS calendars
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT id, username FROM mail_caldav_accounts "
+                "WHERE last_sync_at IS NULL OR TIMESTAMPDIFF(MINUTE, last_sync_at, NOW()) >= %s "
+                "ORDER BY last_sync_at ASC LIMIT 10",
+                (iv,),
+            )
+            cal_due = cur.fetchall()
+        if cal_due:
+            import calendar_manager as calm
+            for row in cal_due:
+                try:
+                    calm.caldav_sync_account(conn, row["username"], int(row["id"]))
+                    cal_ok += 1
+                except Exception:
+                    cal_err += 1
+    except Exception:
+        pass
+
+    return {
+        "carddav_synced": card_ok,
+        "carddav_errors": card_err,
+        "caldav_synced": cal_ok,
+        "caldav_errors": cal_err,
+    }
 
 
 def purge_account_cache(conn, username, account_id=0):

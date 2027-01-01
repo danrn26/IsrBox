@@ -2694,11 +2694,16 @@ def mail_process_queue(conn, username=None, resolve_share_file_fn=None):
     except Exception:
         pass
 
-    # Background incremental IMAP sync for due accounts when called from systemd timer
+    # Background incremental IMAP + CardDAV/CalDAV sync for due accounts when called from systemd timer
     sync_res = {"accounts_synced": 0, "accounts_errors": 0}
+    dav_res = {"carddav_synced": 0, "carddav_errors": 0, "caldav_synced": 0, "caldav_errors": 0}
     if username is None:
         try:
             sync_res = mc.sync_due_accounts(conn, resolve_share_file_fn=resolve_share_file_fn)
+        except Exception:
+            pass
+        try:
+            dav_res = mc.sync_due_dav_accounts(conn, interval_min=15)
         except Exception:
             pass
 
@@ -2711,31 +2716,39 @@ def mail_process_queue(conn, username=None, resolve_share_file_fn=None):
         "offline_failed": off_res.get("failed", 0),
         "accounts_synced": sync_res.get("accounts_synced", 0),
         "accounts_errors": sync_res.get("accounts_errors", 0),
+        "carddav_synced": dav_res.get("carddav_synced", 0),
+        "caldav_synced": dav_res.get("caldav_synced", 0),
     }
 
 
 def ensure_mail_queue_timer():
-    """Best-effort setup of systemd timer running mail_process_queue & IMAP local cache sync every minute."""
+    """Best-effort setup & self-healing of systemd timer running mail & DAV background sync every minute."""
     svc_file = "/etc/systemd/system/isrbox-mail-queue.service"
     tmr_file = "/etc/systemd/system/isrbox-mail-queue.timer"
     if not os.path.isdir("/run/systemd/system") or os.geteuid() != 0:
         return
-    if os.path.isfile(tmr_file):
-        return
     try:
-        with open(svc_file, "w", encoding="utf-8") as f:
-            f.write(
-                "[Unit]\nDescription=IsrBox Mail Cache Sync, Offline Queue & Scheduled Send\nAfter=network-online.target mariadb.service\n\n"
-                "[Service]\nType=oneshot\nExecStart=/usr/bin/python3 /opt/samba-manager/bin/samba-manager-db.py --run-mail-queue\n"
-            )
-        with open(tmr_file, "w", encoding="utf-8") as f:
-            f.write(
-                "[Unit]\nDescription=Run IsrBox Mail Queue & Cache Sync every minute\n\n"
-                "[Timer]\nOnBootSec=1min\nOnUnitActiveSec=1min\nUnit=isrbox-mail-queue.service\n\n"
-                "[Install]\nWantedBy=timers.target\n"
-            )
-        subprocess.run(["systemctl", "daemon-reload"], capture_output=True, timeout=10)
-        subprocess.run(["systemctl", "enable", "--now", "isrbox-mail-queue.timer"], capture_output=True, timeout=15)
+        need_reload = False
+        if not os.path.isfile(svc_file):
+            with open(svc_file, "w", encoding="utf-8") as f:
+                f.write(
+                    "[Unit]\nDescription=IsrBox Mail/DAV Cache Sync, Offline Queue & Scheduled Send\nAfter=network-online.target mariadb.service\n\n"
+                    "[Service]\nType=oneshot\nExecStart=/usr/bin/python3 /opt/samba-manager/bin/samba-manager-db.py --run-mail-queue\n"
+                )
+            need_reload = True
+        if not os.path.isfile(tmr_file):
+            with open(tmr_file, "w", encoding="utf-8") as f:
+                f.write(
+                    "[Unit]\nDescription=Run IsrBox Mail/DAV Queue & Cache Sync every minute\n\n"
+                    "[Timer]\nOnBootSec=1min\nOnUnitActiveSec=1min\nUnit=isrbox-mail-queue.service\n\n"
+                    "[Install]\nWantedBy=timers.target\n"
+                )
+            need_reload = True
+        if need_reload:
+            subprocess.run(["systemctl", "daemon-reload"], capture_output=True, timeout=10)
+        chk = subprocess.run(["systemctl", "is-active", "--quiet", "isrbox-mail-queue.timer"], capture_output=True, timeout=10)
+        if need_reload or chk.returncode != 0:
+            subprocess.run(["systemctl", "enable", "--now", "isrbox-mail-queue.timer"], capture_output=True, timeout=15)
     except Exception:
         pass
 

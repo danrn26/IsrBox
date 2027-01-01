@@ -3414,6 +3414,7 @@ def _collect_services_detail():
         ("coolwsd", "Collabora Office", "apps", "📊"),
         ("isrbox-wopi", "IsrBox WOPI", "apps", "📝"),
         ("samba-auto-backup.timer", "Auto Backup (Timer)", "apps", "💾"),
+        ("isrbox-mail-queue.timer", "Mail & DAV Sync (Timer)", "apps", "📧"),
     ]
     units = [s[0] for s in specs]
     info_map = {}
