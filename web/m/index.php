@@ -54,17 +54,7 @@ function m_client_ip(array $policy): string {
 if (isset($_GET['logout'])) {
     $wasIdle = !empty($_GET['idle']);
     $_SESSION = [];
-    if (ini_get('session.use_cookies')) {
-        $params = session_get_cookie_params();
-        setcookie(session_name(), '', [
-            'expires' => time() - 42000,
-            'path' => $params['path'] ?: '/',
-            'domain' => $params['domain'] ?: '',
-            'secure' => (bool)$params['secure'],
-            'httponly' => (bool)$params['httponly'],
-            'samesite' => $params['samesite'] ?: 'Lax',
-        ]);
-    }
+    api_clear_session_cookie();
     session_destroy();
     header('Location: /m/' . ($wasIdle ? '?idle=1' : ''));
     exit;
@@ -72,6 +62,7 @@ if (isset($_GET['logout'])) {
 
 if (!empty($_SESSION['smb_user']) && $session_idle_min > 0 && !empty($_SESSION['last_activity']) && (time() - (int)$_SESSION['last_activity']) > ($session_idle_min * 60)) {
     $_SESSION = [];
+    api_clear_session_cookie();
     session_destroy();
     header('Location: /m/?idle=1');
     exit;
@@ -117,11 +108,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
 
     $ipBlocked = api_rate_limit('login_ip', $client_ip, 5, 900, 'check');
     $userBlocked = ($attemptUser !== '') && api_rate_limit('login_user', $attemptUser, 8, 900, 'check');
+    $csrfValid = ($postAct === 'login')
+        ? api_verify_login_csrf($sessionCsrf, (string)($_POST['csrf'] ?? ''), (string)($_POST['lcsrf'] ?? ''), $web_policy)
+        : ($sessionCsrf !== '' && hash_equals($sessionCsrf, (string)($_POST['csrf'] ?? '')));
 
     if ($ipBlocked || $userBlocked) {
         @call_mgr(['--api-sec-log-fail', $client_ip, $attemptUser, 'rate_limited']);
         $login_err = 'Too many failed attempts (15 min) / Trop de tentatives (15 min).';
-    } elseif (!hash_equals($sessionCsrf, (string)($_POST['csrf'] ?? ''))) {
+    } elseif (!$csrfValid) {
         $login_err = 'Session expired / Session expirée.';
     } elseif ($postAct === 'login_2fa') {
         $code = trim((string)($_POST['totp_code'] ?? ''));
@@ -139,6 +133,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
                 $_SESSION['is_admin'] = $pendingAdmin;
                 $_SESSION['last_activity'] = time();
                 $_SESSION['csrf'] = bin2hex(random_bytes(16));
+                api_login_csrf_token(true);
                 header('Location: /m/');
                 exit;
             }
@@ -168,6 +163,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
             $_SESSION['force_2fa_setup'] = !empty($auth['force_2fa_setup']);
             $_SESSION['last_activity'] = time();
             $_SESSION['csrf'] = bin2hex(random_bytes(16));
+            api_login_csrf_token(true);
             header('Location: /m/');
             exit;
         }
@@ -181,8 +177,10 @@ $is_logged_in = !empty($_SESSION['smb_user']);
 $csrf_token = (string)$_SESSION['csrf'];
 
 if (!$is_logged_in):
+    header('Cache-Control: no-store, no-cache, must-revalidate, private');
     $is_2fa_step = !empty($_SESSION['pending_2fa_user']);
     $idle_msg = !empty($_GET['idle']);
+    $login_lcsrf = api_login_csrf_token(false);
     @session_write_close();
 ?>
 <!DOCTYPE html>
@@ -214,7 +212,7 @@ if (!$is_logged_in):
       <h1>IsrBox</h1>
       <p class="m-login-sub"><?= htmlspecialchars($hostname) ?> · Mobile</p>
 
-      <?php if ($idle_msg): ?>
+      <?php if ($idle_msg && $login_err === ''): ?>
         <div class="m-alert warn">⏱️ Session expirée / Session timed out</div>
       <?php endif; ?>
       <?php if ($login_err !== ''): ?>
@@ -240,6 +238,7 @@ if (!$is_logged_in):
       <?php else: ?>
         <form method="post" action="/m/" class="m-form">
           <input type="hidden" name="csrf" value="<?= htmlspecialchars($csrf_token) ?>">
+          <input type="hidden" name="lcsrf" value="<?= htmlspecialchars($login_lcsrf) ?>">
           <input type="hidden" name="action" value="login">
           <label class="m-field">
             <span>👤 Utilisateur / Username</span>

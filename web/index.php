@@ -66,17 +66,7 @@ function isr_client_ip(array $policy): string {
 if (isset($_GET['logout'])) {
     $wasIdle = !empty($_GET['idle']);
     $_SESSION = [];
-    if (ini_get('session.use_cookies')) {
-        $params = session_get_cookie_params();
-        setcookie(session_name(), '', [
-            'expires' => time() - 42000,
-            'path' => $params['path'] ?: '/',
-            'domain' => $params['domain'] ?: '',
-            'secure' => (bool)$params['secure'],
-            'httponly' => (bool)$params['httponly'],
-            'samesite' => $params['samesite'] ?: 'Lax',
-        ]);
-    }
+    api_clear_session_cookie();
     session_destroy();
     header('Location: /' . ($wasIdle ? '?idle=1' : ''));
     exit;
@@ -85,6 +75,7 @@ if (isset($_GET['logout'])) {
 // Enforce server-side inactivity timeout on page loads
 if (!empty($_SESSION['smb_user']) && $session_idle_min > 0 && !empty($_SESSION['last_activity']) && (time() - (int)$_SESSION['last_activity']) > ($session_idle_min * 60)) {
     $_SESSION = [];
+    api_clear_session_cookie();
     session_destroy();
     header('Location: /?idle=1');
     exit;
@@ -133,11 +124,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
 
     $ipBlocked = api_rate_limit('login_ip', $client_ip, 5, 900, 'check');
     $userBlocked = ($attemptUser !== '') && api_rate_limit('login_user', $attemptUser, 8, 900, 'check');
+    $csrfValid = ($postAct === 'login')
+        ? api_verify_login_csrf($sessionCsrf, (string)($_POST['csrf'] ?? ''), (string)($_POST['lcsrf'] ?? ''), $web_policy)
+        : ($sessionCsrf !== '' && hash_equals($sessionCsrf, (string)($_POST['csrf'] ?? '')));
 
     if ($ipBlocked || $userBlocked) {
         @call_mgr(['--api-sec-log-fail', $client_ip, $attemptUser, 'rate_limited']);
         $login_err = 'Too many failed attempts (15 min) / Trop de tentatives (15 min) / Demasiados intentos (15 min).';
-    } elseif (!hash_equals($sessionCsrf, (string)($_POST['csrf'] ?? ''))) {
+    } elseif (!$csrfValid) {
         $login_err = 'Session expired / Session expirée / Sesión caducada.';
     } elseif ($postAct === 'login_2fa') {
         $code = trim((string)($_POST['totp_code'] ?? ''));
@@ -155,6 +149,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
                 $_SESSION['is_admin'] = $pendingAdmin;
                 $_SESSION['last_activity'] = time();
                 $_SESSION['csrf'] = bin2hex(random_bytes(16));
+                api_login_csrf_token(true);
                 if (!empty($vRes['used_recovery'])) {
                     $_SESSION['flash'] = ['ok', '🔑 Recovery code accepted (' . (int)($vRes['recovery_remaining'] ?? 0) . ' remaining).'];
                 }
@@ -188,6 +183,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
             $_SESSION['force_2fa_setup'] = !empty($auth['force_2fa_setup']);
             $_SESSION['last_activity'] = time();
             $_SESSION['csrf'] = bin2hex(random_bytes(16));
+            api_login_csrf_token(true);
             header('Location: /');
             exit;
         }
@@ -198,8 +194,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
 }
 
 if (empty($_SESSION['smb_user'])) {
+    header('Cache-Control: no-store, no-cache, must-revalidate, private');
     $is_2fa_step = !empty($_SESSION['pending_2fa_user']);
     $idle_notice = !empty($_GET['idle']);
+    $login_lcsrf = api_login_csrf_token(false);
 ?>
 <!DOCTYPE html>
 <html lang="fr" data-theme="dark">
@@ -239,20 +237,21 @@ if (empty($_SESSION['smb_user'])) {
     <?php endif; ?>
     <?php if (!empty($login_err)): ?><div class="err"><?= htmlspecialchars($login_err) ?></div><?php endif; ?>
     <?php if ($is_2fa_step): ?>
-      <form method="post">
-        <input type="hidden" name="csrf" value="<?= $_SESSION['csrf'] ?>">
+      <form method="post" action="/">
+        <input type="hidden" name="csrf" value="<?= htmlspecialchars((string)$_SESSION['csrf']) ?>">
         <input type="hidden" name="action" value="login_2fa">
         <input id="inp-2fa" type="text" name="totp_code" placeholder="Code 2FA (6 chiffres) ou code de secours" required autofocus autocomplete="one-time-code" inputmode="text" style="text-align:center;letter-spacing:.15em;font-size:1.05rem;font-weight:700">
         <button id="btn-sub-2fa" class="submit-btn" type="submit">Vérifier le code</button>
       </form>
-      <form method="post" style="margin-top:8px">
-        <input type="hidden" name="csrf" value="<?= $_SESSION['csrf'] ?>">
+      <form method="post" action="/" style="margin-top:8px">
+        <input type="hidden" name="csrf" value="<?= htmlspecialchars((string)$_SESSION['csrf']) ?>">
         <input type="hidden" name="action" value="cancel_2fa">
         <button type="submit" id="btn-cancel-2fa" style="width:100%;padding:8px;border-radius:10px;border:1px solid var(--win-border);background:transparent;color:var(--win-muted);cursor:pointer;font-size:.82rem">← Retour</button>
       </form>
     <?php else: ?>
-      <form method="post">
-        <input type="hidden" name="csrf" value="<?= $_SESSION['csrf'] ?>">
+      <form method="post" action="/">
+        <input type="hidden" name="csrf" value="<?= htmlspecialchars((string)$_SESSION['csrf']) ?>">
+        <input type="hidden" name="lcsrf" value="<?= htmlspecialchars($login_lcsrf) ?>">
         <input type="hidden" name="action" value="login">
         <input id="inp-u" type="text" name="username" placeholder="Nom d'utilisateur Samba" required autofocus autocomplete="username">
         <input id="inp-p" type="password" name="password" placeholder="Mot de passe" required autocomplete="current-password">

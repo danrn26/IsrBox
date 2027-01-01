@@ -227,3 +227,88 @@ function api_require_admin(): array {
     }
     return $ctx;
 }
+
+function api_clear_session_cookie(): void {
+    if (ini_get('session.use_cookies') && !headers_sent()) {
+        $params = session_get_cookie_params();
+        setcookie(session_name(), '', [
+            'expires' => time() - 42000,
+            'path' => $params['path'] ?: '/',
+            'domain' => $params['domain'] ?: '',
+            'secure' => (bool)$params['secure'],
+            'httponly' => (bool)$params['httponly'],
+            'samesite' => $params['samesite'] ?: 'Lax',
+        ]);
+    }
+}
+
+function api_login_csrf_token(bool $rotate = false): string {
+    $existing = (string)($_COOKIE['isr_lcsrf'] ?? '');
+    if (!$rotate && preg_match('/^[a-f0-9]{32}$/', $existing)) {
+        return $existing;
+    }
+    $tok = bin2hex(random_bytes(16));
+    $_COOKIE['isr_lcsrf'] = $tok;
+    if (!headers_sent()) {
+        setcookie('isr_lcsrf', $tok, [
+            'expires' => time() + (7 * 86400),
+            'path' => '/',
+            'secure' => api_is_https(),
+            'httponly' => true,
+            'samesite' => 'Lax',
+        ]);
+    }
+    return $tok;
+}
+
+function api_is_same_origin_post(?array $pol = null): bool {
+    $sfs = strtolower(trim((string)($_SERVER['HTTP_SEC_FETCH_SITE'] ?? '')));
+    if ($sfs !== '' && $sfs !== 'same-origin') {
+        return false;
+    }
+    $normHost = static function (string $h): string {
+        $h = strtolower(trim($h));
+        if (str_ends_with($h, ':80')) return substr($h, 0, -3);
+        if (str_ends_with($h, ':443')) return substr($h, 0, -4);
+        return $h;
+    };
+    $allowed = [];
+    if (!empty($_SERVER['HTTP_HOST'])) {
+        $allowed[] = $normHost((string)$_SERVER['HTTP_HOST']);
+    }
+    $p = $pol ?? api_read_web_policy();
+    if (!empty($p['trust_proxy_headers']) && !empty($_SERVER['HTTP_X_FORWARDED_HOST'])) {
+        foreach (explode(',', (string)$_SERVER['HTTP_X_FORWARDED_HOST']) as $fh) {
+            $nh = $normHost($fh);
+            if ($nh !== '') $allowed[] = $nh;
+        }
+    }
+    $allowed = array_values(array_unique(array_filter($allowed)));
+    $checkUrl = static function (string $url) use ($allowed, $normHost): bool {
+        $parts = @parse_url($url);
+        if (!is_array($parts) || empty($parts['host'])) return false;
+        $hp = strtolower((string)$parts['host']);
+        if (!empty($parts['port'])) $hp .= ':' . (int)$parts['port'];
+        return in_array($normHost($hp), $allowed, true);
+    };
+    $origin = trim((string)($_SERVER['HTTP_ORIGIN'] ?? ''));
+    if ($origin !== '' && strtolower($origin) !== 'null') {
+        return $checkUrl($origin);
+    }
+    $referer = trim((string)($_SERVER['HTTP_REFERER'] ?? ''));
+    if ($referer !== '') {
+        return $checkUrl($referer);
+    }
+    return $sfs === 'same-origin';
+}
+
+function api_verify_login_csrf(string $sessionCsrf, string $postedCsrf, string $postedLcsrf, ?array $pol = null): bool {
+    if ($sessionCsrf !== '' && $postedCsrf !== '' && hash_equals($sessionCsrf, $postedCsrf)) {
+        return true;
+    }
+    $cookieTok = (string)($_COOKIE['isr_lcsrf'] ?? '');
+    if ($cookieTok !== '' && $postedLcsrf !== '' && hash_equals($cookieTok, $postedLcsrf) && api_is_same_origin_post($pol)) {
+        return true;
+    }
+    return false;
+}
