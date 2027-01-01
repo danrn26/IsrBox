@@ -786,39 +786,86 @@ function renderAdminHub(meta, opts = {}) {
       const bId = parseInt(bk.id, 10);
       const uList = bk.saved_users || [];
       const gList = bk.saved_groups || [];
-      const uBtns = uList.map(su => `<form onsubmit="handleAdminForm(event, this)" style="display:inline"><input type="hidden" name="sub_action" value="restore"><input type="hidden" name="backup_id" value="${bId}"><input type="hidden" name="restore_scope" value="user:${escHtml(su)}"><button type="submit" class="restore-item-btn">👤 ${escHtml(su)}</button></form>`).join('');
-      const gBtns = gList.map(sg => `<form onsubmit="handleAdminForm(event, this)" style="display:inline"><input type="hidden" name="sub_action" value="restore"><input type="hidden" name="backup_id" value="${bId}"><input type="hidden" name="restore_scope" value="group:${escHtml(sg)}"><button type="submit" class="restore-item-btn">👥 ${escHtml(sg)}</button></form>`).join('');
+      const comps = Array.isArray(bk.components) ? bk.components : [];
+      const isV2 = !!bk.is_v2;
+      const hasDb = !!bk.has_db;
+      const hasSys = !!bk.has_sys;
+      const safeName = escHtml(bk.name || '');
+
+      const compBadges = [];
+      if (hasDb) {
+        compBadges.push(`<span class="tip-badge" style="margin-top:4px">🗄️ SQL<span class="tip-box">MariaDB (${escHtml(String(bk.db_tables || '?'))} tables · ${escHtml(String(bk.db_size_kb || 0))} KB) — Mails, Contacts, Calendrier, Préfs, 2FA, App Store, IA</span></span>`);
+      }
+      if (comps.includes('wireguard')) compBadges.push(`<span class="tip-badge" style="margin-top:4px">🔒 VPN<span class="tip-box">WireGuard (/etc/wireguard)</span></span>`);
+      if (comps.includes('firewall')) compBadges.push(`<span class="tip-badge" style="margin-top:4px">🛡️ FW<span class="tip-box">Firewall (/etc/iptables)</span></span>`);
+      if (comps.includes('ssl')) compBadges.push(`<span class="tip-badge" style="margin-top:4px">🔐 SSL<span class="tip-box">Certificats SSL / CA locale / Let's Encrypt</span></span>`);
+      if (comps.includes('modules')) compBadges.push(`<span class="tip-badge" style="margin-top:4px">🧩 Mod.<span class="tip-box">Configs modules (WebDAV, Office, QuickConnect, Firefox, IA)</span></span>`);
+
+      const uBtns = uList.map(su => `<form onsubmit="return admConfirmRestore(event, this, 'user', '${escHtml(su)}', '${safeName}')" style="display:inline"><input type="hidden" name="sub_action" value="restore"><input type="hidden" name="backup_id" value="${bId}"><input type="hidden" name="restore_scope" value="user:${escHtml(su)}"><button type="submit" class="restore-item-btn">👤 ${escHtml(su)}</button></form>`).join('');
+      const gBtns = gList.map(sg => `<form onsubmit="return admConfirmRestore(event, this, 'group', '${escHtml(sg)}', '${safeName}')" style="display:inline"><input type="hidden" name="sub_action" value="restore"><input type="hidden" name="backup_id" value="${bId}"><input type="hidden" name="restore_scope" value="group:${escHtml(sg)}"><button type="submit" class="restore-item-btn">👥 ${escHtml(sg)}</button></form>`).join('');
+
+      const sysDrawerBtn = (hasDb || hasSys)
+        ? `<button type="button" class="btn-win sec" onclick="toggleDrawer(this, 'b-sys-${bId}')">⚙️ ${escHtml(fwTri('DB / System', 'SQL / Système', 'SQL / Sistema'))}</button>`
+        : '';
+      const sysDrawerHtml = (hasDb || hasSys) ? `
+        <div class="drawer drawer-b-sys-${bId}">
+          <div class="restore-list">
+            <form onsubmit="return admConfirmRestore(event, this, 'all_with_sys', '', '${safeName}')" style="display:inline">
+              <input type="hidden" name="sub_action" value="restore"><input type="hidden" name="backup_id" value="${bId}"><input type="hidden" name="restore_scope" value="all_with_sys">
+              <button type="submit" class="restore-item-btn" title="${escHtml(fwTri('Restore Files + Samba + MariaDB + WireGuard/Firewall/SSL/Modules', 'Restaurer Fichiers + Samba + MariaDB + WireGuard/Firewall/SSL/Modules', 'Restaurar Todo + Sistema'))}">🔥 ${escHtml(fwTri('100% Full (+ System)', '100 % Complet (+ Système)', '100 % Completo (+ Sistema)'))}</button>
+            </form>
+            ${hasDb ? `<form onsubmit="return admConfirmRestore(event, this, 'db_only', '', '${safeName}')" style="display:inline">
+              <input type="hidden" name="sub_action" value="restore"><input type="hidden" name="backup_id" value="${bId}"><input type="hidden" name="restore_scope" value="db_only">
+              <button type="submit" class="restore-item-btn" title="${escHtml(fwTri('Restore Mail, Contacts, Calendar, Prefs, 2FA, App Store & AI without touching files', 'Restaurer Mails, Contacts, Calendrier, Préfs, 2FA, App Store & IA sans toucher aux fichiers', 'Restaurar solo base de datos MariaDB'))}">🗄️ ${escHtml(fwTri('MariaDB only', 'Base MariaDB seule', 'Solo MariaDB'))}</button>
+            </form>` : ''}
+            ${hasSys ? `<form onsubmit="return admConfirmRestore(event, this, 'sys_only', '', '${safeName}')" style="display:inline">
+              <input type="hidden" name="sub_action" value="restore"><input type="hidden" name="backup_id" value="${bId}"><input type="hidden" name="restore_scope" value="sys_only">
+              <button type="submit" class="restore-item-btn" title="${escHtml(fwTri('Restore WireGuard, Firewall, SSL/CA & Module configs without touching files', 'Restaurer WireGuard, Firewall, SSL/CA & configs modules sans toucher aux fichiers', 'Restaurar solo configs sistema'))}">🔧 ${escHtml(fwTri('System config only', 'Config système seule', 'Solo config sistema'))}</button>
+            </form>` : ''}
+          </div>
+        </div>` : '';
+
+      const dlLabel = isV2
+        ? `📦 ${fwTri('Full Bundle', 'Bundle complet', 'Paquete completo')} (.tar.gz)`
+        : 'Conf (.tar.gz)';
+      const dlTitle = isV2
+        ? fwTri('Download complete disaster-recovery bundle (MariaDB SQL dump + Samba + WireGuard + Firewall + SSL + Modules)', 'Télécharger l’archive complète de reprise (dump SQL MariaDB + Samba + WireGuard + Firewall + SSL + Modules)', 'Descargar paquete completo (SQL + Samba + VPN + SSL + Módulos)')
+        : '';
+
       return `<tr>
-        <td><strong>${escHtml(bk.name)}</strong><br><small style="color:var(--win-muted)">${escHtml(bk.snap_base || '')}</small></td>
+        <td><strong>${safeName}</strong>${isV2 ? ' <span class="tag" style="font-size:.66rem;padding:1px 5px">v2</span>' : ''}<br><small style="color:var(--win-muted)">${escHtml(bk.snap_base || '')}</small></td>
         <td><span class="tag ${bk.is_auto ? 'plan' : ''}">${escHtml(bk.is_auto ? t('bkp_auto') : t('bkp_man'))}</span></td>
         <td>
           <span class="tip-badge">👤 ${uList.length}${uList.length ? `<span class="tip-box">${escHtml(uList.join(', '))}</span>` : ''}</span>
           <span class="tip-badge">👥 ${gList.length}${gList.length ? `<span class="tip-box">${escHtml(gList.join(', '))}</span>` : ''}</span>
+          ${compBadges.length ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px">${compBadges.join('')}</div>` : ''}
         </td>
-        <td><small>Conf: ${escHtml(bk.conf_kb)} KB<br>Data: ${escHtml(bk.data_size)}</small></td>
+        <td><small>${isV2 ? 'Bundle' : 'Conf'}: ${escHtml(bk.conf_kb)} KB<br>Data: ${escHtml(bk.data_size)}</small></td>
         <td>
           <div class="act-stack">
             <div class="act-row">
-              <form onsubmit="handleAdminForm(event, this)" style="display:inline">
+              <form onsubmit="return admConfirmRestore(event, this, 'all', '', '${safeName}')" style="display:inline">
                 <input type="hidden" name="sub_action" value="restore"><input type="hidden" name="backup_id" value="${bId}"><input type="hidden" name="restore_scope" value="all">
-                <button type="submit" class="btn-win">${escHtml(t('btn_rest_all'))}</button>
+                <button type="submit" class="btn-win" title="${escHtml(fwTri('Restore Files + Samba Accounts/Groups + MariaDB Apps', 'Restaurer Fichiers + Comptes/Groupes Samba + Base MariaDB des apps', 'Restaurar Archivos + Samba + MariaDB'))}">${escHtml(t('btn_rest_all'))}</button>
               </form>
               <button type="button" class="btn-win sec" onclick="toggleDrawer(this, 'b-users-${bId}')">${escHtml(t('btn_user'))}</button>
               <button type="button" class="btn-win sec" onclick="toggleDrawer(this, 'b-shares-${bId}')">${escHtml(t('btn_share'))}</button>
+              ${sysDrawerBtn}
             </div>
             <div class="drawer drawer-b-users-${bId}"><div class="restore-list">${uBtns}</div></div>
             <div class="drawer drawer-b-shares-${bId}">
               <div class="restore-list">
-                <form onsubmit="handleAdminForm(event, this)" style="display:inline">
+                <form onsubmit="return admConfirmRestore(event, this, 'public', 'Public', '${safeName}')" style="display:inline">
                   <input type="hidden" name="sub_action" value="restore"><input type="hidden" name="backup_id" value="${bId}"><input type="hidden" name="restore_scope" value="public">
                   <button type="submit" class="restore-item-btn">🌐 Public</button>
                 </form>
                 ${gBtns}
               </div>
             </div>
+            ${sysDrawerHtml}
             <div class="act-row">
-              <a class="btn-win sec" href="?download_id=${bId}">Conf (.tar.gz)</a>
-              <form onsubmit="handleAdminForm(event, this)" style="display:inline">
+              <a class="btn-win sec" href="?download_id=${bId}" title="${escHtml(dlTitle)}">${escHtml(dlLabel)}</a>
+              <form onsubmit="if(!confirm('${escHtml(fwTri('Delete this backup permanently?', 'Supprimer définitivement cette sauvegarde ?', '¿Eliminar esta copia?'))}')) return false; handleAdminForm(event, this)" style="display:inline">
                 <input type="hidden" name="sub_action" value="del_backup"><input type="hidden" name="backup_id" value="${bId}">
                 <button type="submit" class="btn-win danger">${escHtml(t('cmd_del'))}</button>
               </form>
@@ -840,8 +887,16 @@ function renderAdminHub(meta, opts = {}) {
             <button type="submit" class="btn-win">${escHtml(t('btn_bkp_now'))}</button>
           </form>
         </div>
+        <div style="margin:0 0 12px;padding:10px 12px;border-radius:8px;border:1px solid var(--win-border);background:var(--win-surface-2, rgba(127,127,127,.08));font-size:.82rem;line-height:1.45">
+          <strong>✅ ${escHtml(fwTri('100% Complete Backup (v2)', 'Sauvegarde 100 % complète (v2)', 'Copia 100 % completa (v2)'))} :</strong>
+          ${escHtml(fwTri(
+            'Includes all Files (Users, Groups, Public, Mail attachments), Samba accounts/quotas, full MariaDB SQL dump (Mail, Contacts, Calendar, Preferences, 2FA, App Store, AI), and System/Network configs (WireGuard VPN, Firewall, SSL/CA, Modules) — also saved standalone in .isrbox-system/ on the backup disk.',
+            'Inclut tous les Fichiers (Utilisateurs, Groupes, Public, PJ mail), comptes/quotas Samba, le dump SQL complet MariaDB (Mails, Contacts, Calendrier, Préférences, 2FA, App Store, IA) et les configs Système/Réseau (WireGuard VPN, Firewall, SSL/CA, Modules) — sauvegardés aussi en autonome dans .isrbox-system/ sur le disque de sauvegarde.',
+            'Incluye todos los Archivos, cuentas/cuotas Samba, volcado SQL completo de MariaDB (Correo, Contactos, Calendario, Preferencias, 2FA, App Store, IA) y configuraciones del Sistema (WireGuard, Firewall, SSL/CA, Módulos).'
+          ))}
+        </div>
         <table class="win-table">
-          <colgroup><col style="width:24%"><col style="width:11%"><col style="width:20%"><col style="width:12%"><col style="width:33%"></colgroup>
+          <colgroup><col style="width:22%"><col style="width:9%"><col style="width:22%"><col style="width:12%"><col style="width:35%"></colgroup>
           <thead><tr><th>${escHtml(t('th_bkp'))}</th><th>Type</th><th>${escHtml(t('th_inc'))}</th><th>${escHtml(t('col_size'))}</th><th>${escHtml(t('th_rest'))}</th></tr></thead>
           <tbody>${rows}</tbody>
         </table>
@@ -1707,6 +1762,59 @@ async function admPerfApplyTuning(btn) {
 
 window.admPerfClearCache = admPerfClearCache;
 window.admPerfApplyTuning = admPerfApplyTuning;
+
+function admConfirmRestore(e, formEl, scope, target, bkpName) {
+  e.preventDefault();
+  const label = bkpName ? `« ${bkpName} »` : '';
+  let msg = '';
+  if (scope === 'all_with_sys') {
+    msg = fwTri(
+      `100% FULL RESTORE from ${label}?\n\nThis will overwrite ALL files, Samba accounts/groups, MariaDB database (Mail, Contacts, Calendar, Prefs, 2FA, App Store, AI) AND System configs (WireGuard, Firewall, SSL, Modules).`,
+      `RESTAURATION 100 % COMPLÈTE depuis ${label} ?\n\nCeci écrasera TOUS les fichiers, comptes/groupes Samba, la base MariaDB (Mails, Contacts, Calendrier, Préférences, 2FA, App Store, IA) ET les configurations système (WireGuard, Firewall, SSL, Modules).`,
+      `¿RESTAURACIÓN 100 % COMPLETA desde ${label}? Sobrescribirá archivos, Samba, MariaDB y configuraciones del sistema.`
+    );
+  } else if (scope === 'db_only') {
+    msg = fwTri(
+      `Restore MariaDB database ONLY from ${label}?\n\nMail accounts/cache, Contacts, Calendar, Preferences, 2FA, App Store & AI settings will be restored. User files will NOT be touched.`,
+      `Restaurer uniquement la base MariaDB depuis ${label} ?\n\nLes mails, contacts, calendrier, préférences, 2FA, App Store et IA seront restaurés. Les fichiers utilisateurs ne seront PAS modifiés.`,
+      `¿Restaurar solo la base de datos MariaDB desde ${label}? Los archivos no se modificarán.`
+    );
+  } else if (scope === 'sys_only') {
+    msg = fwTri(
+      `Restore System configs ONLY from ${label}?\n\nWireGuard VPN, Firewall rules, SSL/CA certificates and Module configs will be restored. User files & DB will NOT be touched.`,
+      `Restaurer uniquement la configuration système depuis ${label} ?\n\nWireGuard VPN, pare-feu, certificats SSL/CA et configurations des modules seront restaurés. Les fichiers et la base SQL ne seront PAS modifiés.`,
+      `¿Restaurar solo configuraciones del sistema desde ${label}?`
+    );
+  } else if (scope === 'user') {
+    msg = fwTri(
+      `Restore user "${target}" (files, mail cache & Samba account) from ${label}?`,
+      `Restaurer l’utilisateur « ${target} » (fichiers, cache PJ mail et compte Samba) depuis ${label} ?`,
+      `¿Restaurar el usuario "${target}" desde ${label}?`
+    );
+  } else if (scope === 'group') {
+    msg = fwTri(
+      `Restore group share "${target}" from ${label}?`,
+      `Restaurer le partage de groupe « ${target} » depuis ${label} ?`,
+      `¿Restaurar el grupo "${target}" desde ${label}?`
+    );
+  } else if (scope === 'public') {
+    msg = fwTri(
+      `Restore Public share from ${label}?`,
+      `Restaurer le partage Public depuis ${label} ?`,
+      `¿Restaurar la carpeta Public desde ${label}?`
+    );
+  } else {
+    msg = fwTri(
+      `Restore Files, Samba accounts/groups AND MariaDB apps data from ${label}?`,
+      `Restaurer les Fichiers, comptes/groupes Samba ET la base MariaDB des applications (Mails, Contacts, Calendrier, Préférences, 2FA, App Store, IA) depuis ${label} ?`,
+      `¿Restaurar Archivos, Samba y base MariaDB desde ${label}?`
+    );
+  }
+  if (!confirm(msg)) return false;
+  handleAdminForm(e, formEl);
+  return false;
+}
+window.admConfirmRestore = admConfirmRestore;
 
 function monPatchDashboardLive(box, d) {
   const mon = d.monitoring || {};

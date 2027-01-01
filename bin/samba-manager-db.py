@@ -152,7 +152,7 @@ def api_do_update(conn):
         "webdav_manager.py", "webdav_server.py", "office_manager.py", "office_wopi_server.py",
         "quickconnect_manager.py", "archive_manager.py", "photos_manager.py", "network_manager.py",
         "app_store_manager.py", "ai_manager.py", "contacts_manager.py", "calendar_manager.py",
-        "mail_cache.py", "perf_manager.py",
+        "mail_cache.py", "perf_manager.py", "backup_manager.py",
     ):
         fp = os.path.join(BIN_DIR, pyf)
         if os.path.isfile(fp):
@@ -1478,6 +1478,14 @@ def purge_planned_backups(conn):
             cur.execute("DELETE FROM backups WHERE id=%s", (row["id"],))
     refresh_latest_symlink(cur_bdir)
 
+def _get_backup_mod():
+    bdir = os.path.dirname(os.path.abspath(__file__))
+    if bdir not in sys.path:
+        sys.path.insert(0, bdir)
+    import backup_manager as bm
+    return bm
+
+
 def run_full_backup(conn, mode="manual"):
     sync_system_to_db(conn)
     data_dir = get_data_dir(conn)
@@ -1550,21 +1558,17 @@ def run_full_backup(conn, mode="manual"):
         with open(f"{tmp}/accounts/metadata.json", "w", encoding="utf-8") as fj:
             json.dump(payload, fj, indent=2)
 
-        arc_path = f"{tmp}/{arc_name}.tar.gz"
-        with tarfile.open(arc_path, "w:gz") as tar:
-            tar.add(f"{tmp}/etc_samba", arcname="etc_samba")
-            tar.add(f"{tmp}/accounts", arcname="accounts")
-
-        with open(arc_path, "rb") as fa:
-            blob = fa.read()
-
-        cmd = ["rsync", "-a", "--chown=root:root", "--delete", "--exclude=aquota.user", "--exclude=aquota.group", "--exclude=lost+found"]
+        cmd = [
+            "rsync", "-a", "--chown=root:root", "--delete",
+            "--exclude=aquota.user", "--exclude=aquota.group",
+            "--exclude=lost+found", "--exclude=.isrbox-system",
+        ]
         if os.path.islink(latest) and os.path.isdir(latest):
             cmd.append(f"--link-dest={latest}")
         cmd.extend([f"{data_dir}/", f"{snap_in_prog}/"])
 
         os.makedirs(snap_in_prog, exist_ok=True)
-        res = run(cmd)
+        res = run(cmd, timeout=600)
         if res.returncode != 0:
             shutil.rmtree(snap_in_prog, ignore_errors=True)
             raise RuntimeError(f"rsync error: {res.stderr}")
@@ -1574,18 +1578,28 @@ def run_full_backup(conn, mode="manual"):
             os.unlink(latest)
         os.symlink(snap_dest, latest)
 
+        # Build complete v2 artifacts (MariaDB full SQL dump + WireGuard/Firewall/SSL/Modules)
+        # and persist standalone disaster-recovery files inside `<snap_dest>/.isrbox-system/`.
+        bm = _get_backup_mod()
+        blob, manifest = bm.build_complete_backup_artifacts(
+            tmp, snap_dest, arc_name, load_db_conf(), conn=conn, app_dir=APP_DIR
+        )
+        payload["backup_v2"] = manifest
+
         du_out = run(["du", "-sh", snap_dest]).stdout.split()
         data_sz = du_out[0] if du_out else "0"
+        conf_sz = int(manifest.get("bundle_size_bytes") or len(blob))
 
         with conn.cursor() as cur:
             cur.execute("""
                 INSERT INTO backups (stamp, name, backup_type, payload_json, archive_blob, conf_bytes, snap_base, snap_dir, data_size)
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-            """, (stamp, arc_name, mode, json.dumps(payload), blob, len(blob), bdir, snap_name, data_sz))
+            """, (stamp, arc_name, mode, json.dumps(payload), blob, conf_sz, bdir, snap_name, data_sz))
 
         if mode == "auto":
             purge_planned_backups(conn)
-        log_audit(conn, "BACKUP", arc_name, f"Mode={mode}, Disk={bdir}, Data={data_sz}")
+        comps = ",".join(manifest.get("components", []))
+        log_audit(conn, "BACKUP", arc_name, f"Mode={mode}, Disk={bdir}, Data={data_sz}, Components={comps}")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
         cleanup_stale_tmp_files()
@@ -1616,8 +1630,38 @@ def restore_backup(conn, backup_id, scope="all", target=""):
     snap_path = os.path.join(snap_base, row["snap_dir"]) if row["snap_dir"] else ""
     smb_lines = payload.get("smbpasswd_txt", "").splitlines()
     old_data_dir = payload.get("data_dir", "/data").rstrip("/")
+    bm = _get_backup_mod()
 
     tmp = tempfile.mkdtemp()
+    if scope == "db_only":
+        try:
+            sql_gz = bm.locate_sql_dump(snap_path, row.get("archive_blob"), tmp)
+            if not sql_gz:
+                raise RuntimeError("Cette sauvegarde ne contient pas de dump MariaDB (sauvegarde v1 antérieure à v0.48).")
+            r_db = bm.restore_mariadb_from_gz(load_db_conf(), sql_gz, tmp_dir=tmp, app_dir=APP_DIR)
+            if not r_db.get("ok"):
+                raise RuntimeError(f"Erreur restauration MariaDB : {r_db.get('error', 'unknown')}")
+            invalidate_settings_cache()
+            try:
+                conn.ping(reconnect=True)
+                log_audit(conn, "RESTORE_DB", disp_name, "Full MariaDB apps/settings restore")
+            except Exception:
+                pass
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        return
+
+    if scope == "sys_only":
+        try:
+            r_sys = bm.restore_system_configs_from_backup(snap_path, row.get("archive_blob"), tmp, app_dir=APP_DIR)
+            if not r_sys.get("ok"):
+                raise RuntimeError(f"Erreur restauration système : {r_sys.get('error', 'unknown')}")
+            invalidate_settings_cache()
+            log_audit(conn, "RESTORE_SYS", disp_name, "System configs restored: " + ",".join(r_sys.get("restored", [])))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        return
+
     try:
         run(["systemctl", "stop", "smbd", "nmbd"])
         run(["groupadd", "-f", "smbusers"])
@@ -1652,6 +1696,16 @@ def restore_backup(conn, backup_id, scope="all", target=""):
                 run(["rsync", "-a", "--delete", f"{src_u_dir}/", f"{u_dir}/"])
             run(["chown", "-R", f"{target}:{target}", u_dir])
             os.chmod(u_dir, 0o700)
+
+            # Also restore user's cached mail attachments if present in snapshot
+            src_mail_dir = f"{snap_path}/.isrbox_mail_cache/{target}"
+            if snap_path and os.path.isdir(src_mail_dir):
+                dst_mail_dir = f"{data_dir}/.isrbox_mail_cache/{target}"
+                os.makedirs(dst_mail_dir, exist_ok=True)
+                run(["rsync", "-a", "--delete", f"{src_mail_dir}/", f"{dst_mail_dir}/"])
+                run(["chown", "-R", f"{target}:{target}", dst_mail_dir])
+                os.chmod(dst_mail_dir, 0o700)
+
             log_audit(conn, "RESTORE_USER", target, f"Restored from {disp_name}")
 
         elif scope in ("public", "commun"):
@@ -1745,9 +1799,10 @@ def restore_backup(conn, backup_id, scope="all", target=""):
             if snap_path and os.path.isdir(snap_path):
                 run([
                     "rsync", "-a", "--delete",
-                    "--exclude=aquota.user", "--exclude=aquota.group", "--exclude=lost+found",
+                    "--exclude=aquota.user", "--exclude=aquota.group",
+                    "--exclude=lost+found", "--exclude=.isrbox-system",
                     f"{snap_path}/", f"{data_dir}/"
-                ])
+                ], timeout=600)
 
             run(["chown", "root:smbusers", f"{data_dir}/global"])
             run(["chmod", "2775", f"{data_dir}/global"])
@@ -1756,6 +1811,13 @@ def restore_backup(conn, backup_id, scope="all", target=""):
                 if os.path.isdir(p) and run(["id", u]).returncode == 0:
                     run(["chown", "-R", f"{u}:{u}", p])
                     os.chmod(p, 0o700)
+            mail_cache_root = os.path.join(data_dir, ".isrbox_mail_cache")
+            if os.path.isdir(mail_cache_root):
+                for u in os.listdir(mail_cache_root):
+                    mp = os.path.join(mail_cache_root, u)
+                    if os.path.isdir(mp) and run(["id", u]).returncode == 0:
+                        run(["chown", "-R", f"{u}:{u}", mp])
+                        os.chmod(mp, 0o700)
             for g in os.listdir(f"{data_dir}/groups"):
                 p = f"{data_dir}/groups/{g}"
                 sys_g = GROUP_PREFIX + g
@@ -1763,11 +1825,32 @@ def restore_backup(conn, backup_id, scope="all", target=""):
                     run(["chown", "-R", f"root:{sys_g}", p])
                     run(["chmod", "-R", "2770", p])
 
-            log_audit(conn, "RESTORE_ALL", disp_name, f"Full restore (Accounts + Groups + {data_dir})")
+            restored_extras = []
+            # Restore MariaDB database (Mail, Contacts, Calendar, Prefs, 2FA, App Store, AI, Settings) if present
+            sql_gz = bm.locate_sql_dump(snap_path, row.get("archive_blob"), tmp)
+            if sql_gz:
+                r_db = bm.restore_mariadb_from_gz(load_db_conf(), sql_gz, tmp_dir=tmp, app_dir=APP_DIR)
+                if r_db.get("ok"):
+                    restored_extras.append("MariaDB")
+                    invalidate_settings_cache()
+                    try:
+                        conn.ping(reconnect=True)
+                    except Exception:
+                        pass
+
+            # Restore System/Network/SSL/Module configs when scope == 'all_with_sys'
+            if scope == "all_with_sys":
+                r_sys = bm.restore_system_configs_from_backup(snap_path, row.get("archive_blob"), tmp, app_dir=APP_DIR)
+                if r_sys.get("ok") and r_sys.get("restored"):
+                    restored_extras.extend(r_sys["restored"])
+
+            extra_txt = (" + " + " + ".join(restored_extras)) if restored_extras else ""
+            log_audit(conn, "RESTORE_ALL", disp_name, f"Full restore (Accounts + Groups + {data_dir}{extra_txt})")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
         run(["systemctl", "start", "smbd", "nmbd"])
         run(["systemctl", "restart", "wsdd-server", "avahi-daemon"])
+    invalidate_settings_cache()
     sync_system_to_db(conn)
 
 def auth_samba_user(conn, username, password):
@@ -3413,9 +3496,9 @@ def api_monitoring(conn):
 
 def api_backup_resolve_download(conn, backup_id):
     with conn.cursor() as cur:
-        cur.execute("SELECT name, archive_blob, conf_bytes FROM backups WHERE id=%s", (int(backup_id),))
+        cur.execute("SELECT name, archive_blob, conf_bytes, snap_base, snap_dir FROM backups WHERE id=%s", (int(backup_id),))
         row = cur.fetchone()
-    if not row or not row.get("archive_blob"):
+    if not row:
         raise RuntimeError("Archive not found.")
     base = os.path.basename(row["name"] or "backup")
     m = re.search(r"(\d{4})-(\d{2})-(\d{2})_(\d{2})(\d{2})", base)
@@ -3425,11 +3508,22 @@ def api_backup_resolve_download(conn, backup_id):
         fname = re.sub(r"\.tar\.gz$", "", base) + ".tar.gz"
     _ensure_upload_tmp_dir()
     staged = os.path.join(UPLOAD_TMP_DIR, "bkp_" + os.urandom(12).hex() + ".tar.gz")
-    blob = row["archive_blob"]
-    if isinstance(blob, str):
-        blob = blob.encode("latin-1")
-    with open(staged, "wb") as f:
-        f.write(blob)
+
+    bm = _get_backup_mod()
+    snap_base = row.get("snap_base") or get_backup_dir(conn)
+    snap_dir = row.get("snap_dir") or ""
+    disk_bundle = os.path.join(snap_base, snap_dir, bm.SYS_SUBDIR, bm.BUNDLE_TAR_NAME) if snap_dir else ""
+    if disk_bundle and os.path.isfile(disk_bundle):
+        shutil.copy2(disk_bundle, staged)
+    elif row.get("archive_blob"):
+        blob = row["archive_blob"]
+        if isinstance(blob, str):
+            blob = blob.encode("latin-1")
+        with open(staged, "wb") as f:
+            f.write(blob)
+    else:
+        raise RuntimeError("Archive not found.")
+
     os.chown(staged, pwd.getpwnam("www-data").pw_uid, grp.getgrnam("www-data").gr_gid)
     os.chmod(staged, 0o640)
     return {"path": staged, "name": fname, "size": os.path.getsize(staged)}
@@ -3590,6 +3684,7 @@ def api_status(conn):
     backups = []
     for b in db_backups:
         pl = json.loads(b["payload_json"])
+        v2 = pl.get("backup_v2") if isinstance(pl.get("backup_v2"), dict) else {}
         backups.append({
             "id": b["id"],
             "name": format_backup_display_name(b["name"]),
@@ -3598,7 +3693,13 @@ def api_status(conn):
             "data_size": b["data_size"],
             "snap_base": b["snap_base"] or bdir,
             "saved_users": [x["username"] for x in pl.get("users", [])],
-            "saved_groups": [x["group_name"] for x in pl.get("groups", [])]
+            "saved_groups": [x["group_name"] for x in pl.get("groups", [])],
+            "is_v2": bool(v2.get("version", 0) >= 2),
+            "has_db": bool(v2.get("has_db")),
+            "db_size_kb": round(int(v2.get("db_size_bytes", 0)) / 1024, 1),
+            "db_tables": int(v2.get("db_tables", 0)),
+            "has_sys": bool(v2.get("has_system_config")),
+            "components": list(v2.get("components", [])),
         })
 
     live_wg = get_wg_live_stats()
@@ -6452,6 +6553,8 @@ def dispatch_command(argv, conn):
             restore_backup(conn, bid, scope="public", target="Public")
         elif choice.startswith("group:"):
             restore_backup(conn, bid, scope="group", target=choice.split(":", 1)[1])
+        elif choice in ("all_with_sys", "db_only", "sys_only"):
+            restore_backup(conn, bid, scope=choice, target="")
         else:
             restore_backup(conn, bid, scope="all", target="")
         return "OK"

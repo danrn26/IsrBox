@@ -96,7 +96,7 @@ function validate_fw_iface(string $iface): ?string {
 
 function validate_restore_scope(string $raw): ?string {
     $raw = trim($raw);
-    if ($raw === '' || $raw === 'all' || $raw === 'public' || $raw === 'commun') {
+    if ($raw === '' || in_array($raw, ['all', 'all_with_sys', 'db_only', 'sys_only', 'public', 'commun'], true)) {
         return $raw === '' ? 'all' : $raw;
     }
     if (str_starts_with($raw, 'user:')) {
@@ -276,8 +276,8 @@ if ($sub === 'add_user') {
         $okMsg = 'Group deleted / Groupe supprimé.';
     }
 } elseif ($sub === 'backup_manual') {
-    [$rc, $msg] = call_mgr(['--api-backup-manual']);
-    $okMsg = 'Backup completed / Sauvegarde effectuée.';
+    [$rc, $msg] = call_mgr(['--api-backup-manual'], 180);
+    $okMsg = 'Sauvegarde complète effectuée (fichiers, base MariaDB & configs système).';
 } elseif ($sub === 'restore') {
     $id = (int)($_POST['backup_id'] ?? 0);
     $scope = validate_restore_scope((string)($_POST['restore_scope'] ?? 'all'));
@@ -286,7 +286,7 @@ if ($sub === 'add_user') {
     } elseif ($scope === null) {
         $msg = 'Invalid restore scope.';
     } else {
-        [$rc, $msg] = call_mgr(['--api-restore', (string)$id, $scope]);
+        [$rc, $msg] = call_mgr(['--api-restore', (string)$id, $scope], 180);
         $okMsg = 'Restore completed / Restauration effectuée.';
     }
 } elseif ($sub === 'del_backup') {
