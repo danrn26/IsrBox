@@ -652,6 +652,11 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
     <span class="d-lbl" data-i18n="desk_mail">Messagerie</span>
   </div>
 
+  <div class="desktop-icon" data-desk-id="app:chat" onclick="openChatWindow()">
+    <span class="d-ico" data-app-icon="chat" data-icon-size="lg">💬</span>
+    <span class="d-lbl" data-i18n="desk_chat">IsrBox Chat</span>
+  </div>
+
   <div class="desktop-icon" data-desk-id="app:contacts" onclick="openContactsWindow()">
     <span class="d-ico" data-app-icon="contacts" data-icon-size="lg">📇</span>
     <span class="d-lbl" data-i18n="desk_contacts">Contacts</span>
@@ -776,6 +781,10 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
     <button type="button" class="start-app-tile" data-app-id="mail" data-kw="mail messagerie email courrier imap smtp" onclick="toggleStartMenu(false); openMailWindow()">
       <span class="st-ico" data-app-icon="mail" data-icon-size="md">📧</span>
       <span class="st-lbl" data-i18n="desk_mail">Messagerie</span>
+    </button>
+    <button type="button" class="start-app-tile" data-app-id="chat" data-kw="chat messagerie instantanee discussion salon federation serveur" onclick="toggleStartMenu(false); openChatWindow()">
+      <span class="st-ico" data-app-icon="chat" data-icon-size="md">💬</span>
+      <span class="st-lbl" data-i18n="desk_chat">IsrBox Chat</span>
     </button>
     <button type="button" class="start-app-tile" data-app-id="contacts" data-kw="contacts carnet adresse annuaire telephone carddav vcard" onclick="toggleStartMenu(false); openContactsWindow()">
       <span class="st-ico" data-app-icon="contacts" data-icon-size="md">📇</span>
@@ -1455,6 +1464,11 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
             <span class="adm-nav-lbl" data-i18n="tab_firefox">Firefox</span>
             <span class="adm-nav-dot adm-dot-firefox"></span>
           </button>
+          <button type="button" class="admin-tab-btn" data-atab="chat" data-kw="chat messagerie federation serveurs appairage peers salons">
+            <span class="adm-nav-ico">💬</span>
+            <span class="adm-nav-lbl" data-i18n="tab_chat">Chat &amp; Fédération</span>
+            <span class="adm-nav-badge adm-badge-chat"></span>
+          </button>
           <div class="adm-nav-tree" data-tree="monitoring">
             <button type="button" class="admin-tab-btn adm-nav-parent" data-atab="monitoring" data-kw="monitoring cpu ram swap disque temperature charge load services led uptime smb sessions reseau logs journaux audit fail2ban jails ban ip auth">
               <span class="adm-nav-ico">📈</span>
@@ -1672,6 +1686,7 @@ window.rescheduleTaskbarClock = rescheduleTaskbarClock;
 <script src="/js/contacts-pro.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/calendar-pro.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/mail-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
+<script src="/js/chat-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/firefox-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/ai-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/store-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>

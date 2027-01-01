@@ -152,7 +152,7 @@ def api_do_update(conn):
         "webdav_manager.py", "webdav_server.py", "office_manager.py", "office_wopi_server.py",
         "quickconnect_manager.py", "archive_manager.py", "photos_manager.py", "network_manager.py",
         "app_store_manager.py", "ai_manager.py", "contacts_manager.py", "calendar_manager.py",
-        "mail_cache.py", "perf_manager.py", "backup_manager.py",
+        "mail_cache.py", "perf_manager.py", "backup_manager.py", "chat_manager.py",
     ):
         fp = os.path.join(BIN_DIR, pyf)
         if os.path.isfile(fp):
@@ -3980,7 +3980,20 @@ def api_status(conn):
         "optional_modules": (opt_mods := _get_optional_modules_status(ff_ov, off_ov, ai_ov)),
         "app_store": _get_store_admin_overview(conn, opt_mods),
         "quickconnect": _get_qc_admin_overview(),
+        "chat": _get_chat_admin_overview(conn),
     }
+
+def _get_chat_mod():
+    if BIN_DIR not in sys.path:
+        sys.path.insert(0, BIN_DIR)
+    import chat_manager as chm
+    return chm
+
+def _get_chat_admin_overview(conn):
+    try:
+        return _get_chat_mod().get_admin_overview(conn)
+    except Exception:
+        return {"ok": False, "config": {}, "peers": [], "stats": {"rooms": 0, "messages": 0, "outbox_pending": 0, "outbox_failed": 0}}
 
 def _get_ai_mod():
     if BIN_DIR not in sys.path:
@@ -5541,6 +5554,94 @@ def dispatch_command(argv, conn):
                 resolve_share_file_fn=_resolve_share_att,
             ))
         raise RuntimeError(f"Unknown mail command: {cmd}")
+    elif cmd.startswith("--api-chat-"):
+        chm = _get_chat_mod()
+        if cmd == "--api-chat-directory":
+            return json.dumps(chm.get_directory(conn, argv[2]))
+        elif cmd == "--api-chat-rooms":
+            return json.dumps(chm.list_rooms(conn, argv[2]))
+        elif cmd == "--api-chat-unread":
+            return json.dumps(chm.get_unread_summary(conn, argv[2]))
+        elif cmd == "--api-chat-create-dm":
+            return json.dumps(chm.create_dm_room(conn, argv[2], argv[3], int(argv[4]) if len(argv) > 4 else 0))
+        elif cmd == "--api-chat-create-group":
+            d_g = json.loads(argv[3] if len(argv) > 3 else "{}")
+            return json.dumps(chm.create_group_room(
+                conn, argv[2],
+                name=d_g.get("name", ""),
+                member_addrs=d_g.get("members", []),
+                description=d_g.get("description", ""),
+                samba_group=d_g.get("samba_group", ""),
+            ))
+        elif cmd == "--api-chat-messages":
+            return json.dumps(chm.fetch_messages(
+                conn, argv[2], argv[3],
+                after_id=argv[4] if len(argv) > 4 else 0,
+                limit=argv[5] if len(argv) > 5 else 80,
+                query=argv[6] if len(argv) > 6 else "",
+            ))
+        elif cmd == "--api-chat-send":
+            u = argv[2]
+            d_s = json.loads(argv[3] if len(argv) > 3 else "{}")
+            st_p = str(d_s.get("staged_path") or "")
+            att_n = str(d_s.get("att_name") or "")
+            att_m = str(d_s.get("att_mime") or "")
+            if st_p:
+                base_tmp = os.path.realpath(UPLOAD_TMP_DIR)
+                real_st = os.path.realpath(st_p)
+                if not real_st.startswith(base_tmp + os.sep) or not os.path.isfile(real_st):
+                    raise RuntimeError("Invalid staged upload.")
+                st_p = real_st
+            elif d_s.get("share_key") and d_s.get("share_rel"):
+                info, base_real, target_p = resolve_safe_path(conn, u, str(d_s["share_key"]), str(d_s["share_rel"]))
+                if target_p == base_real or not os.path.isfile(target_p):
+                    raise RuntimeError("Fichier partagé introuvable.")
+                _assert_user_can_read(u, info["group"], target_p)
+                st_p = target_p
+                att_n = os.path.basename(target_p)
+            return json.dumps(chm.send_message(
+                conn, u, d_s.get("room_id", 0), d_s.get("body", ""),
+                reply_to_id=d_s.get("reply_to_id", 0),
+                staged_att_path=st_p, att_orig_name=att_n, att_mime=att_m,
+            ))
+        elif cmd == "--api-chat-att-download":
+            return json.dumps(chm.stage_chat_attachment_download(conn, argv[2], argv[3]))
+        elif cmd == "--api-chat-react":
+            return json.dumps(chm.toggle_reaction(conn, argv[2], argv[3], argv[4]))
+        elif cmd == "--api-chat-del-msg":
+            return json.dumps(chm.delete_message(conn, argv[2], argv[3]))
+        elif cmd == "--api-chat-mute":
+            return json.dumps(chm.toggle_room_mute(conn, argv[2], argv[3], str(argv[4]) == "1"))
+        elif cmd == "--api-chat-leave":
+            return json.dumps(chm.leave_or_delete_room(conn, argv[2], argv[3]))
+        elif cmd == "--api-chat-fed-inbound":
+            return json.dumps(chm.handle_inbound_federation(conn, argv[2], argv[3], argv[4], argv[5]))
+        elif cmd == "--api-chat-admin-save":
+            cfg = chm.save_server_config(conn, argv[2])
+            log_audit(conn, "CHAT_CONFIG", cfg.get("display_name", ""), f"fed={cfg.get('federation_enabled')} url={cfg.get('public_url')}")
+            return json.dumps({"ok": True, "config": cfg})
+        elif cmd == "--api-chat-admin-pair-gen":
+            res = chm.create_pairing_code(conn, argv[2] if len(argv) > 2 else "admin")
+            log_audit(conn, "CHAT_PAIR_GEN", argv[2] if len(argv) > 2 else "admin", "Generated 30-min pairing code")
+            return json.dumps(res)
+        elif cmd == "--api-chat-admin-pair-accept":
+            res = chm.accept_pairing_code_outbound(conn, argv[2])
+            log_audit(conn, "CHAT_PAIR_ACCEPT", res.get("peer_name", ""), res.get("peer_url", ""))
+            return json.dumps(res)
+        elif cmd == "--api-chat-admin-peer-ping":
+            return json.dumps(chm.ping_and_sync_peer(conn, argv[2]))
+        elif cmd == "--api-chat-admin-peer-toggle":
+            en = str(argv[3]) == "1"
+            chm.toggle_peer(conn, argv[2], en)
+            log_audit(conn, "CHAT_PEER_TOGGLE", f"id={argv[2]}", f"enabled={en}")
+            return "OK"
+        elif cmd == "--api-chat-admin-peer-del":
+            chm.delete_peer(conn, argv[2])
+            log_audit(conn, "CHAT_PEER_DEL", f"id={argv[2]}", "Removed federated peer")
+            return "OK"
+        elif cmd == "--api-chat-admin-flush":
+            return json.dumps(chm.flush_federation_outbox(conn, limit=50))
+        raise RuntimeError(f"Unknown chat command: {cmd}")
     elif cmd.startswith("--api-firefox-"):
         if BIN_DIR not in sys.path:
             sys.path.insert(0, BIN_DIR)

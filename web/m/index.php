@@ -368,6 +368,10 @@ $jsonFlags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JS
         <span class="m-tab-ico">✉️</span>
         <span class="m-tab-lbl" data-ml="tab_mail">Mail</span>
       </button>
+      <button type="button" class="m-tab" data-tab="chat">
+        <span class="m-tab-ico">💬</span>
+        <span class="m-tab-lbl" data-ml="tab_chat">Chat</span>
+      </button>
       <button type="button" class="m-tab" data-tab="docs">
         <span class="m-tab-ico">📄</span>
         <span class="m-tab-lbl" data-ml="tab_docs">Docs</span>

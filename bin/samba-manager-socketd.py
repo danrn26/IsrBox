@@ -39,6 +39,8 @@ MUTATING_CMDS = {
     "--api-ai-admin-install", "--api-ai-admin-start", "--api-ai-admin-stop", "--api-ai-admin-save", "--api-ai-admin-delete-model",
     "--api-ai-task-save", "--api-ai-task-toggle", "--api-ai-task-del", "--api-ai-run-del",
     "--api-perf-apply",
+    "--api-chat-admin-save", "--api-chat-admin-pair-gen", "--api-chat-admin-pair-accept",
+    "--api-chat-admin-peer-toggle", "--api-chat-admin-peer-del",
 }
 
 MAIL_MUTATING_CMDS = {
@@ -58,6 +60,11 @@ CAL_MUTATING_CMDS = {
     "--api-mail-caldav-save", "--api-mail-caldav-del", "--api-mail-caldav-sync",
 }
 
+CHAT_MUTATING_CMDS = {
+    "--api-chat-send", "--api-chat-messages", "--api-chat-del-msg", "--api-chat-mute",
+    "--api-chat-leave", "--api-chat-fed-inbound", "--api-chat-create-dm", "--api-chat-create-group",
+}
+
 # Read-only high-frequency commands eligible for short-TTL RAM caching:
 # command -> (ttl_seconds, tags_builder)
 CACHEABLE_CMDS = {
@@ -65,6 +72,7 @@ CACHEABLE_CMDS = {
     "--api-monitoring": (2.5, lambda a: ("monitoring", "global")),
     "--api-mail-unread-summary": (15.0, lambda a: ("mail", f"mail:{a[1]}" if len(a) > 1 else "mail")),
     "--api-mail-calendar-reminders": (20.0, lambda a: ("calendar", f"cal:{a[1]}" if len(a) > 1 else "calendar")),
+    "--api-chat-unread": (10.0, lambda a: ("chat", f"chat:{a[1]}" if len(a) > 1 else "chat")),
     "--api-user-prefs-get": (60.0, lambda a: ("prefs", f"prefs:{a[1]}" if len(a) > 1 else "prefs")),
     "--api-store-user-get": (30.0, lambda a: ("store", f"store:{a[1]}" if len(a) > 1 else "store")),
     "--api-store-admin-get": (30.0, lambda a: ("store", "global")),
@@ -184,6 +192,8 @@ def _invalidate_for_command(cmd, str_args):
         RESP_CACHE.invalidate_tags((f"cal:{u}",) if u else ("calendar",))
     elif cmd in ("--api-backup-start", "--api-backup-progress"):
         RESP_CACHE.invalidate_tags(("status",))
+    elif cmd in CHAT_MUTATING_CMDS:
+        RESP_CACHE.invalidate_tags(("chat",))
 
 
 def _get_live_perf_bundle():

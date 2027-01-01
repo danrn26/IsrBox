@@ -14,7 +14,7 @@
   /* -------------------- i18n (FR / EN / ES) -------------------- */
   const I18N = {
     fr: {
-      tab_files: 'Fichiers', tab_photos: 'Photos', tab_mail: 'Mail', tab_docs: 'Docs', tab_account: 'Compte',
+      tab_files: 'Fichiers', tab_photos: 'Photos', tab_mail: 'Mail', tab_chat: 'Chat', tab_docs: 'Docs', tab_account: 'Compte',
       search: 'Rechercher...', empty_dir: 'Dossier vide', empty_media: 'Aucune photo ou vidéo ici',
       upload_files: 'Envoyer des fichiers', take_photo: 'Prendre photo / vidéo', new_folder: 'Nouveau dossier',
       new_doc: 'Nouveau document Office', folder_name: 'Nom du dossier', create: 'Créer', save: 'Enregistrer',
@@ -43,7 +43,7 @@
       name: 'Nom', email: 'Email', phone: 'Téléphone', company: 'Entreprise', title: 'Titre', start: 'Début', end: 'Fin', location: 'Lieu',
     },
     en: {
-      tab_files: 'Files', tab_photos: 'Photos', tab_mail: 'Mail', tab_docs: 'Docs', tab_account: 'Account',
+      tab_files: 'Files', tab_photos: 'Photos', tab_mail: 'Mail', tab_chat: 'Chat', tab_docs: 'Docs', tab_account: 'Account',
       search: 'Search...', empty_dir: 'Empty folder', empty_media: 'No photos or videos here',
       upload_files: 'Upload files', take_photo: 'Take photo / video', new_folder: 'New folder',
       new_doc: 'New Office document', folder_name: 'Folder name', create: 'Create', save: 'Save',
@@ -72,7 +72,7 @@
       name: 'Name', email: 'Email', phone: 'Phone', company: 'Company', title: 'Title', start: 'Start', end: 'End', location: 'Location',
     },
     es: {
-      tab_files: 'Archivos', tab_photos: 'Fotos', tab_mail: 'Correo', tab_docs: 'Docs', tab_account: 'Cuenta',
+      tab_files: 'Archivos', tab_photos: 'Fotos', tab_mail: 'Correo', tab_chat: 'Chat', tab_docs: 'Docs', tab_account: 'Cuenta',
       search: 'Buscar...', empty_dir: 'Carpeta vacía', empty_media: 'Sin fotos ni videos aquí',
       upload_files: 'Subir archivos', take_photo: 'Tomar foto / video', new_folder: 'Nueva carpeta',
       new_doc: 'Nuevo documento Office', folder_name: 'Nombre de la carpeta', create: 'Crear', save: 'Guardar',
@@ -274,7 +274,14 @@
     $sheetBody.innerHTML = '';
   }
 
-  function openOverlay(title, bodyHtml, actionsHtml = '') {
+  let overlayOnClose = null;
+  function openOverlay(title, bodyHtml, actionsHtml = '', onClose = null) {
+    if (typeof overlayOnClose === 'function') {
+      const prev = overlayOnClose;
+      overlayOnClose = null;
+      try { prev(); } catch (_) {}
+    }
+    overlayOnClose = typeof onClose === 'function' ? onClose : null;
     $ovTitle.textContent = title || '';
     $ovAct.innerHTML = actionsHtml || '';
     $ovBody.innerHTML = bodyHtml || '';
@@ -282,9 +289,14 @@
   }
 
   function closeOverlay() {
+    const cb = overlayOnClose;
+    overlayOnClose = null;
     $overlay.style.display = 'none';
     $ovBody.innerHTML = '';
     $ovAct.innerHTML = '';
+    if (typeof cb === 'function') {
+      try { cb(); } catch (_) {}
+    }
   }
 
   $sheetBg.addEventListener('click', (e) => { if (e.target === $sheetBg) closeSheet(); });
@@ -1780,8 +1792,161 @@
     if (state.tab === 'files') renderFilesTab();
     else if (state.tab === 'photos') renderPhotosTab();
     else if (state.tab === 'mail') renderMailTab();
+    else if (state.tab === 'chat') renderChatTab();
     else if (state.tab === 'docs') renderDocsTab();
     else renderAccountTab();
+  }
+
+  /* ==================== MOBILE CHAT TAB ==================== */
+  async function mChatApi(action, params = {}, fileObj = null) {
+    const fd = new FormData();
+    fd.append('csrf', BOOT.csrf || '');
+    fd.append('action', action);
+    Object.entries(params || {}).forEach(([k, v]) => { if (v !== undefined && v !== null) fd.append(k, String(v)); });
+    if (fileObj) fd.append('file', fileObj);
+    const r = await fetch('/api/chat.php', { method: 'POST', body: fd });
+    return await r.json();
+  }
+
+  async function renderChatTab() {
+    $title.textContent = 'IsrBox Chat';
+    $sub.textContent = BOOT.hostname || '';
+    $back.style.display = 'none';
+    $headAct.innerHTML = `<button type="button" class="m-icon-btn" id="m-chat-ref" aria-label="Refresh">🔄</button>`;
+    $fab.style.display = 'flex';
+    $fab.textContent = '💬';
+    $fab.onclick = () => openMobileNewChatSheet();
+    document.getElementById('m-chat-ref').onclick = () => renderChatTab();
+
+    $content.innerHTML = `<div class="m-card" style="text-align:center;opacity:.7">Chargement…</div>`;
+    try {
+      const res = await mChatApi('rooms');
+      if (!res || !res.ok) {
+        $content.innerHTML = `<div class="m-card">${esc((res && res.error) || 'Erreur Chat')}</div>`;
+        return;
+      }
+      const rooms = res.rooms || [];
+      if (!rooms.length) {
+        $content.innerHTML = `
+          <div class="m-card" style="text-align:center;padding:28px 16px">
+            <div style="font-size:2.4rem;margin-bottom:8px">💬</div>
+            <div style="font-weight:700;margin-bottom:6px">Aucune conversation</div>
+            <p style="font-size:.86rem;opacity:.75;margin:0 0 14px">Démarrez une discussion avec un utilisateur local ou d’un serveur IsrBox appairé.</p>
+            <button type="button" class="m-btn primary" id="m-chat-start-btn">+ Nouveau message</button>
+          </div>`;
+        const sb = document.getElementById('m-chat-start-btn');
+        if (sb) sb.onclick = () => openMobileNewChatSheet();
+        return;
+      }
+      $content.innerHTML = `<div class="m-list">${rooms.map(r => `
+        <button type="button" class="m-row" data-m-rid="${r.id}" style="width:100%;text-align:left">
+          <div class="m-row-ico" style="font-size:1.3rem">${r.is_federated ? '🌐' : (r.kind === 'group' ? '👥' : '💬')}</div>
+          <div class="m-row-main">
+            <div class="m-row-title">${esc(r.name)}</div>
+            <div class="m-row-sub">${esc(r.last_preview || 'Nouvelle discussion')}</div>
+          </div>
+          ${r.unread > 0 ? `<span class="m-badge">${r.unread > 99 ? '99+' : r.unread}</span>` : ''}
+        </button>`).join('')}</div>`;
+      $content.querySelectorAll('[data-m-rid]').forEach(btn => {
+        btn.onclick = () => openMobileChatRoom(parseInt(btn.dataset.mRid, 10), rooms.find(x => Number(x.id) === Number(btn.dataset.mRid)));
+      });
+    } catch (e) {
+      $content.innerHTML = `<div class="m-card">Erreur réseau.</div>`;
+    }
+  }
+
+  async function openMobileNewChatSheet() {
+    const dir = await mChatApi('directory');
+    if (!dir || !dir.ok) { toast('Erreur chargement annuaire', 'err'); return; }
+    const localBtns = (dir.local_users || []).map(u => `<button type="button" class="m-btn full" data-mdm-u="${esc(u)}" data-mdm-p="0">👤 ${esc(u)}</button>`).join('');
+    const fedBtns = (dir.remote_peers || []).flatMap(p => (p.users || []).map(u =>
+      `<button type="button" class="m-btn full" data-mdm-u="${esc(u)}" data-mdm-p="${p.peer_id}">🌐 ${esc(u)} (${esc(p.server_name)})</button>`
+    )).join('');
+    openSheet(`
+      <h3 style="margin:0 0 12px">💬 Nouveau message</h3>
+      <div style="display:flex;flex-direction:column;gap:8px;max-height:55vh;overflow:auto">
+        ${localBtns || '<small style="opacity:.7">Aucun autre utilisateur local.</small>'}
+        ${fedBtns ? `<div style="margin-top:6px;font-size:.78rem;opacity:.7;font-weight:700">Serveurs IsrBox appairés</div>${fedBtns}` : ''}
+      </div>
+    `);
+    document.querySelectorAll('[data-mdm-u]').forEach(b => {
+      b.onclick = async () => {
+        closeSheet();
+        const r = await mChatApi('create_dm', { target: b.dataset.mdmU, peer_id: b.dataset.mdmP });
+        if (r && r.ok && r.room_id) openMobileChatRoom(r.room_id, { id: r.room_id, name: b.dataset.mdmU });
+        else toast((r && r.error) || 'Erreur', 'err');
+      };
+    });
+  }
+
+  function openMobileChatRoom(roomId, roomMeta) {
+    let pollId = null;
+    const rtlRe = /[\u0590-\u05FF\u0600-\u06FF]/;
+    const stop = () => { if (pollId) { clearInterval(pollId); pollId = null; } };
+    openOverlay((roomMeta && roomMeta.name) || 'Chat', `
+      <div style="display:flex;flex-direction:column;height:100%">
+        <div id="m-chat-msgs" style="flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px"></div>
+        <div style="display:flex;gap:6px;padding:10px;border-top:1px solid rgba(127,127,127,.22);align-items:center">
+          <input type="file" id="m-chat-file" style="display:none">
+          <button type="button" class="m-icon-btn" id="m-chat-att">📎</button>
+          <input type="text" id="m-chat-inp" placeholder="Message…" style="flex:1;padding:9px 12px;border-radius:18px;border:1px solid rgba(127,127,127,.3);background:transparent;color:inherit">
+          <button type="button" class="m-btn primary" id="m-chat-send" style="padding:8px 14px">➤</button>
+        </div>
+      </div>
+    `, '', () => { stop(); if (state.tab === 'chat') renderChatTab(); });
+
+    const box = document.getElementById('m-chat-msgs');
+    const inp = document.getElementById('m-chat-inp');
+    const fInp = document.getElementById('m-chat-file');
+    let lastId = 0;
+
+    async function load(force = false) {
+      if (document.visibilityState === 'hidden' && !force) return;
+      const r = await mChatApi('messages', { room_id: roomId, after_id: 0, limit: 80 });
+      if (!r || !r.ok) return;
+      const msgs = r.messages || [];
+      const newMax = msgs.length ? msgs[msgs.length - 1].id : 0;
+      if (!force && newMax === lastId && lastId > 0) return;
+      lastId = newMax;
+      box.innerHTML = msgs.map(m => {
+        if (m.deleted) return `<div style="align-self:${m.mine ? 'flex-end' : 'flex-start'};opacity:.5;font-size:.8rem"><em>Message supprimé</em></div>`;
+        const dir = rtlRe.test(m.body || '') ? 'rtl' : 'ltr';
+        const att = m.attachment && m.attachment.name
+          ? (m.attachment.is_image
+            ? `<img src="/api/chat.php?att_msg_id=${m.id}" style="max-width:210px;border-radius:8px;margin-top:5px;display:block">`
+            : `<a href="/api/chat.php?att_msg_id=${m.id}&download=1" style="display:block;margin-top:4px;font-size:.8rem;color:inherit">📎 ${esc(m.attachment.name)}</a>`)
+          : '';
+        return `<div style="align-self:${m.mine ? 'flex-end' : 'flex-start'};max-width:82%;padding:8px 12px;border-radius:14px;background:${m.mine ? 'rgba(0,120,212,.25)' : 'rgba(127,127,127,.16)'};border:1px solid rgba(127,127,127,.22)">
+          ${!m.mine ? `<div style="font-size:.72rem;font-weight:700;opacity:.8;margin-bottom:2px">${esc(m.sender_name)}</div>` : ''}
+          ${m.body ? `<div dir="${dir}" style="font-size:.9rem;line-height:1.4;word-break:break-word">${esc(m.body).replace(/\n/g, '<br>')}</div>` : ''}
+          ${att}
+        </div>`;
+      }).join('') || `<div style="margin:auto;opacity:.6">Aucun message.</div>`;
+      box.scrollTop = box.scrollHeight;
+    }
+
+    async function sendNow() {
+      const txt = inp.value.trim();
+      const file = fInp.files && fInp.files[0] ? fInp.files[0] : null;
+      if (!txt && !file) return;
+      const r = await mChatApi('send', { room_id: roomId, body: txt }, file);
+      if (r && r.ok) {
+        inp.value = '';
+        fInp.value = '';
+        await load(true);
+      } else {
+        toast((r && r.error) || 'Erreur', 'err');
+      }
+    }
+
+    document.getElementById('m-chat-att').onclick = () => fInp.click();
+    fInp.onchange = () => { if (fInp.files && fInp.files[0]) sendNow(); };
+    document.getElementById('m-chat-send').onclick = sendNow;
+    inp.oninput = () => { inp.dir = rtlRe.test(inp.value) ? 'rtl' : 'ltr'; };
+    inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); sendNow(); } };
+
+    load(true);
+    pollId = setInterval(() => load(false), 3000);
   }
 
   document.querySelectorAll('.m-tab').forEach((btn) => {

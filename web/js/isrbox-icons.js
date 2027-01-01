@@ -84,6 +84,13 @@
       <path d="M12.5 32.5L19.5 25.5M35.5 32.5L28.5 25.5" stroke="#93c5fd" stroke-width="1.8" stroke-linecap="round"/>
     `, '#bfdbfe'),
 
+    chat: () => squircle('#34d399', '#059669', `
+      <path d="M12 16C12 13.5 14 11.5 16.5 11.5H31.5C34 11.5 36 13.5 36 16V26.5C36 29 34 31 31.5 31H21L14.5 36.2V31H16.5C14 31 12 29 12 26.5V16Z" fill="#ffffff" fill-opacity="0.96"/>
+      <circle cx="19" cy="21.2" r="2" fill="#059669"/>
+      <circle cx="24" cy="21.2" r="2" fill="#059669"/>
+      <circle cx="29" cy="21.2" r="2" fill="#059669"/>
+    `, '#a7f3d0'),
+
     mail_compose: () => squircle('#60a5fa', '#1d4ed8', `
       <rect x="11" y="14" width="24" height="19" rx="3.5" fill="#ffffff" fill-opacity="0.95"/>
       <path d="M12 16L23 24.5L34 16" stroke="#2563eb" stroke-width="2.2" stroke-linecap="round"/>

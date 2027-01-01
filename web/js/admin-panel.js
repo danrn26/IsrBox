@@ -85,6 +85,10 @@ function admGetTabMeta(tab) {
       ico: '🦊', catKey: 'adm_cat_apps',
       sub: fwTri('Isolated remote Firefox sessions, RAM/CPU limits and daily quotas.', 'Sessions Firefox isolées, limites RAM/CPU et quotas journaliers.', 'Sesiones remotas de Firefox aisladas, límites RAM/CPU y cuotas diarias.')
     },
+    chat: {
+      ico: '💬', catKey: 'adm_cat_apps',
+      sub: fwTri('Local messaging & peer-to-peer federation between paired IsrBox servers.', 'Messagerie locale et fédération sécurisée entre serveurs IsrBox appairés.', 'Mensajería local y federación entre servidores IsrBox emparejados.')
+    },
     monitoring: {
       ico: '📈', catKey: 'adm_cat_apps',
       sub: fwTri('Live CPU, RAM, SMB sessions, network traffic, Fail2ban jails and audit trail.', 'CPU, RAM, sessions SMB actives, trafic réseau, jails Fail2ban et journal d\'audit en direct.', 'CPU, RAM, sesiones SMB activas, tráfico de red, jails Fail2ban y registro de auditoría en vivo.')
@@ -135,6 +139,9 @@ function syncAdminSidebarBadges(b, d) {
   setTxt('.adm-badge-groups', String(groups.length));
   setTxt('.adm-badge-backups', String(backups.length));
   setTxt('.adm-badge-disk', diskPct >= 0 ? `${diskPct}%` : '—');
+  if (d.chat && Array.isArray(d.chat.peers)) {
+    setTxt('.adm-badge-chat', d.chat.peers.length ? `${d.chat.peers.length}` : '');
+  }
   if (d.app_store && Number.isFinite(d.app_store.total_count) && d.app_store.total_count > 0) {
     setTxt('[data-abdg="store"]', `${d.app_store.enabled_count}/${d.app_store.total_count}`);
   }
@@ -987,6 +994,12 @@ function renderAdminHub(meta, opts = {}) {
       refreshAdminStatus(meta, { silent: true });
     }
     if (box) box.innerHTML = renderFirefoxAdminTab(d);
+  } else if (tab === 'chat') {
+    if (!d.chat && typeof refreshAdminStatus === 'function' && !meta._chatFetchedOnce) {
+      meta._chatFetchedOnce = true;
+      refreshAdminStatus(meta, { silent: true });
+    }
+    if (box) box.innerHTML = renderAdminChatTab(d, meta);
   } else if (tab === 'office') {
     if (!d.office && typeof refreshAdminStatus === 'function' && !meta._offFetchedOnce) {
       meta._offFetchedOnce = true;
@@ -6139,6 +6152,251 @@ window.bkpCopyOffsiteKey = bkpCopyOffsiteKey;
 window.bkpSaveOffsite = bkpSaveOffsite;
 window.bkpTestOffsite = bkpTestOffsite;
 window.bkpRunOffsite = bkpRunOffsite;
+
+/* ============================================================================
+   ADMIN PANEL — CHAT & INTER-SERVER FEDERATION
+   ============================================================================ */
+
+function renderAdminChatTab(d, meta) {
+  const ch = d.chat || {};
+  const cfg = ch.config || {};
+  const peers = Array.isArray(ch.peers) ? ch.peers : [];
+  const stats = ch.stats || {};
+  const lastCode = window._admLastChatPairCode || '';
+
+  const peerRows = peers.map(p => {
+    const pid = parseInt(p.id, 10);
+    const uList = Array.isArray(p.users) ? p.users : [];
+    const led = !p.enabled ? 'warn' : (String(p.last_status || '').toLowerCase().includes('erreur') ? 'err' : 'ok');
+    return `<tr>
+      <td>
+        <div style="display:flex;align-items:center;gap:8px">
+          <span class="mon-led sm ${led}"></span>
+          <div>
+            <strong>${escHtml(p.peer_name || p.peer_server_id)}</strong><br>
+            <small style="color:var(--win-muted)"><code>${escHtml(p.peer_server_id)}</code></small>
+          </div>
+        </div>
+      </td>
+      <td><code style="font-size:.76rem">${escHtml(p.peer_url || '')}</code></td>
+      <td>
+        <span class="tip-badge">👤 ${uList.length}${uList.length ? `<span class="tip-box">${escHtml(uList.join(', '))}</span>` : ''}</span>
+      </td>
+      <td>
+        <small>${escHtml(p.last_status || '—')}<br><span style="color:var(--win-muted)">${escHtml(p.last_seen || '')}</span></small>
+      </td>
+      <td>
+        <div class="bkp-act-row">
+          <button type="button" class="btn-win sec" style="padding:4px 8px;font-size:.76rem" onclick="admChatPeerPing(${pid}, this)" title="${escHtml(fwTri('Test & sync user directory', 'Tester & synchroniser l’annuaire', 'Probar y sincronizar'))}">🔄 Sync</button>
+          <button type="button" class="btn-win sec bkp-ico-btn" onclick="admChatPeerToggle(${pid}, ${p.enabled ? '0' : '1'})" title="${escHtml(p.enabled ? fwTri('Pause peer', 'Mettre en pause', 'Pausar') : fwTri('Enable peer', 'Activer', 'Activar'))}">${p.enabled ? '⏸️' : '▶️'}</button>
+          <button type="button" class="btn-win danger bkp-ico-btn" onclick="admChatPeerDel(${pid}, '${escHtml(p.peer_name || p.peer_server_id)}')" title="${escHtml(t('cmd_del'))}">🗑️</button>
+        </div>
+      </td>
+    </tr>`;
+  }).join('') || `<tr><td colspan="5" style="text-align:center;padding:20px;color:var(--win-muted)">${escHtml(fwTri('No paired IsrBox servers yet. Generate or paste an ISRBOX-PEER code above to link two servers!', 'Aucun serveur IsrBox appairé pour le moment. Générez ou collez un code ISRBOX-PEER ci-dessus pour relier deux serveurs !', 'Aún no hay servidores emparejados.'))}</td></tr>`;
+
+  return `
+    <div class="mon-meta-strip" style="margin-bottom:14px">
+      <div class="mon-meta-pill">
+        <span class="mon-meta-ico">💬</span>
+        <div class="mon-meta-txt">
+          <span class="mon-meta-lbl">${escHtml(fwTri('Rooms & Messages', 'Salons & Messages', 'Salas y Mensajes'))}</span>
+          <span class="mon-meta-val">${escHtml(String(stats.rooms ?? 0))} / ${escHtml(String(stats.messages ?? 0))}</span>
+          <span style="font-size:.72rem;color:var(--win-muted)">${escHtml(cfg.server_id || '—')}</span>
+        </div>
+      </div>
+      <div class="mon-meta-pill">
+        <span class="mon-meta-ico">🌐</span>
+        <div class="mon-meta-txt">
+          <span class="mon-meta-lbl">${escHtml(fwTri('Paired IsrBox Servers', 'Serveurs appairés', 'Servidores emparejados'))}</span>
+          <span class="mon-meta-val">${peers.filter(x => x.enabled).length} / ${peers.length}</span>
+          <span style="font-size:.72rem;color:var(--win-muted)">${cfg.federation_enabled ? fwTri('Federation active', 'Fédération active', 'Federación activa') : fwTri('Federation paused', 'Fédération désactivée', 'Pausada')}</span>
+        </div>
+      </div>
+      <div class="mon-meta-pill">
+        <span class="mon-meta-ico">📤</span>
+        <div class="mon-meta-txt">
+          <span class="mon-meta-lbl">${escHtml(fwTri('Federation Outbox', 'File d’attente fédération', 'Cola de federación'))}</span>
+          <span class="mon-meta-val">${escHtml(String(stats.outbox_pending ?? 0))} ${escHtml(fwTri('pending', 'en attente', 'pendientes'))}</span>
+          <span style="font-size:.72rem;color:var(--win-muted)">${stats.outbox_failed ? `⚠️ ${stats.outbox_failed} échec(s)` : '✅ OK'}</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="two-col" style="margin-bottom:14px">
+      <div class="card">
+        <div class="card-header"><h2>🏷️ ${escHtml(fwTri('Server Identity & Federation Settings', 'Identité du serveur & Fédération', 'Identidad y Federación'))}</h2></div>
+        <form onsubmit="admChatSaveConfig(event, this)" style="display:flex;flex-direction:column;gap:10px">
+          <label class="bkp-field">
+            <span>${escHtml(fwTri('Server Display Name', 'Nom affiché aux autres serveurs', 'Nombre visible'))}</span>
+            <input type="text" name="display_name" value="${escHtml(cfg.display_name || d.hostname || 'IsrBox')}" required>
+          </label>
+          <label class="bkp-field">
+            <span>${escHtml(fwTri('Public HTTPS URL (QuickConnect, Domain or LAN IP)', 'URL HTTPS publique (QuickConnect, Domaine ou IP LAN)', 'URL HTTPS pública'))}</span>
+            <input type="text" name="public_url" value="${escHtml(cfg.public_url || '')}" placeholder="https://monbox.isrbox.com">
+          </label>
+          <label style="display:flex;align-items:center;gap:8px;font-size:.84rem;cursor:pointer">
+            <input type="checkbox" name="federation_enabled" value="1" ${cfg.federation_enabled !== false ? 'checked' : ''}>
+            <span>🌐 ${escHtml(fwTri('Enable inter-server federation', 'Autoriser la messagerie entre serveurs IsrBox', 'Activar federación entre servidores'))}</span>
+          </label>
+          <label style="display:flex;align-items:center;gap:8px;font-size:.84rem;cursor:pointer">
+            <input type="checkbox" name="share_directory" value="1" ${cfg.share_directory !== false ? 'checked' : ''}>
+            <span>👥 ${escHtml(fwTri('Share user directory with paired servers', 'Partager la liste des utilisateurs avec les serveurs appairés', 'Compartir directorio de usuarios'))}</span>
+          </label>
+          <label style="display:flex;align-items:center;gap:8px;font-size:.84rem;cursor:pointer">
+            <input type="checkbox" name="allow_self_signed" value="1" ${cfg.allow_self_signed !== false ? 'checked' : ''}>
+            <span>🔐 ${escHtml(fwTri('Allow self-signed HTTPS certs (useful on LAN)', 'Autoriser les certificats HTTPS auto-signés (utile sur réseau local)', 'Permitir certificados autofirmados'))}</span>
+          </label>
+          <div class="act-row" style="margin-top:4px">
+            <button type="submit" class="btn-win">💾 ${escHtml(t('btn_save'))}</button>
+            <button type="button" class="btn-win sec" onclick="openChatWindow()">💬 ${escHtml(fwTri('Open Chat', 'Ouvrir Chat', 'Abrir Chat'))}</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><h2>🔗 ${escHtml(fwTri('1-Click Server Pairing', 'Appairage en 1 clic entre 2 IsrBox', 'Emparejamiento en 1 clic'))}</h2></div>
+        <div style="display:flex;flex-direction:column;gap:12px">
+          <div style="padding:10px;border-radius:8px;border:1px solid var(--win-border);background:var(--win-layer)">
+            <div style="font-weight:700;font-size:.84rem;margin-bottom:6px">1. ${escHtml(fwTri('Invite another IsrBox server', 'Inviter un autre serveur IsrBox', 'Invitar otro servidor'))}</div>
+            <button type="button" class="btn-win" onclick="admChatGenPair(this)">🔑 ${escHtml(fwTri('Generate Pairing Code (30 min)', 'Générer un code d’appairage (30 min)', 'Generar código (30 min)'))}</button>
+            <div id="adm-chat-pair-out" style="${lastCode ? 'display:block' : 'display:none'};margin-top:8px">
+              <div style="display:flex;gap:6px;align-items:center">
+                <input type="text" id="adm-chat-pair-val" readonly value="${escHtml(lastCode)}" style="flex:1;font-family:monospace;font-size:.76rem">
+                <button type="button" class="btn-win sec" onclick="admChatCopyCode()">📋 ${escHtml(fwTri('Copy', 'Copier', 'Copiar'))}</button>
+              </div>
+              <small style="color:var(--win-muted)">${escHtml(fwTri('Paste this code in Admin → Chat & Federation on the other IsrBox.', 'Collez ce code dans Admin → Chat & Fédération sur l’autre serveur IsrBox.', 'Pega este código en el otro servidor IsrBox.'))}</small>
+            </div>
+          </div>
+
+          <form onsubmit="admChatAcceptPair(event, this)" style="padding:10px;border-radius:8px;border:1px solid var(--win-border);background:var(--win-layer)">
+            <div style="font-weight:700;font-size:.84rem;margin-bottom:6px">2. ${escHtml(fwTri('Join / Pair with an existing code', 'Rejoindre un serveur avec son code', 'Emparejar con un código'))}</div>
+            <div style="display:flex;gap:6px">
+              <input type="text" name="pairing_code" placeholder="ISRBOX-PEER-..." required style="flex:1;font-family:monospace;font-size:.8rem">
+              <button type="submit" class="btn-win">🔗 ${escHtml(fwTri('Pair', 'Appairer', 'Emparejar'))}</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header" style="flex-wrap:wrap;gap:8px">
+        <h2>🌐 ${escHtml(fwTri('Paired Trusted IsrBox Servers', 'Serveurs IsrBox appairés (Liste de confiance)', 'Servidores IsrBox emparejados'))}</h2>
+        <button type="button" class="btn-win sec" style="padding:5px 10px;font-size:.78rem" onclick="admChatFlushOutbox(this)">🚀 ${escHtml(fwTri('Retry Outbox', 'Relancer la file d’attente', 'Reintentar cola'))}</button>
+      </div>
+      <table class="win-table">
+        <colgroup><col style="width:24%"><col style="width:26%"><col style="width:12%"><col style="width:20%"><col style="width:18%"></colgroup>
+        <thead>
+          <tr>
+            <th>${escHtml(fwTri('Server', 'Serveur', 'Servidor'))}</th>
+            <th>URL</th>
+            <th>${escHtml(fwTri('Users', 'Utilisateurs', 'Usuarios'))}</th>
+            <th>${escHtml(fwTri('Status', 'État', 'Estado'))}</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>${peerRows}</tbody>
+      </table>
+    </div>`;
+}
+
+async function admChatSaveConfig(e, formEl) {
+  e.preventDefault();
+  const fd = new FormData(formEl);
+  await submitAdminAction({
+    sub_action: 'chat_admin_save',
+    display_name: fd.get('display_name') || '',
+    public_url: fd.get('public_url') || '',
+    federation_enabled: fd.get('federation_enabled') ? '1' : '0',
+    share_directory: fd.get('share_directory') ? '1' : '0',
+    allow_self_signed: fd.get('allow_self_signed') ? '1' : '0',
+  });
+}
+
+async function admChatGenPair(btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const fd = new FormData();
+    fd.append('csrf', CSRF_TOKEN);
+    fd.append('action', 'ajax_admin');
+    fd.append('sub_action', 'chat_pair_gen');
+    const r = await fetch('/api/admin.php', { method: 'POST', body: fd });
+    const j = await r.json();
+    if (j.ok && j.pairing && j.pairing.code) {
+      window._admLastChatPairCode = j.pairing.code;
+      const box = document.getElementById('adm-chat-pair-out');
+      const inp = document.getElementById('adm-chat-pair-val');
+      if (inp) inp.value = j.pairing.code;
+      if (box) box.style.display = 'block';
+      showToast('🔑 ' + (j.message || 'Code généré'), 'ok');
+    } else {
+      showToast(j.error || 'Erreur', 'err');
+    }
+  } catch (_) {
+    showToast(t('err_network'), 'err');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function admChatCopyCode() {
+  const inp = document.getElementById('adm-chat-pair-val');
+  if (!inp || !inp.value) return;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(inp.value).then(() => showToast('📋 ' + fwTri('Pairing code copied!', 'Code d’appairage copié !', '¡Código copiado!'), 'ok'));
+  } else {
+    inp.select();
+    document.execCommand('copy');
+  }
+}
+
+async function admChatAcceptPair(e, formEl) {
+  e.preventDefault();
+  const fd = new FormData(formEl);
+  const code = String(fd.get('pairing_code') || '').trim();
+  if (!code) return;
+  await submitAdminAction({ sub_action: 'chat_pair_accept', pairing_code: code });
+  formEl.reset();
+}
+
+async function admChatPeerPing(peerId, btn) {
+  const orig = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = '⏳'; }
+  try {
+    await submitAdminAction({ sub_action: 'chat_peer_ping', peer_id: String(peerId) });
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = orig; }
+  }
+}
+
+async function admChatPeerToggle(peerId, nextVal) {
+  await submitAdminAction({ sub_action: 'chat_peer_toggle', peer_id: String(peerId), enabled: String(nextVal) });
+}
+
+async function admChatPeerDel(peerId, name) {
+  if (!confirm(fwTri(`Remove paired server "${name}"?`, `Supprimer le serveur pair « ${name} » ?`, `¿Eliminar servidor "${name}"?`))) return;
+  await submitAdminAction({ sub_action: 'chat_peer_del', peer_id: String(peerId) });
+}
+
+async function admChatFlushOutbox(btn) {
+  if (btn) btn.disabled = true;
+  try {
+    await submitAdminAction({ sub_action: 'chat_flush_outbox' });
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+window.admChatSaveConfig = admChatSaveConfig;
+window.admChatGenPair = admChatGenPair;
+window.admChatCopyCode = admChatCopyCode;
+window.admChatAcceptPair = admChatAcceptPair;
+window.admChatPeerPing = admChatPeerPing;
+window.admChatPeerToggle = admChatPeerToggle;
+window.admChatPeerDel = admChatPeerDel;
+window.admChatFlushOutbox = admChatFlushOutbox;
+
 
 
 

@@ -152,6 +152,9 @@ function restoreOpenWindowsSession(initShare = 'home', initPath = '') {
           case 'mail':
             if (typeof openMailWindow === 'function') meta = openMailWindow();
             break;
+          case 'chat':
+            if (typeof openChatWindow === 'function') meta = openChatWindow();
+            break;
           case 'notepad':
             if (st.rel && typeof openNotepadWithFile === 'function') {
               meta = openNotepadWithFile(st.share || 'home', st.rel, st.name || st.rel);

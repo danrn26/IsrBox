@@ -1163,6 +1163,84 @@ if ($sub === 'add_user') {
         $rc = 1;
         $msg = (is_array($dec) ? (string)($dec['detail'] ?? '') : '') ?: ($out ?: 'Échec synchronisation hors-site.');
     }
+} elseif ($sub === 'chat_admin_save') {
+    $payload = [
+        'display_name' => trim((string)($_POST['display_name'] ?? '')),
+        'public_url' => trim((string)($_POST['public_url'] ?? '')),
+        'federation_enabled' => in_array(strtolower(trim((string)($_POST['federation_enabled'] ?? '0'))), ['1', 'true', 'yes', 'on'], true),
+        'share_directory' => in_array(strtolower(trim((string)($_POST['share_directory'] ?? '0'))), ['1', 'true', 'yes', 'on'], true),
+        'allow_self_signed' => in_array(strtolower(trim((string)($_POST['allow_self_signed'] ?? '0'))), ['1', 'true', 'yes', 'on'], true),
+    ];
+    [$rc, $out] = call_mgr(['--api-chat-admin-save', json_encode($payload, JSON_UNESCAPED_UNICODE)], 15);
+    $okMsg = 'Configuration Chat & Fédération enregistrée.';
+    if ($rc !== 0) $msg = $out;
+} elseif ($sub === 'chat_pair_gen') {
+    $refreshStatus = false;
+    $cur_user = (string)($ctx['user'] ?? 'admin');
+    [$rc, $out] = call_mgr(['--api-chat-admin-pair-gen', $cur_user], 15);
+    $dec = json_decode($out, true);
+    if ($rc === 0 && is_array($dec) && !empty($dec['code'])) {
+        $okMsg = 'Code d’appairage généré (valable 30 min).';
+        $extraOut = ['pairing' => $dec];
+    } else {
+        $rc = 1;
+        $msg = $out ?: 'Impossible de générer le code d’appairage.';
+    }
+} elseif ($sub === 'chat_pair_accept') {
+    $code = trim((string)($_POST['pairing_code'] ?? ''));
+    if ($code === '') {
+        $msg = 'Veuillez coller un code ISRBOX-PEER-...';
+    } else {
+        [$rc, $out] = call_mgr(['--api-chat-admin-pair-accept', $code], 25);
+        $dec = json_decode($out, true);
+        if ($rc === 0 && is_array($dec) && !empty($dec['ok'])) {
+            $pName = (string)($dec['peer_name'] ?? 'Serveur distant');
+            $uCnt = (int)($dec['remote_users'] ?? 0);
+            $okMsg = "Serveur « {$pName} » appairé avec succès ({$uCnt} utilisateur(s) découvert(s)).";
+        } else {
+            $rc = 1;
+            $msg = (is_array($dec) ? (string)($dec['error'] ?? '') : '') ?: ($out ?: 'Échec de l’appairage.');
+        }
+    }
+} elseif ($sub === 'chat_peer_ping') {
+    $pid = (int)($_POST['peer_id'] ?? 0);
+    if ($pid <= 0) {
+        $msg = 'Invalid peer ID.';
+    } else {
+        [$rc, $out] = call_mgr(['--api-chat-admin-peer-ping', (string)$pid], 20);
+        $dec = json_decode($out, true);
+        if ($rc === 0 && is_array($dec) && !empty($dec['ok'])) {
+            $okMsg = (string)($dec['detail'] ?? 'Serveur joignable.');
+        } else {
+            $rc = 1;
+            $msg = (is_array($dec) ? (string)($dec['error'] ?? '') : '') ?: ($out ?: 'Serveur injoignable.');
+        }
+    }
+} elseif ($sub === 'chat_peer_toggle') {
+    $pid = (int)($_POST['peer_id'] ?? 0);
+    $en = in_array(strtolower(trim((string)($_POST['enabled'] ?? '1'))), ['1', 'true', 'yes', 'on'], true) ? '1' : '0';
+    if ($pid <= 0) {
+        $msg = 'Invalid peer ID.';
+    } else {
+        [$rc, $msg] = call_mgr(['--api-chat-admin-peer-toggle', (string)$pid, $en], 15);
+        $okMsg = $en === '1' ? 'Serveur pair activé.' : 'Serveur pair mis en pause.';
+    }
+} elseif ($sub === 'chat_peer_del') {
+    $pid = (int)($_POST['peer_id'] ?? 0);
+    if ($pid <= 0) {
+        $msg = 'Invalid peer ID.';
+    } else {
+        [$rc, $msg] = call_mgr(['--api-chat-admin-peer-del', (string)$pid], 15);
+        $okMsg = 'Serveur pair supprimé.';
+    }
+} elseif ($sub === 'chat_flush_outbox') {
+    [$rc, $out] = call_mgr(['--api-chat-admin-flush'], 30);
+    $dec = json_decode($out, true);
+    if ($rc === 0 && is_array($dec)) {
+        $okMsg = 'File d’attente traitée : ' . (int)($dec['sent'] ?? 0) . ' envoyé(s), ' . (int)($dec['failed'] ?? 0) . ' en échec.';
+    } else {
+        $msg = $out ?: 'Erreur envoi file d’attente.';
+    }
 }
 
 $statusObj = null;

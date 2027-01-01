@@ -138,6 +138,21 @@ APP_CATALOG = [
         },
     },
     {
+        "id": "chat",
+        "category": "tools",
+        "icon": "chat",
+        "emoji": "💬",
+        "server_module": None,
+        "default_enabled": True,
+        "default_pinned": True,
+        "name": {"fr": "IsrBox Chat", "en": "IsrBox Chat", "es": "IsrBox Chat"},
+        "desc": {
+            "fr": "Messagerie instantanée entre utilisateurs IsrBox et entre serveurs IsrBox appairés (salons, fichiers, réactions, RTL).",
+            "en": "Instant messaging between IsrBox users and paired IsrBox servers (rooms, file sharing, reactions, RTL).",
+            "es": "Mensajería instantánea entre usuarios de IsrBox y servidores IsrBox emparejados (salas, archivos, reacciones, RTL).",
+        },
+    },
+    {
         "id": "contacts",
         "category": "tools",
         "icon": "contacts",

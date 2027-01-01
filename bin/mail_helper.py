@@ -2706,6 +2706,11 @@ def mail_process_queue(conn, username=None, resolve_share_file_fn=None):
             dav_res = mc.sync_due_dav_accounts(conn, interval_min=15)
         except Exception:
             pass
+        try:
+            import chat_manager as chm
+            chm.flush_federation_outbox(conn, limit=30)
+        except Exception:
+            pass
 
     return {
         "ok": True,
