@@ -371,6 +371,10 @@ function openAdminWindow(initialTab = 'overview', subTab = null) {
         clearInterval(meta._monPollTimer);
         meta._monPollTimer = null;
       }
+      if (meta._monVisHandler) {
+        document.removeEventListener('visibilitychange', meta._monVisHandler);
+        meta._monVisHandler = null;
+      }
     };
     if (Array.isArray(meta.cleanups)) meta.cleanups.push(meta._stopMonPoll);
     meta.bodyEl.querySelectorAll('.admin-tab-btn').forEach(btn => {
@@ -518,29 +522,35 @@ function renderAdminHub(meta, opts = {}) {
     if (typeof saveOpenWindowsSession === 'function') saveOpenWindowsSession();
     if (typeof meta._stopMonPoll === 'function') meta._stopMonPoll();
     if (tab === 'monitoring') {
-      meta._monPollTimer = setInterval(() => {
+      const tickMon = () => {
         if (!meta.el || !meta.el.isConnected || meta.adminActiveTab !== 'monitoring') {
           if (typeof meta._stopMonPoll === 'function') meta._stopMonPoll();
           return;
         }
-        if (meta._monPollBusy) return;
+        if (document.visibilityState === 'hidden' || meta._monPollBusy) return;
         meta._monPollBusy = true;
         refreshAdminMonitoring(meta).finally(() => {
           meta._monPollBusy = false;
         });
-      }, 3000);
+      };
+      meta._monPollTimer = setInterval(tickMon, 3000);
+      meta._monVisHandler = () => { if (document.visibilityState === 'visible') tickMon(); };
+      document.addEventListener('visibilitychange', meta._monVisHandler);
     } else if (tab === 'firefox') {
-      meta._monPollTimer = setInterval(() => {
+      const tickFx = () => {
         if (!meta.el || !meta.el.isConnected || meta.adminActiveTab !== 'firefox') {
           if (typeof meta._stopMonPoll === 'function') meta._stopMonPoll();
           return;
         }
-        if (meta._monPollBusy) return;
+        if (document.visibilityState === 'hidden' || meta._monPollBusy) return;
         meta._monPollBusy = true;
         refreshAdminFirefoxLive(meta).finally(() => {
           meta._monPollBusy = false;
         });
-      }, 4000);
+      };
+      meta._monPollTimer = setInterval(tickFx, 4000);
+      meta._monVisHandler = () => { if (document.visibilityState === 'visible') tickFx(); };
+      document.addEventListener('visibilitychange', meta._monVisHandler);
     }
   }
 
@@ -1511,8 +1521,185 @@ function renderMonitoringView(d, logs, monSub, keepFailsOpen) {
         </button>
       </div>
       ${renderMonitoringServicesCard(d, false)}
+      ${renderMonitoringPerfCard(d)}
     </div>`;
 }
+
+function monBuildPerfInnerHtml(d) {
+  const perf = (d.monitoring && d.monitoring.perf) || {};
+  const dc = perf.daemon_cache || {};
+  const pool = perf.db_pool || {};
+  const srv = perf.server || {};
+  const mdb = srv.mariadb || {};
+  const opc = srv.php_opcache || {};
+  const ap = srv.apache || {};
+  const rec = srv.recommended || {};
+
+  const hitPct = (dc.hit_rate_pct !== undefined && dc.hit_rate_pct !== null) ? `${Number(dc.hit_rate_pct).toFixed(1)}%` : '—';
+  const cacheSub = dc.max_entries
+    ? `${dc.hits ?? 0} hits / ${dc.misses ?? 0} miss · ${dc.entries ?? 0}/${dc.max_entries} ${fwTri('entries', 'entrées', 'entradas')}`
+    : fwTri('Daemon cache warming up…', 'Cache RAM en cours d’initialisation…', 'Inicializando caché RAM…');
+
+  const poolPct = pool.enabled ? `${Number(pool.reuse_rate_pct || 0).toFixed(1)}%` : fwTri('Off', 'Inactif', 'Inactivo');
+  const poolSub = pool.enabled
+    ? `${pool.in_use ?? 0} ${fwTri('busy', 'actives', 'activas')} · ${pool.idle ?? 0} ${fwTri('idle', 'libres', 'libres')} (max ${pool.max_size ?? 24})`
+    : fwTri('Restart daemon to enable pool', 'Redémarrer le daemon pour activer', 'Reiniciar daemon para activar');
+
+  const bpMb = mdb.buffer_pool_mb ? `${mdb.buffer_pool_mb} Mo` : '—';
+  const bpHit = (mdb.buffer_hit_pct !== null && mdb.buffer_hit_pct !== undefined) ? ` · hit ${mdb.buffer_hit_pct}%` : '';
+  const sqlSub = mdb.max_connections
+    ? `${mdb.threads_connected ?? 0}/${mdb.max_connections} conn. · ${mdb.qps ?? 0} req/s${bpHit}`
+    : fwTri('Waiting for MariaDB metrics…', 'En attente des métriques MariaDB…', 'Esperando métricas de MariaDB…');
+
+  const webVal = ap.mpm && ap.mpm !== 'unknown' ? ap.mpm.replace('mpm_', '').toUpperCase() : 'Apache2';
+  const webSub = `${ap.http2_loaded ? 'HTTP/2 · ' : ''}KeepAlive · RAM ${srv.total_ram_mb || '—'} Mo`;
+
+  const mkLedItem = (icon, title, detail, isOk) => {
+    const led = isOk ? 'ok' : 'warn';
+    const stLbl = isOk ? fwTri('Optimized', 'Optimisé', 'Optimizado') : fwTri('Default', 'Standard', 'Estándar');
+    return `
+      <div class="mon-svc-item st-${led}">
+        <div class="mon-svc-left">
+          <span class="mon-led ${led}" aria-label="${escHtml(stLbl)}"></span>
+          <div class="mon-svc-info">
+            <span class="mon-svc-name">${icon} ${escHtml(title)}</span>
+            <span class="mon-svc-unit">${escHtml(detail)}</span>
+          </div>
+        </div>
+        <span class="mon-svc-state ${led}">${escHtml(stLbl)}</span>
+      </div>`;
+  };
+
+  const mdbDetail = mdb.tuned
+    ? `InnoDB ${mdb.buffer_pool_mb || rec.innodb_buffer_pool_mb || '?'}M · flush=${mdb.flush_trx_commit ?? 2} · max_conn=${mdb.max_connections || 200}`
+    : `${fwTri('Recommended', 'Recommandé', 'Recomendado')}: InnoDB ${rec.innodb_buffer_pool_mb || 512}M · max_conn=200`;
+  const opcDetail = opc.tuned
+    ? `OPcache ${rec.opcache_memory_mb || 128}M (${opc.conf_dirs_count || 1} SAPI)`
+    : fwTri('Enable 128M bytecode RAM cache', 'Activer cache bytecode PHP en RAM', 'Activar caché bytecode PHP en RAM');
+  const apDetail = ap.tuned
+    ? `KeepAlive On · MaxWorkers=${rec.apache_max_workers || 75}${ap.http2_loaded ? ' · HTTP/2' : ''}`
+    : `${fwTri('Recommended', 'Recommandé', 'Recomendado')}: KeepAlive + ${rec.apache_max_workers || 75} workers`;
+
+  return `
+    <div class="mon-meta-strip" style="margin-bottom:12px">
+      <div class="mon-meta-pill">
+        <span class="mon-meta-ico">⚡</span>
+        <div class="mon-meta-txt">
+          <span class="mon-meta-lbl">${escHtml(fwTri('Daemon RAM Cache', 'Cache RAM Daemon', 'Caché RAM Daemon'))}</span>
+          <span class="mon-meta-val">${escHtml(hitPct)}</span>
+          <span style="font-size:.72rem;color:var(--win-muted)">${escHtml(cacheSub)}</span>
+        </div>
+      </div>
+      <div class="mon-meta-pill">
+        <span class="mon-meta-ico">🔗</span>
+        <div class="mon-meta-txt">
+          <span class="mon-meta-lbl">${escHtml(fwTri('MariaDB Pool Reuse', 'Pool MariaDB', 'Pool MariaDB'))}</span>
+          <span class="mon-meta-val">${escHtml(poolPct)}</span>
+          <span style="font-size:.72rem;color:var(--win-muted)">${escHtml(poolSub)}</span>
+        </div>
+      </div>
+      <div class="mon-meta-pill">
+        <span class="mon-meta-ico">🗄️</span>
+        <div class="mon-meta-txt">
+          <span class="mon-meta-lbl">MariaDB InnoDB</span>
+          <span class="mon-meta-val">${escHtml(bpMb)}</span>
+          <span style="font-size:.72rem;color:var(--win-muted)">${escHtml(sqlSub)}</span>
+        </div>
+      </div>
+      <div class="mon-meta-pill">
+        <span class="mon-meta-ico">🌐</span>
+        <div class="mon-meta-txt">
+          <span class="mon-meta-lbl">${escHtml(fwTri('Web Engine', 'Moteur Web', 'Motor Web'))}</span>
+          <span class="mon-meta-val">${escHtml(webVal)}</span>
+          <span style="font-size:.72rem;color:var(--win-muted)">${escHtml(webSub)}</span>
+        </div>
+      </div>
+    </div>
+    <div class="mon-svc-grid">
+      ${mkLedItem('🗄️', 'MariaDB Tuning', mdbDetail, !!mdb.tuned)}
+      ${mkLedItem('🐘', 'PHP OPcache', opcDetail, !!opc.tuned)}
+      ${mkLedItem('🌐', 'Apache KeepAlive & Workers', apDetail, !!ap.tuned)}
+    </div>`;
+}
+
+function renderMonitoringPerfCard(d) {
+  return `
+    <div class="card" id="mon-perf-card">
+      <div class="card-header" style="flex-wrap:wrap;gap:8px">
+        <h2>⚡ ${escHtml(fwTri('Performance & Cache (SQL / Web / Daemon)', 'Performances & Cache (SQL / Web / Daemon)', 'Rendimiento y Caché (SQL / Web / Daemon)'))}</h2>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn-win sec" style="padding:5px 10px;font-size:.78rem" onclick="admPerfClearCache(this)">🧹 ${escHtml(fwTri('Clear RAM cache', 'Vider le cache RAM', 'Vaciar caché RAM'))}</button>
+          <button type="button" class="btn-win" style="padding:5px 11px;font-size:.78rem" onclick="admPerfApplyTuning(this)">⚡ ${escHtml(fwTri('Optimize SQL / PHP / Apache', 'Optimiser SQL / PHP / Apache', 'Optimizar SQL / PHP / Apache'))}</button>
+        </div>
+      </div>
+      <div id="mon-perf-card-body">${monBuildPerfInnerHtml(d)}</div>
+    </div>`;
+}
+
+async function admPerfClearCache(btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const fd = new FormData();
+    fd.append('csrf', CSRF_TOKEN);
+    fd.append('action', 'ajax_admin');
+    fd.append('sub_action', 'perf_clear_cache');
+    const r = await fetch('/api/admin.php', { method: 'POST', body: fd });
+    const j = await r.json();
+    if (j.ok) {
+      showToast('🧹 ' + (j.message || fwTri('RAM cache cleared.', 'Cache RAM vidé.', 'Caché RAM vaciada.')), 'ok');
+      const adminWin = Array.from(windowsRegistry.values()).find(m => m.type === 'admin');
+      if (adminWin) await refreshAdminMonitoring(adminWin);
+    } else {
+      showToast(j.error || 'Error', 'err');
+    }
+  } catch (e) {
+    showToast(t('err_network'), 'err');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function admPerfApplyTuning(btn) {
+  const ok = await winConfirm(
+    fwTri(
+      'Apply RAM-scaled tuning for MariaDB (InnoDB buffer pool), PHP OPcache, and Apache2 KeepAlive/Workers? MariaDB will restart briefly (2-5s) and Apache will reload safely.',
+      'Appliquer l’optimisation automatique adaptée à la RAM pour MariaDB (InnoDB buffer pool), PHP OPcache et Apache2 (KeepAlive & Workers) ? MariaDB redémarrera brièvement (2-5 s) et Apache sera rechargé en toute sécurité.',
+      '¿Aplicar la optimización automática para MariaDB, PHP OPcache y Apache2? MariaDB se reiniciará brevemente (2-5 s).'
+    ),
+    { title: '⚡ ' + fwTri('Server Performance Tuning', 'Optimisation Serveur', 'Optimización del Servidor') }
+  );
+  if (!ok) return;
+  const orig = btn ? btn.innerHTML : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '⏳ ' + escHtml(fwTri('Optimizing…', 'Optimisation…', 'Optimizando…'));
+  }
+  try {
+    const fd = new FormData();
+    fd.append('csrf', CSRF_TOKEN);
+    fd.append('action', 'ajax_admin');
+    fd.append('sub_action', 'perf_apply');
+    const r = await fetch('/api/admin.php', { method: 'POST', body: fd });
+    const j = await r.json();
+    if (j.ok) {
+      showToast('⚡ ' + (j.message || fwTri('Server tuning applied.', 'Optimisation serveur appliquée.', 'Optimización aplicada.')), 'ok');
+      const adminWin = Array.from(windowsRegistry.values()).find(m => m.type === 'admin');
+      if (adminWin) await refreshAdminMonitoring(adminWin);
+    } else {
+      showToast(j.error || 'Error', 'err');
+    }
+  } catch (e) {
+    showToast(t('err_network'), 'err');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+    }
+  }
+}
+
+window.admPerfClearCache = admPerfClearCache;
+window.admPerfApplyTuning = admPerfApplyTuning;
 
 function monPatchDashboardLive(box, d) {
   const mon = d.monitoring || {};
@@ -1573,6 +1760,11 @@ function monPatchDashboardLive(box, d) {
         <span class="mon-led-badge"><span class="mon-led sm warn"></span> ${warnCount} ${escHtml(fwTri('Other', 'Autre', 'Otro'))}</span>
         ${!grouped ? `<button type="button" class="btn-win sec" style="padding:4px 9px;font-size:.74rem" onclick="admSwitchMonSubTab('services')">${escHtml(fwTri('Grouped view →', 'Vue détaillée →', 'Vista detallada →'))}</button>` : ''}`;
     }
+  }
+
+  const perfBody = box.querySelector('#mon-perf-card-body');
+  if (perfBody) {
+    perfBody.innerHTML = monBuildPerfInnerHtml(d);
   }
 }
 

@@ -768,6 +768,7 @@ print(json.dumps({
 }))
 ')"
 python3 "${APP_BASE}/bin/samba-manager-db.py" --api-net-apply "${NET_PAYLOAD}" >/dev/null 2>&1 || true
+python3 "${APP_BASE}/bin/samba-manager-db.py" --api-perf-apply >/dev/null 2>&1 || true
 
 if [[ "$HSTS_VAL" == "true" ]]; then
   iptables -I INPUT 3 -p tcp --dport 80 -m comment --comment "Let's Encrypt ACME" -j ACCEPT >/dev/null 2>&1 || true

@@ -1493,7 +1493,10 @@
   /* ==================== DESKTOP BACKGROUND REMINDER WATCHER ==================== */
   function initReminderWatcher() {
     if (typeof CSRF_TOKEN === 'undefined' || !CSRF_TOKEN) return;
-    const poll = async () => {
+    let _lastPollAt = 0;
+    const poll = async (force = false) => {
+      if (!force && document.visibilityState === 'hidden') return;
+      _lastPollAt = Date.now();
       try {
         const fd = new FormData();
         fd.append('csrf', CSRF_TOKEN);
@@ -1521,8 +1524,13 @@
         }
       } catch (_) {}
     };
-    setTimeout(poll, 8000);
-    setInterval(poll, 60000);
+    setTimeout(() => poll(false), 8000);
+    setInterval(() => poll(false), 60000);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && (Date.now() - _lastPollAt) >= 20000) {
+        poll(true);
+      }
+    });
   }
 
   if (document.readyState === 'loading') {

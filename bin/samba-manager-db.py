@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import os, sys, json, base64, shutil, tarfile, tempfile, subprocess, datetime, re, pwd, grp, ipaddress, stat, time, threading
+import os, sys, json, base64, shutil, tarfile, tempfile, subprocess, datetime, re, pwd, grp, ipaddress, stat, time, threading, queue
 from pathlib import Path
 import pymysql
 
@@ -152,7 +152,7 @@ def api_do_update(conn):
         "webdav_manager.py", "webdav_server.py", "office_manager.py", "office_wopi_server.py",
         "quickconnect_manager.py", "archive_manager.py", "photos_manager.py", "network_manager.py",
         "app_store_manager.py", "ai_manager.py", "contacts_manager.py", "calendar_manager.py",
-        "mail_cache.py",
+        "mail_cache.py", "perf_manager.py",
     ):
         fp = os.path.join(BIN_DIR, pyf)
         if os.path.isfile(fp):
@@ -217,16 +217,32 @@ WG_CONF = f"{WG_DIR}/wg0.conf"
 WG_PRIV_FILE = f"{WG_DIR}/server.key"
 WG_PUB_FILE = f"{WG_DIR}/server.pub"
 
+_DB_CONF_LOCK = threading.Lock()
+_DB_CONF_CACHE = None
+_DB_CONF_MTIME = 0.0
+
 def load_db_conf():
+    global _DB_CONF_CACHE, _DB_CONF_MTIME
+    try:
+        mt = os.path.getmtime(CFG_FILE)
+    except OSError:
+        mt = 0.0
+    with _DB_CONF_LOCK:
+        if _DB_CONF_CACHE is not None and mt == _DB_CONF_MTIME and mt > 0.0:
+            return dict(_DB_CONF_CACHE)
     cfg = {}
     with open(CFG_FILE) as f:
         for line in f:
             if "=" in line and not line.strip().startswith("#"):
                 k, v = line.strip().split("=", 1)
                 cfg[k.strip()] = v.strip()
+    with _DB_CONF_LOCK:
+        _DB_CONF_CACHE = dict(cfg)
+        _DB_CONF_MTIME = mt
     return cfg
 
-def get_db():
+
+def _open_fresh_db():
     c = load_db_conf()
     return pymysql.connect(
         host=c.get("DB_HOST", "127.0.0.1"),
@@ -236,8 +252,134 @@ def get_db():
         database=c["DB_NAME"],
         charset="utf8mb4",
         cursorclass=pymysql.cursors.DictCursor,
-        autocommit=True
+        autocommit=True,
+        connect_timeout=5,
+        read_timeout=60,
+        write_timeout=60,
     )
+
+
+class DBConnectionPool:
+    """Thread-safe LifoQueue MariaDB connection pool for persistent socketd workers."""
+
+    def __init__(self, max_size=24, max_idle_age=600.0):
+        self.max_size = max(2, int(max_size))
+        self.max_idle_age = float(max_idle_age)
+        self._pool = queue.LifoQueue(maxsize=self.max_size)
+        self._lock = threading.Lock()
+        self._in_use = 0
+        self._created = 0
+        self._reused = 0
+        self._closed_stale = 0
+
+    def acquire(self):
+        now = time.monotonic()
+        while True:
+            try:
+                conn, returned_at = self._pool.get_nowait()
+            except queue.Empty:
+                break
+            if (now - returned_at) > self.max_idle_age:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                with self._lock:
+                    self._closed_stale += 1
+                continue
+            try:
+                conn.ping(reconnect=True)
+                conn.autocommit(True)
+                with self._lock:
+                    self._reused += 1
+                    self._in_use += 1
+                return conn
+            except Exception:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                with self._lock:
+                    self._closed_stale += 1
+
+        conn = _open_fresh_db()
+        with self._lock:
+            self._created += 1
+            self._in_use += 1
+        return conn
+
+    def release(self, conn, broken=False):
+        with self._lock:
+            self._in_use = max(0, self._in_use - 1)
+        if conn is None:
+            return
+        if broken or not getattr(conn, "open", False):
+            try:
+                conn.close()
+            except Exception:
+                pass
+            return
+        try:
+            conn.autocommit(True)
+            self._pool.put_nowait((conn, time.monotonic()))
+        except Exception:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    def close_all(self):
+        while True:
+            try:
+                conn, _ = self._pool.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    def stats(self):
+        with self._lock:
+            total = self._created + self._reused
+            reuse_pct = round((self._reused / float(total)) * 100.0, 1) if total > 0 else 0.0
+            return {
+                "enabled": True,
+                "max_size": self.max_size,
+                "idle": self._pool.qsize(),
+                "in_use": self._in_use,
+                "created": self._created,
+                "reused": self._reused,
+                "reuse_rate_pct": reuse_pct,
+                "closed_stale": self._closed_stale,
+            }
+
+
+_DB_POOL = None
+
+
+def enable_db_pool(max_size=24):
+    global _DB_POOL
+    if _DB_POOL is None:
+        _DB_POOL = DBConnectionPool(max_size=max_size)
+    return _DB_POOL
+
+
+def close_db_pool():
+    global _DB_POOL
+    if _DB_POOL is not None:
+        _DB_POOL.close_all()
+        _DB_POOL = None
+
+
+def get_db_pool_stats():
+    if _DB_POOL is None:
+        return {"enabled": False, "max_size": 0, "idle": 0, "in_use": 0, "created": 0, "reused": 0, "reuse_rate_pct": 0.0, "closed_stale": 0}
+    return _DB_POOL.stats()
+
+
+def get_db():
+    return _open_fresh_db()
 
 _VALID_USERNAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,31}\Z")
 
@@ -250,10 +392,30 @@ def _validate_username(raw):
 def run(cmd, input_text=None, env=None, timeout=120):
     return subprocess.run(cmd, input=input_text, env=env, capture_output=True, text=True, timeout=timeout)
 
+_SETTINGS_CACHE_LOCK = threading.Lock()
+_SETTINGS_CACHE = None
+_SETTINGS_CACHE_TS = 0.0
+_SETTINGS_CACHE_TTL = 5.0
+
+def invalidate_settings_cache():
+    global _SETTINGS_CACHE, _SETTINGS_CACHE_TS
+    with _SETTINGS_CACHE_LOCK:
+        _SETTINGS_CACHE = None
+        _SETTINGS_CACHE_TS = 0.0
+
 def get_settings(conn):
+    global _SETTINGS_CACHE, _SETTINGS_CACHE_TS
+    now = time.monotonic()
+    with _SETTINGS_CACHE_LOCK:
+        if _SETTINGS_CACHE is not None and (now - _SETTINGS_CACHE_TS) < _SETTINGS_CACHE_TTL:
+            return dict(_SETTINGS_CACHE)
     with conn.cursor() as cur:
         cur.execute("SELECT k, v FROM settings")
-        return {r["k"]: r["v"] for r in cur.fetchall()}
+        data = {r["k"]: r["v"] for r in cur.fetchall()}
+    with _SETTINGS_CACHE_LOCK:
+        _SETTINGS_CACHE = dict(data)
+        _SETTINGS_CACHE_TS = now
+    return data
 
 def get_data_dir(conn):
     st = get_settings(conn)
@@ -3215,10 +3377,30 @@ def get_system_monitoring(conn=None):
         "root_disk_pct": root_pct,
         "services_detail": _collect_services_detail(),
         "network": get_network_stats(conn=conn),
+        "perf": _collect_perf_monitoring(conn=conn),
         "uptime": uptime_str,
         "sessions": sessions,
         "shares": shares
     }
+
+
+def _get_perf_mod():
+    bdir = os.path.dirname(os.path.abspath(__file__))
+    if bdir not in sys.path:
+        sys.path.insert(0, bdir)
+    import perf_manager as pm
+    return pm
+
+
+def _collect_perf_monitoring(conn=None):
+    try:
+        pm = _get_perf_mod()
+        return {
+            "server": pm.get_server_perf_status(conn=conn, use_cache=True),
+            "db_pool": get_db_pool_stats(),
+        }
+    except Exception:
+        return {"server": {}, "db_pool": get_db_pool_stats()}
 
 def api_monitoring(conn):
     with conn.cursor() as cur:
@@ -6356,30 +6538,57 @@ def dispatch_command(argv, conn):
         val = ",".join(dict.fromkeys(raw_admins))
         with conn.cursor() as cur:
             cur.execute("REPLACE INTO settings (k, v) VALUES ('admin_users', %s)", (val,))
+        invalidate_settings_cache()
         log_audit(conn, "ADMIN_USERS", val, "Web admins updated")
         return "OK"
+    elif cmd == "--api-perf-status":
+        pm = _get_perf_mod()
+        return json.dumps(pm.get_server_perf_status(conn=conn, use_cache=False))
+    elif cmd == "--api-perf-apply":
+        pm = _get_perf_mod()
+        res = pm.apply_server_tuning(conn=conn)
+        if _DB_POOL is not None:
+            _DB_POOL.close_all()
+        invalidate_settings_cache()
+        try:
+            conn.ping(reconnect=True)
+            summary = f"MariaDB={res['mariadb']['ok']} PHP={res['php_opcache']['ok']} Apache={res['apache']['ok']}"
+            log_audit(conn, "PERF_TUNE", "server", summary)
+        except Exception:
+            pass
+        return json.dumps(res)
     else:
         raise RuntimeError("Unknown command")
 
 def execute_api(args, shared_conn=None):
     own_conn = shared_conn is None
-    conn = shared_conn if shared_conn is not None else get_db()
+    used_pool = own_conn and (_DB_POOL is not None)
+    conn = shared_conn if shared_conn is not None else (_DB_POOL.acquire() if used_pool else get_db())
+    broken_conn = False
+    cmd_name = str(args[0]) if args else ""
     try:
         argv = ["samba-manager-db.py"] + [str(a) for a in args]
         out = dispatch_command(argv, conn)
+        if cmd_name == "--api-perf-apply":
+            broken_conn = True
         return 0, str(out if out is not None else "")
     except SystemExit as se:
         if isinstance(se.code, int):
             return se.code, ""
         return 1, str(se.code or "Error")
     except Exception as e:
+        if isinstance(e, (pymysql.err.OperationalError, pymysql.err.InterfaceError)):
+            broken_conn = True
         return 1, str(e)
     finally:
         if own_conn:
-            try:
-                conn.close()
-            except Exception:
-                pass
+            if used_pool and _DB_POOL is not None:
+                _DB_POOL.release(conn, broken=broken_conn)
+            else:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
 
 def main(custom_argv=None, shared_conn=None):
     if custom_argv is not None:

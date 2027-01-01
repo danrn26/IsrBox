@@ -3555,17 +3555,33 @@
     offlineRetryBtn.onclick = () => syncMailNow(false);
 
     let autoRefreshTimer = null;
+    let _lastMailRefreshAt = Date.now();
+    const runAutoRefreshTick = async () => {
+      if (!meta.el || !meta.el.isConnected || !state.accountId || state.busy) return;
+      if (document.visibilityState === 'hidden') return;
+      _lastMailRefreshAt = Date.now();
+      await loadFolders(true);
+      if (state.section === 'mail' && !state.specialView && state.page === 1 && !state.query) {
+        await loadMessages(true);
+      }
+    };
     function scheduleAutoRefresh() {
       if (autoRefreshTimer) { clearInterval(autoRefreshTimer); autoRefreshTimer = null; }
       if (prefs.refreshSec > 0) {
-        autoRefreshTimer = setInterval(async () => {
-          if (!meta.el || !meta.el.isConnected || !state.accountId || state.busy) return;
-          await loadFolders(true);
-          if (state.section === 'mail' && !state.specialView && state.page === 1 && !state.query) {
-            await loadMessages(true);
-          }
-        }, prefs.refreshSec * 1000);
+        autoRefreshTimer = setInterval(runAutoRefreshTick, prefs.refreshSec * 1000);
       }
+    }
+    const onMailVisibility = () => {
+      if (document.visibilityState === 'visible' && prefs.refreshSec > 0 && (Date.now() - _lastMailRefreshAt) >= Math.max(15000, prefs.refreshSec * 500)) {
+        runAutoRefreshTick();
+      }
+    };
+    document.addEventListener('visibilitychange', onMailVisibility);
+    if (Array.isArray(meta.cleanups)) {
+      meta.cleanups.push(() => {
+        document.removeEventListener('visibilitychange', onMailVisibility);
+        if (autoRefreshTimer) { clearInterval(autoRefreshTimer); autoRefreshTimer = null; }
+      });
     }
 
     // Bind main navigation & toolbar

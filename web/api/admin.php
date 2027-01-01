@@ -975,6 +975,35 @@ if ($sub === 'add_user') {
         [$rc, $msg] = call_mgr(['--api-ai-run-del', $rid], 15);
         $okMsg = 'Rapport supprimé.';
     }
+} elseif ($sub === 'perf_clear_cache') {
+    $refreshStatus = false;
+    [$rc, $out] = call_mgr(['--api-perf-clear-cache'], 15);
+    if ($rc === 0) {
+        $dec = json_decode($out, true) ?: [];
+        $cleared = (int)($dec['cleared_entries'] ?? 0);
+        $okMsg = "Cache RAM vidé ({$cleared} entrée(s)).";
+        $extraOut = ['perf_clear' => $dec];
+    } else {
+        $msg = $out;
+    }
+} elseif ($sub === 'perf_apply') {
+    $refreshStatus = false;
+    [$rc, $out] = call_mgr(['--api-perf-apply'], 90);
+    $dec = json_decode($out, true);
+    if ($rc === 0 && is_array($dec)) {
+        $parts = [];
+        foreach (['mariadb' => 'MariaDB', 'php_opcache' => 'PHP OPcache', 'apache' => 'Apache'] as $k => $lbl) {
+            if (!empty($dec[$k]['ok'])) {
+                $parts[] = "{$lbl} ✓";
+            } elseif (!empty($dec[$k]['detail'])) {
+                $parts[] = "{$lbl} ⚠ ({$dec[$k]['detail']})";
+            }
+        }
+        $okMsg = 'Optimisation serveur appliquée : ' . implode(' · ', $parts);
+        $extraOut = ['perf_apply' => $dec];
+    } else {
+        $msg = $out ?: 'Échec optimisation serveur.';
+    }
 }
 
 $statusObj = null;
