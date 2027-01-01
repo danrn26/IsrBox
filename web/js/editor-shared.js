@@ -58,6 +58,7 @@
     'color', 'background-color', 'font', 'font-family', 'font-size', 'font-weight',
     'font-style', 'font-variant', 'line-height', 'letter-spacing', 'word-spacing',
     'text-align', 'text-decoration', 'text-indent', 'text-transform', 'white-space',
+    'direction', 'unicode-bidi',
     'word-wrap', 'overflow-wrap', 'word-break', 'vertical-align',
     'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
     'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',

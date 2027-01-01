@@ -53,6 +53,35 @@
   function pad2(n) { return String(n).padStart(2, '0'); }
   function toIsoDate(d) { return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; }
 
+  const RTL_CHAR_RE = /[\u0590-\u05FF\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
+  const LTR_CHAR_RE = /[A-Za-z\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF]/;
+
+  function detectFirstStrongDir(text) {
+    for (const ch of String(text || '')) {
+      if (RTL_CHAR_RE.test(ch)) return 'rtl';
+      if (LTR_CHAR_RE.test(ch)) return 'ltr';
+    }
+    return null;
+  }
+
+  function detectDominantDir(text) {
+    let rtl = 0, ltr = 0, first = null;
+    for (const ch of String(text || '')) {
+      if (RTL_CHAR_RE.test(ch)) {
+        if (!first) first = 'rtl';
+        rtl++;
+      } else if (LTR_CHAR_RE.test(ch)) {
+        if (!first) first = 'ltr';
+        ltr++;
+      }
+      if (rtl + ltr >= 120) break;
+    }
+    if (rtl === 0 && ltr === 0) return null;
+    if (rtl > ltr) return 'rtl';
+    if (ltr > rtl) return 'ltr';
+    return first;
+  }
+
   function sanitizeMailHtml(rawHtml, allowRemoteImages) {
     let blockedRemote = 0;
     try {
@@ -1364,12 +1393,13 @@
             <button type="button" class="cmd-btn ml-r-pdf" title="${mT('Archive email as PDF in IsrBox', 'Archiver le mail en PDF sur IsrBox')}">📄 PDF</button>
             ${hasHtml ? `<button type="button" class="cmd-btn ml-r-dark" title="${mT('Toggle Dark/Light reading mode', 'Basculer lecture sombre / claire')}">${useDarkRead ? '☀️' : '🌙'}</button>` : ''}
             ${hasHtml ? `<button type="button" class="cmd-btn ml-r-plain">${usePlain ? '🌐 HTML' : '📄 Text'}</button>` : ''}
+            <button type="button" class="cmd-btn ml-r-dir" title="${mT('Switch reading direction (RTL / LTR)', 'Basculer le sens de lecture (Droite↔Gauche)')}">⇄ ${((state.readerDirOverride || detectDominantDir((m.body_text || U().stripHtmlToText(m.body_html) || '') + ' ' + (m.subject || ''))) === 'rtl') ? 'RTL' : 'LTR'}</button>
             <button type="button" class="cmd-btn ml-r-raw" title="${mT('Raw source (.eml)', 'Source brute (.eml)')}">&lt;/&gt;</button>
             <a class="cmd-btn" href="/api/mail.php?download_eml=1&account_id=${encodeURIComponent(mAccId)}&folder=${encodeURIComponent(m.folder)}&uid=${encodeURIComponent(m.uid)}" title="${mT('Download .eml', 'Télécharger .eml')}">⬇️ .eml</a>
             <button type="button" class="cmd-btn ml-r-print" title="${mT('Print', 'Imprimer')}">🖨️</button>
           </div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px">
-            <h3 class="ml-reader-subj" style="margin:0">${escHtml(m.subject)}</h3>
+            <h3 class="ml-reader-subj" dir="auto" style="margin:0">${escHtml(m.subject)}</h3>
             <span class="ml-sec-badge ${sec.level}" title="SPF: ${escHtml(sec.spf)} | DKIM: ${escHtml(sec.dkim)} | DMARC: ${escHtml(sec.dmarc)}">${secIcon} ${escHtml(secLbl)}</span>
             ${tagChips}
           </div>
@@ -1395,16 +1425,23 @@
         ${attHtml}
         <div class="ml-reader-body">
           ${usePlain
-            ? `<pre class="ml-plain-body">${escHtml(m.body_text || U().stripHtmlToText(m.body_html))}</pre>`
+            ? (() => {
+                const rDir = state.readerDirOverride || detectDominantDir((m.body_text || U().stripHtmlToText(m.body_html) || '') + ' ' + (m.subject || '')) || 'ltr';
+                return `<pre class="ml-plain-body" dir="${rDir}" style="text-align:${rDir === 'rtl' ? 'right' : 'left'}">${escHtml(m.body_text || U().stripHtmlToText(m.body_html))}</pre>`;
+              })()
             : `<iframe class="ml-html-frame ${useDarkRead ? 'dark-read' : ''}" sandbox="allow-popups allow-popups-to-escape-sandbox"></iframe>`}
         </div>`;
 
+      const effReadDir = state.readerDirOverride || detectDominantDir((m.body_text || U().stripHtmlToText(m.body_html) || '') + ' ' + (m.subject || '')) || 'ltr';
       if (!usePlain) {
         const iframe = readerCol.querySelector('.ml-html-frame');
         const darkStyle = useDarkRead
-          ? 'html,body{background:#111113 !important;color:#e4e4e7 !important}a{color:#38bdf8 !important}blockquote{border-left:3px solid #52525b;color:#a1a1aa}table,td,th,div,p,span{background-color:transparent !important;color:inherit !important;border-color:#3f3f46 !important}img{border-radius:4px}'
-          : 'body{background:#ffffff;color:#1f2937}blockquote{border-left:3px solid #cbd5e1;color:#475569}a{color:#2563eb}';
-        iframe.srcdoc = `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:${state.allowRemoteImgs ? ' https: http:' : ''}; style-src 'unsafe-inline';"><style>body{font-family:'Segoe UI',Arial,sans-serif;font-size:14px;line-height:1.6;margin:16px;word-wrap:break-word}img{max-width:100%;height:auto}blockquote{margin:8px 0;padding-left:12px}${darkStyle}</style></head><body>${cleanRes.html}</body></html>`;
+          ? 'html,body{background:#111113 !important;color:#e4e4e7 !important}a{color:#38bdf8 !important}blockquote{border-color:#52525b;color:#a1a1aa}table,td,th,div,p,span{background-color:transparent !important;color:inherit !important;border-color:#3f3f46 !important}img{border-radius:4px}'
+          : 'body{background:#ffffff;color:#1f2937}blockquote{border-color:#cbd5e1;color:#475569}a{color:#2563eb}';
+        const dirStyle = effReadDir === 'rtl'
+          ? 'body{direction:rtl;text-align:right}blockquote{margin:8px 0;padding-right:12px;border-right:3px solid}'
+          : 'body{direction:ltr;text-align:left}blockquote{margin:8px 0;padding-left:12px;border-left:3px solid}';
+        iframe.srcdoc = `<!DOCTYPE html><html dir="${effReadDir}"><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:${state.allowRemoteImgs ? ' https: http:' : ''}; style-src 'unsafe-inline';"><style>body{font-family:'Segoe UI',Arial,sans-serif;font-size:14px;line-height:1.6;margin:16px;word-wrap:break-word}img{max-width:100%;height:auto}${dirStyle}${darkStyle}</style></head><body dir="${effReadDir}">${cleanRes.html}</body></html>`;
       }
 
       const secBadge = readerCol.querySelector('.ml-sec-badge');
@@ -1427,6 +1464,8 @@
       if (darkBtn) darkBtn.onclick = () => { state.darkReadOverride = !useDarkRead; renderReader(); };
       const plainBtn = readerCol.querySelector('.ml-r-plain');
       if (plainBtn) plainBtn.onclick = () => { state.showPlainText = !state.showPlainText; renderReader(); };
+      const dirBtn = readerCol.querySelector('.ml-r-dir');
+      if (dirBtn) dirBtn.onclick = () => { state.readerDirOverride = (effReadDir === 'rtl' ? 'ltr' : 'rtl'); renderReader(); };
 
       const editDraftBtn = readerCol.querySelector('.ml-r-edit-draft');
       if (editDraftBtn) editDraftBtn.onclick = () => openComposeWindow({ mode: 'draft', msg: m });
@@ -1714,7 +1753,7 @@
             </div>
             <div class="mc-row">
               <label class="mc-lbl">${mT('Subject:', 'Objet :')}</label>
-              <input type="text" class="mc-subj" value="${escHtml(subjVal)}" placeholder="${mT('Message subject...', 'Objet du message...')}" style="flex:1;font-weight:600">
+              <input type="text" class="mc-subj" dir="auto" value="${escHtml(subjVal)}" placeholder="${mT('Message subject...', 'Objet du message...')}" style="flex:1;font-weight:600">
             </div>
           </div>
 
@@ -1760,6 +1799,10 @@
             <button type="button" class="cmd-btn" data-mc="justifyLeft" title="${mT('Align left', 'Gauche')}">⬅</button>
             <button type="button" class="cmd-btn" data-mc="justifyCenter" title="${mT('Center', 'Centrer')}">⬌</button>
             <button type="button" class="cmd-btn" data-mc="justifyRight" title="${mT('Align right', 'Droite')}">➡</button>
+            <button type="button" class="cmd-btn mc-dir-ltr" title="${mT('Left-to-Right (Ctrl+Shift+L)', 'Écrire de gauche à droite (Ctrl+Maj+L)')}" style="font-size:.72rem;font-weight:700">LTR ⇥</button>
+            <button type="button" class="cmd-btn mc-dir-rtl" title="${mT('Right-to-Left — Hebrew / Arabic (Ctrl+Shift+R)', 'Écrire de droite à gauche — Hébreu / Arabe (Ctrl+Maj+R)')}" style="font-size:.72rem;font-weight:700">⇤ RTL</button>
+            <button type="button" class="cmd-btn primary mc-dir-auto" title="${mT('Auto-detect Hebrew/RTL or Latin/LTR as you type', 'Détection automatique clavier Hébreu / Français')}" style="font-size:.7rem">🌐 Auto</button>
+            <div class="cmd-sep"></div>
             <button type="button" class="cmd-btn" data-mc="insertUnorderedList" title="${mT('Bullets', 'Puces')}">•</button>
             <button type="button" class="cmd-btn" data-mc="insertOrderedList" title="${mT('Numbered', 'Numérotée')}">1.</button>
             <div class="cmd-sep"></div>
@@ -1784,7 +1827,7 @@
           </div>
 
           <!-- Resizable Rich Editor Body -->
-          <div class="mc-editor" contenteditable="true" style="font-size:${prefs.composeFontSize || 15}px">${initHtml}</div>
+          <div class="mc-editor" contenteditable="true" dir="auto" style="font-size:${prefs.composeFontSize || 15}px">${initHtml}</div>
 
           <!-- Compose Footer Actions -->
           <div class="mc-footer">
@@ -1808,12 +1851,145 @@
       const attListEl = cw.querySelector('.mc-att-list');
       const fromSel = cw.querySelector('.mc-from-sel');
       const autosaveLbl = cw.querySelector('.ml-autosave-lbl');
+      const btnDirLtr = cw.querySelector('.mc-dir-ltr');
+      const btnDirRtl = cw.querySelector('.mc-dir-rtl');
+      const btnDirAuto = cw.querySelector('.mc-dir-auto');
+
+      // Smart Hebrew/Arabic RTL & Latin LTR Auto-Detection + Manual Toggle
+      let dirAutoEnabled = true;
+      let composeDocDir = detectFirstStrongDir(subjVal) || 'ltr';
+
+      const updateDirButtons = (activeDir) => {
+        const eff = activeDir || composeDocDir || 'ltr';
+        btnDirAuto.classList.toggle('primary', dirAutoEnabled);
+        btnDirRtl.classList.toggle('primary', eff === 'rtl');
+        btnDirLtr.classList.toggle('primary', eff === 'ltr');
+      };
+
+      const getActiveComposeBlock = () => {
+        const sel = window.getSelection();
+        let node = (sel && sel.rangeCount > 0 && bodyEl.contains(sel.anchorNode)) ? sel.anchorNode : null;
+        if (!node) return null;
+        if (node.nodeType === 3) node = node.parentNode;
+        while (node && node !== bodyEl) {
+          if (node.classList && (node.classList.contains('mc-sig-block') || node.classList.contains('mc-quote'))) return null;
+          if (/^(P|DIV|LI|BLOCKQUOTE|H[1-6]|PRE)$/.test(node.tagName)) return node;
+          node = node.parentNode;
+        }
+        return null;
+      };
+
+      const applyDirToEl = (el, dir, isManual = false) => {
+        if (!el) return;
+        const d = (dir === 'rtl') ? 'rtl' : 'ltr';
+        el.setAttribute('dir', d);
+        el.style.direction = d;
+        el.style.textAlign = (d === 'rtl') ? 'right' : 'left';
+        if (isManual) el.dataset.manualDir = d;
+      };
+
+      const setComposeDirection = (dir, isManual = true) => {
+        const d = (dir === 'rtl') ? 'rtl' : 'ltr';
+        if (isManual) dirAutoEnabled = false;
+        const blk = getActiveComposeBlock();
+        if (blk) {
+          applyDirToEl(blk, d, isManual);
+        }
+        // Also update the root editor direction when manual or when editing the main body
+        if (isManual || !blk || blk === bodyEl.firstElementChild) {
+          composeDocDir = d;
+          applyDirToEl(bodyEl, d, false);
+        }
+        updateDirButtons(d);
+      };
+
+      const syncSubjectDir = () => {
+        const d = detectFirstStrongDir(subjInp.value);
+        if (d) {
+          subjInp.dir = d;
+          subjInp.style.textAlign = d === 'rtl' ? 'right' : 'left';
+        } else {
+          subjInp.dir = 'auto';
+          subjInp.style.textAlign = '';
+        }
+      };
+      syncSubjectDir();
+
+      const autoDetectEditorDir = (hintKey = '') => {
+        if (!dirAutoEnabled) return;
+        const keyDir = hintKey && hintKey.length === 1 ? detectFirstStrongDir(hintKey) : null;
+        const blk = getActiveComposeBlock();
+        if (blk) {
+          if (blk.dataset.manualDir) {
+            updateDirButtons(blk.dataset.manualDir);
+            return;
+          }
+          const txt = (blk.innerText || blk.textContent || '').trim();
+          const detected = detectFirstStrongDir(txt) || keyDir;
+          if (detected) {
+            applyDirToEl(blk, detected, false);
+            if (blk === bodyEl.firstElementChild) {
+              composeDocDir = detected;
+              applyDirToEl(bodyEl, detected, false);
+            }
+            updateDirButtons(detected);
+          }
+          return;
+        }
+        // Typing directly inside root bodyEl (exclude signature/quote)
+        const clone = bodyEl.cloneNode(true);
+        clone.querySelectorAll('.mc-sig-block, .mc-quote').forEach(x => x.remove());
+        const plain = (clone.innerText || clone.textContent || '').trim();
+        const detected = detectFirstStrongDir(plain) || keyDir;
+        if (detected) {
+          composeDocDir = detected;
+          applyDirToEl(bodyEl, detected, false);
+          updateDirButtons(detected);
+        }
+      };
+
+      btnDirLtr.onclick = () => { restoreSel(); setComposeDirection('ltr', true); };
+      btnDirRtl.onclick = () => { restoreSel(); setComposeDirection('rtl', true); };
+      btnDirAuto.onclick = () => {
+        dirAutoEnabled = !dirAutoEnabled;
+        if (dirAutoEnabled) {
+          bodyEl.querySelectorAll('[data-manual-dir]').forEach(el => delete el.dataset.manualDir);
+          autoDetectEditorDir();
+          showToast(mT('Auto direction detection ON (Hebrew / Latin)', 'Détection automatique activée (Hébreu / Français)'), 'ok');
+        } else {
+          showToast(mT('Direction locked manually', 'Sens d\'écriture verrouillé manuellement'), 'info');
+        }
+        updateDirButtons();
+      };
+
+      bodyEl.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.shiftKey) {
+          if (e.key.toLowerCase() === 'r') { e.preventDefault(); setComposeDirection('rtl', true); return; }
+          if (e.key.toLowerCase() === 'l') { e.preventDefault(); setComposeDirection('ltr', true); return; }
+        }
+        if (dirAutoEnabled && !e.ctrlKey && !e.metaKey && !e.altKey && e.key && e.key.length === 1) {
+          const kd = detectFirstStrongDir(e.key);
+          if (kd) {
+            const blk = getActiveComposeBlock();
+            const curTxt = blk ? (blk.innerText || '').trim() : '';
+            if (!curTxt) autoDetectEditorDir(e.key);
+          }
+        }
+      });
 
       let dirty = false;
       const markDirty = () => { dirty = true; };
-      bodyEl.addEventListener('input', markDirty);
+      bodyEl.addEventListener('input', () => { markDirty(); autoDetectEditorDir(); });
+      bodyEl.addEventListener('paste', () => { setTimeout(() => { markDirty(); autoDetectEditorDir(); }, 20); });
+      bodyEl.addEventListener('mouseup', () => {
+        const blk = getActiveComposeBlock();
+        const cur = (blk && blk.getAttribute('dir')) || bodyEl.getAttribute('dir') || composeDocDir;
+        updateDirButtons(cur);
+      });
       toInp.addEventListener('input', markDirty);
-      subjInp.addEventListener('input', markDirty);
+      subjInp.addEventListener('input', () => { markDirty(); syncSubjectDir(); });
+      if (composeDocDir === 'rtl') applyDirToEl(bodyEl, 'rtl', false);
+      updateDirButtons(composeDocDir);
 
       // Update per-alias HTML signature dynamically when switching From identity
       fromSel.onchange = () => {
@@ -1963,6 +2139,12 @@
 
       const buildPayload = () => {
         const selOpt = fromSel.options[fromSel.selectedIndex];
+        const cleanBody = U().sanitizeHtml(bodyEl.innerHTML);
+        const plainBody = bodyEl.innerText || '';
+        const effDir = (bodyEl.getAttribute('dir') === 'rtl' || bodyEl.getAttribute('dir') === 'ltr')
+          ? bodyEl.getAttribute('dir')
+          : (detectDominantDir(plainBody) || composeDocDir || 'ltr');
+        const wrappedHtml = `<div dir="${effDir}" style="direction:${effDir};text-align:${effDir === 'rtl' ? 'right' : 'left'}">${cleanBody}</div>`;
         return {
           from_email: fromSel.value,
           from_name: selOpt ? (selOpt.dataset.name || '') : '',
@@ -1972,8 +2154,8 @@
           subject: subjInp.value.trim(),
           priority: cw.querySelector('.mc-prio').value,
           read_receipt: cw.querySelector('.mc-receipt').checked,
-          body_html: U().sanitizeHtml(bodyEl.innerHTML),
-          body_text: bodyEl.innerText || '',
+          body_html: wrappedHtml,
+          body_text: plainBody,
           in_reply_to: inReplyTo,
           share_attachments: shareFiles,
           replace_draft_uid: draftUid,
@@ -3066,6 +3248,7 @@
         state.allowRemoteImgs = !!prefs.allowRemoteByDefault;
         state.showPlainText = false;
         state.darkReadOverride = null;
+        state.readerDirOverride = null;
         const lm = state.messages.find(x => x.uid === uid && String(x.account_id || state.accountId) === String(mAccId));
         if (lm && !lm.seen) {
           lm.seen = true;

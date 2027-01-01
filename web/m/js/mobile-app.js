@@ -1032,13 +1032,30 @@
 
   function openComposeSheet(prefill = {}) {
     if (!state.mailAccountId) { toast(t('mail_no_acc'), 'err'); return; }
+    const RTL_RE = /[\u0590-\u05FF\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
+    const LTR_RE = /[A-Za-z\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF]/;
+    const detectDir = (txt) => {
+      for (const ch of String(txt || '')) {
+        if (RTL_RE.test(ch)) return 'rtl';
+        if (LTR_RE.test(ch)) return 'ltr';
+      }
+      return null;
+    };
     openSheet(`
       <div class="m-sheet-title">✉️ ${esc(t('mail_compose'))}</div>
       <form id="m-cmp-form" class="m-form">
         <label class="m-field"><span>${esc(t('mail_to'))}</span><input type="text" name="to" value="${esc(prefill.to || '')}" required></label>
         <label class="m-field"><span>${esc(t('mail_cc'))}</span><input type="text" name="cc" value="${esc(prefill.cc || '')}"></label>
-        <label class="m-field"><span>${esc(t('mail_subj'))}</span><input type="text" name="subject" value="${esc(prefill.subject || '')}" required></label>
-        <label class="m-field"><span>${esc(t('mail_body'))}</span><textarea name="body_text" rows="6" required></textarea></label>
+        <label class="m-field"><span>${esc(t('mail_subj'))}</span><input type="text" name="subject" dir="auto" value="${esc(prefill.subject || '')}" required></label>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+          <span style="font-size:.78rem;color:var(--m-muted)">${esc(t('mail_body'))}</span>
+          <div style="display:flex;gap:4px">
+            <button type="button" class="m-btn ghost sm m-dir-btn" data-d="auto" style="padding:3px 7px;font-size:.72rem">Auto</button>
+            <button type="button" class="m-btn ghost sm m-dir-btn" data-d="ltr" style="padding:3px 7px;font-size:.72rem">LTR ⇥</button>
+            <button type="button" class="m-btn ghost sm m-dir-btn" data-d="rtl" style="padding:3px 7px;font-size:.72rem">⇤ RTL</button>
+          </div>
+        </div>
+        <label class="m-field"><textarea name="body_text" rows="6" dir="auto" required></textarea></label>
         <label class="m-field"><span>📎 ${esc(t('mail_atts'))}</span><input type="file" name="atts" multiple></label>
         <div style="display:flex;gap:8px">
           <button type="button" class="m-btn ghost full" id="m-cmp-cancel">${esc(t('cancel'))}</button>
@@ -1047,7 +1064,43 @@
       </form>
     `);
     document.getElementById('m-cmp-cancel').onclick = closeSheet;
-    document.getElementById('m-cmp-form').onsubmit = async (ev) => {
+    const cmpForm = document.getElementById('m-cmp-form');
+    const subjEl = cmpForm.subject;
+    const bodyEl = cmpForm.body_text;
+    let dirMode = 'auto';
+    let curDir = 'ltr';
+    const applyDir = (d) => {
+      curDir = d === 'rtl' ? 'rtl' : 'ltr';
+      bodyEl.dir = curDir;
+      bodyEl.style.textAlign = curDir === 'rtl' ? 'right' : 'left';
+      cmpForm.querySelectorAll('.m-dir-btn').forEach(b => {
+        const active = (b.dataset.d === dirMode) || (dirMode !== 'auto' && b.dataset.d === curDir);
+        b.classList.toggle('primary', active);
+        b.classList.toggle('ghost', !active);
+      });
+    };
+    const syncSubjDir = () => {
+      const d = detectDir(subjEl.value);
+      if (d) { subjEl.dir = d; subjEl.style.textAlign = d === 'rtl' ? 'right' : 'left'; }
+    };
+    subjEl.oninput = syncSubjDir;
+    syncSubjDir();
+    bodyEl.oninput = () => {
+      if (dirMode !== 'auto') return;
+      const d = detectDir(bodyEl.value);
+      if (d) applyDir(d);
+    };
+    cmpForm.querySelectorAll('.m-dir-btn').forEach(btn => {
+      btn.onclick = () => {
+        dirMode = btn.dataset.d;
+        if (dirMode === 'auto') applyDir(detectDir(bodyEl.value) || 'ltr');
+        else applyDir(dirMode);
+        bodyEl.focus();
+      };
+    });
+    applyDir(detectDir(prefill.subject || '') || 'ltr');
+
+    cmpForm.onsubmit = async (ev) => {
       ev.preventDefault();
       const f = ev.target;
       const fd = new FormData();
@@ -1055,12 +1108,13 @@
       fd.append('action', 'send');
       fd.append('account_id', String(state.mailAccountId));
       const textVal = f.body_text.value;
+      const sendDir = (dirMode === 'auto') ? (detectDir(textVal) || curDir || 'ltr') : curDir;
       fd.append('payload', JSON.stringify({
         to: f.to.value.trim(),
         cc: f.cc.value.trim(),
         subject: f.subject.value.trim(),
         body_text: textVal,
-        body_html: esc(textVal).replace(/\n/g, '<br>'),
+        body_html: `<div dir="${sendDir}" style="direction:${sendDir};text-align:${sendDir === 'rtl' ? 'right' : 'left'}">${esc(textVal).replace(/\n/g, '<br>')}</div>`,
         in_reply_to: prefill.in_reply_to || '',
       }));
       Array.from(f.atts.files || []).forEach((file) => fd.append('attachments[]', file, file.name));
