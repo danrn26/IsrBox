@@ -592,18 +592,6 @@
               <div style="font-weight:600;font-size:.75rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(b.contact.name)}</div>
               <small style="font-size:.68rem;color:var(--win-muted)">${b.days === 0 ? '🎉 Aujourd\'hui !' : `Dans ${b.days} j`} (${b.dateLabel}${b.age ? ` · ${b.age} ans` : ''})</small>
             </div>`).join('')}` : ''}
-      </div>
-      <div style="padding:6px 8px;border-top:1px solid var(--win-border);display:flex;flex-direction:column;gap:4px">
-        <button type="button" class="btn-win ct-carddav-btn" style="width:100%;font-size:.73rem">🔄 CardDAV Sync</button>
-        <div style="display:flex;gap:4px">
-          <button type="button" class="btn-win sec ct-dups-btn" style="flex:1;font-size:.71rem" title="${mT('Find & merge duplicates', 'Détecter et fusionner les doublons')}">🧹 ${mT('Dups', 'Doublons')}</button>
-          <button type="button" class="btn-win sec ct-disc-btn" style="flex:1;font-size:.71rem" title="${mT('Import from recent emails', 'Extraire depuis vos emails')}">🔎 Mails</button>
-        </div>
-        <div style="display:flex;gap:4px">
-          <button type="button" class="btn-win sec ct-imp-btn" style="flex:1;font-size:.71rem">📥 VCF/CSV</button>
-          <input type="file" class="ct-imp-inp" accept=".vcf,.vcard,.csv" style="display:none">
-          <button type="button" class="btn-win sec ct-exp-btn" style="flex:1;font-size:.71rem">📤 Export</button>
-        </div>
       </div>`;
 
     const addGrpBtn = sideDynamic.querySelector('.ct-add-grp-btn');
@@ -699,41 +687,6 @@
       const r = await ctx.mailApi('contacts_sync_birthdays');
       if (r.ok) { await ctx.loadEvents(); showToast(mT(`Added ${r.created} birthday(s) to Calendar!`, `${r.created} anniversaire(s) ajouté(s) au Calendrier !`), 'ok'); }
     };
-    sideDynamic.querySelector('.ct-carddav-btn').onclick = () => openCardDavModal(ctx);
-    sideDynamic.querySelector('.ct-dups-btn').onclick = () => openDuplicatesModal(ctx);
-    sideDynamic.querySelector('.ct-disc-btn').onclick = () => openDiscoverModal(ctx);
-
-    const impInp = sideDynamic.querySelector('.ct-imp-inp');
-    sideDynamic.querySelector('.ct-imp-btn').onclick = () => impInp.click();
-    impInp.onchange = async (e) => {
-      const f = e.target.files[0]; if (!f) return;
-      const text = await f.text();
-      if (f.name.toLowerCase().endsWith('.csv')) {
-        const r = await ctx.mailApi('contacts_import_csv', { csv: text });
-        impInp.value = '';
-        if (r.ok) { await ctx.reloadContacts(); showToast(mT(`Imported ${r.imported} contact(s) from CSV!`, `${r.imported} contact(s) importé(s) depuis CSV !`), 'ok'); }
-        else showToast(r.error || 'CSV error', 'err');
-      } else {
-        const parsed = parseVcfRich(text);
-        let ok = 0;
-        for (const ct of parsed) {
-          const r = await ctx.mailApi('contact_save', { payload: JSON.stringify(ct) });
-          if (r.ok) ok++;
-        }
-        impInp.value = '';
-        await ctx.reloadContacts();
-        showToast(mT(`Imported ${ok} contact(s) from vCard!`, `${ok} contact(s) importé(s) depuis vCard !`), 'ok');
-      }
-    };
-    sideDynamic.querySelector('.ct-exp-btn').onclick = () => {
-      const fmt = prompt(mT('Export format: type "vcf" (vCard) or "csv" (Google/Excel):', 'Format d\'export : tapez « vcf » (vCard) ou « csv » (Google/Excel) :'), 'vcf');
-      if (!fmt) return;
-      if (fmt.trim().toLowerCase() === 'csv') {
-        U().downloadBlob(exportContactsCsv(contacts), 'isrbox-contacts.csv', 'text/csv;charset=utf-8');
-      } else {
-        U().downloadBlob(exportContactsVcfRich(contacts), 'isrbox-contacts.vcf', 'text/vcard;charset=utf-8');
-      }
-    };
   }
 
   /* ==================== CONTACTS PRO MAIN WORKSPACE ==================== */
@@ -802,13 +755,15 @@
       return (a.name || '').localeCompare(b.name || '');
     });
 
+    const p = ctx.prefs || {};
     const active = editNew
       ? Object.assign({
           id: null, name: '', first_name: '', last_name: '', nickname: '', job_title: '', company: '',
           email: '', emails: [{ label: 'Principal', value: '' }], phone: '', phones: [{ label: 'Mobile', value: '' }],
-          category: (!['all', '__fav__', '__shared__', '__dir__'].includes(state.contactCat)) ? state.contactCat : 'Personnel',
+          category: (!['all', '__fav__', '__shared__', '__dir__'].includes(state.contactCat)) ? state.contactCat : (p.ctDefaultGroup || 'Personnel'),
           birthday: '', address_street: '', address_zip: '', address_city: '', address_country: '',
-          website: '', socials: {}, photo_data: '', avatar_color: '#38bdf8', favorite: false, is_shared: false, notes: ''
+          website: '', socials: {}, photo_data: '', avatar_color: p.ctDefaultColor || '#38bdf8',
+          favorite: false, is_shared: !!p.ctDefaultShared, notes: ''
         }, prefill || {})
       : (filtered.find(c => String(c.id) === String(state.activeContactId)) || filtered[0] || null);
     if (active && active.id) state.activeContactId = active.id;
@@ -1399,6 +1354,8 @@
     renderSidebar,
     renderWorkspace,
     openCardDavModal,
+    openDuplicatesModal,
+    openDiscoverModal,
     exportContactsVcfRich,
     exportContactsCsv,
     parseVcfRich

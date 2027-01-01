@@ -233,7 +233,27 @@
       desktopNotif: false,
       sideWidth: 210,
       listWidth: 340,
-      ctListWidth: 345
+      ctListWidth: 345,
+      // Extended Mail preferences
+      mailDefaultUnified: false,
+      mailWarnAttachment: true,
+      mailAutoAdvance: true,
+      // Contacts preferences
+      ctDefaultSort: 'name',
+      ctDefaultView: 'split',
+      ctDefaultGroup: 'Personnel',
+      ctDefaultColor: '#38bdf8',
+      ctDefaultShared: false,
+      // Calendar preferences
+      calDefaultView: 'month',
+      calWorkStartHour: 8,
+      calDefaultDurationMin: 60,
+      calDefaultReminderMin: 15,
+      calDefaultCat: 'blue',
+      calShowShared: true,
+      calShowBirthdays: true,
+      calShowTasks: true,
+      calRemindersEnabled: true
     };
     let prefs = Object.assign({}, defaultPrefs);
     try {
@@ -250,7 +270,7 @@
       section: 'mail', // 'mail' | 'contacts' | 'calendar'
       accounts: [],
       accountId: null,
-      unifiedMode: false,
+      unifiedMode: !!prefs.mailDefaultUnified,
       quota: null,
       delimiter: '/',
       templates: [],
@@ -270,8 +290,8 @@
       contactCat: 'all',
       contactSearch: '',
       contactLetter: '',
-      contactSort: 'name',
-      contactViewMode: 'split',
+      contactSort: prefs.ctDefaultSort || 'name',
+      contactViewMode: prefs.ctDefaultView || 'split',
       selectedContactIds: new Set(),
       activeContactId: null,
       events: [],
@@ -282,10 +302,14 @@
       calYear: now.getFullYear(),
       calMonth: now.getMonth(), // 0-11
       calSelectedDate: toIsoDate(now),
-      calView: 'month', // 'day' | 'week' | 'month' | 'year' | 'agenda'
+      calView: prefs.calDefaultView || 'month', // 'day' | 'week' | 'month' | 'year' | 'agenda'
       calCatFilter: 'all',
       calSearch: '',
-      calLayers: { shared: true, birthdays: true, tasks: true },
+      calLayers: {
+        shared: prefs.calShowShared !== false,
+        birthdays: prefs.calShowBirthdays !== false,
+        tasks: prefs.calShowTasks !== false
+      },
       folders: [],
       folder: 'INBOX',
       page: 1,
@@ -604,6 +628,7 @@
 
     const contactsCtx = {
       state,
+      prefs,
       sideDynamic,
       secContacts,
       mailApi,
@@ -1997,7 +2022,7 @@
         if (!isDraft) {
           if (!payload.to) { showToast(mT('Recipient (To) is required.', 'Destinataire (À) requis.'), 'err'); return; }
           // Forgotten attachment detector
-          if (pcFiles.length === 0 && shareFiles.length === 0 && EX() && EX().detectForgottenAttachment(payload.subject, payload.body_text)) {
+          if (prefs.mailWarnAttachment !== false && pcFiles.length === 0 && shareFiles.length === 0 && EX() && EX().detectForgottenAttachment(payload.subject, payload.body_text)) {
             if (!confirm(mT('You mentioned an attachment in your email, but none is attached.\nSend anyway?', 'Vous avez mentionné une pièce jointe dans votre message, mais aucun fichier n\'est attaché.\nEnvoyer quand même ?'))) {
               return;
             }
@@ -2144,9 +2169,9 @@
       modal.id = 'ml-cfg-modal';
       modal.className = 'win-modal-bg open';
       modal.innerHTML = `
-        <div class="win-modal" style="max-width:780px;width:95vw;max-height:89vh;display:flex;flex-direction:column;gap:10px">
+        <div class="win-modal" style="max-width:850px;width:95vw;max-height:89vh;display:flex;flex-direction:column;gap:10px">
           <div style="display:flex;align-items:center;justify-content:space-between">
-            <h3 style="margin:0">⚙️ ${mT('Mail Configuration', 'Configuration Messagerie')}</h3>
+            <h3 style="margin:0">⚙️ ${mT('Configuration — Mail, Contacts & Calendar', 'Configuration — Messagerie, Contacts & Calendrier')}</h3>
             <button type="button" class="btn-win sec" id="cfg-x">✖</button>
           </div>
           <div style="display:flex;gap:5px;flex-wrap:wrap;border-bottom:1px solid var(--win-border);padding-bottom:8px">
@@ -2154,7 +2179,9 @@
             <button type="button" class="cmd-btn cfg-tab" data-ct="rules">⚡ ${mT('Rules', 'Règles')}</button>
             <button type="button" class="cmd-btn cfg-tab" data-ct="templates">📋 ${mT('Templates', 'Modèles')}</button>
             <button type="button" class="cmd-btn cfg-tab" data-ct="tags">🏷️ ${mT('Tags', 'Étiquettes')}</button>
-            <button type="button" class="cmd-btn cfg-tab" data-ct="general">⚙️ ${mT('General', 'Général')}</button>
+            <button type="button" class="cmd-btn cfg-tab" data-ct="general">📧 ${mT('Mail', 'Messagerie')}</button>
+            <button type="button" class="cmd-btn cfg-tab" data-ct="contacts_cfg">📇 ${mT('Contacts', 'Contacts')}</button>
+            <button type="button" class="cmd-btn cfg-tab" data-ct="calendar_cfg">📅 ${mT('Calendar', 'Calendrier')}</button>
             <button type="button" class="cmd-btn cfg-tab" data-ct="shortcuts">⌨️ ${mT('Shortcuts', 'Raccourcis')}</button>
           </div>
           <div id="cfg-body" style="flex:1;overflow-y:auto;padding-right:2px"></div>
@@ -2568,6 +2595,7 @@
           });
         } else if (activeTab === 'general') {
           cfgBody.innerHTML = `
+            <div style="font-weight:700;font-size:.86rem;margin-bottom:8px">📧 ${mT('Mail Preferences', 'Préférences de Messagerie')}</div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
               <label class="ep-fld">
                 ${mT('Auto-refresh interval', 'Intervalle d\'actualisation automatique')}
@@ -2604,32 +2632,31 @@
                   ${[13, 14, 15, 16, 18].map(sz => `<option value="${sz}" ${prefs.composeFontSize === sz ? 'selected' : ''}>${sz} px</option>`).join('')}
                 </select>
               </label>
-              <label class="ep-fld">
-                ${mT('Calendar week starts on', 'Début de semaine (Calendrier)')}
-                <select id="cfg-ws">
-                  <option value="1" ${prefs.weekStart === 1 ? 'selected' : ''}>${mT('Monday', 'Lundi')}</option>
-                  <option value="0" ${prefs.weekStart === 0 ? 'selected' : ''}>${mT('Sunday', 'Dimanche')}</option>
-                </select>
-              </label>
             </div>
             <div style="display:flex;flex-direction:column;gap:7px;margin-bottom:14px;font-size:.82rem">
+              <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="cfg-uni" ${prefs.mailDefaultUnified ? 'checked' : ''}> 🌐 ${mT('Open Unified Inbox (all accounts) by default', 'Ouvrir la Boîte unifiée (tous les comptes) par défaut')}</label>
               <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="cfg-thr" ${prefs.threadView ? 'checked' : ''}> 🧵 ${mT('Group emails into conversation threads', 'Regrouper les emails par conversations (fils)')}</label>
               <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="cfg-darkr" ${prefs.darkReadMode ? 'checked' : ''}> 🌙 ${mT('Dark reading mode for HTML emails when dark theme is active', 'Adapter la lecture des emails HTML au thème sombre')}</label>
               <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="cfg-autosave" ${prefs.autoSaveDraft ? 'checked' : ''}> 💾 ${mT('Auto-save drafts every 30 seconds', 'Sauvegarde automatique des brouillons toutes les 30 s')}</label>
+              <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="cfg-warnatt" ${prefs.mailWarnAttachment !== false ? 'checked' : ''}> 📎 ${mT('Warn if attachment seems forgotten before sending', 'Alerte en cas de pièce jointe oubliée avant l\'envoi')}</label>
               <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="cfg-snd" ${prefs.soundNotif ? 'checked' : ''}> 🔔 ${mT('Play subtle sound on new mail / reminder', 'Son discret à la réception d\'un nouveau mail ou rappel')}</label>
               <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="cfg-dnot" ${prefs.desktopNotif ? 'checked' : ''}> 🖥️ ${mT('Browser desktop notifications', 'Notifications bureau du navigateur')}</label>
               <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="cfg-rimg" ${prefs.allowRemoteByDefault ? 'checked' : ''}> 🖼️ ${mT('Automatically load remote images (less private)', 'Charger automatiquement les images distantes (moins confidentiel)')}</label>
             </div>
-            <button type="button" class="btn-win" id="cfg-gen-save">💾 ${mT('Save settings', 'Enregistrer les paramètres')}</button>`;
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+              <button type="button" class="btn-win" id="cfg-gen-save">💾 ${mT('Save Mail Settings', 'Enregistrer les paramètres Messagerie')}</button>
+              <button type="button" class="btn-win sec" id="cfg-reset-panes">↔️ ${mT('Reset column widths', 'Réinitialiser la largeur des colonnes')}</button>
+            </div>`;
           cfgBody.querySelector('#cfg-gen-save').onclick = () => {
             prefs.refreshSec = parseInt(cfgBody.querySelector('#cfg-ref').value, 10) || 0;
             prefs.undoSendSec = parseInt(cfgBody.querySelector('#cfg-undo').value, 10) || 0;
             prefs.pageSize = parseInt(cfgBody.querySelector('#cfg-ps').value, 10) || 30;
             prefs.composeFontSize = parseInt(cfgBody.querySelector('#cfg-fs').value, 10) || 15;
-            prefs.weekStart = parseInt(cfgBody.querySelector('#cfg-ws').value, 10);
+            prefs.mailDefaultUnified = cfgBody.querySelector('#cfg-uni').checked;
             prefs.threadView = cfgBody.querySelector('#cfg-thr').checked;
             prefs.darkReadMode = cfgBody.querySelector('#cfg-darkr').checked;
             prefs.autoSaveDraft = cfgBody.querySelector('#cfg-autosave').checked;
+            prefs.mailWarnAttachment = cfgBody.querySelector('#cfg-warnatt').checked;
             prefs.soundNotif = cfgBody.querySelector('#cfg-snd').checked;
             prefs.desktopNotif = cfgBody.querySelector('#cfg-dnot').checked;
             prefs.allowRemoteByDefault = cfgBody.querySelector('#cfg-rimg').checked;
@@ -2641,9 +2668,230 @@
             scheduleAutoRefresh();
             renderMessages();
             if (state.currentMsg) renderReader();
-            if (state.section === 'calendar') renderCalendarWorkspace();
-            showToast(mT('Settings saved!', 'Paramètres enregistrés !'), 'ok');
+            showToast(mT('Mail settings saved!', 'Paramètres Messagerie enregistrés !'), 'ok');
           };
+          cfgBody.querySelector('#cfg-reset-panes').onclick = () => {
+            prefs.sideWidth = 210; prefs.listWidth = 340; prefs.ctListWidth = 345;
+            savePrefs();
+            foldersCol.style.width = '210px';
+            mailListCol.style.width = '340px';
+            if (state.section === 'contacts') renderContactsWorkspace(false);
+            showToast(mT('Column widths reset!', 'Largeur des colonnes réinitialisée !'), 'ok');
+          };
+        } else if (activeTab === 'contacts_cfg') {
+          cfgBody.innerHTML = `
+            <div style="font-weight:700;font-size:.86rem;margin-bottom:8px">📇 ${mT('Contacts Preferences', 'Préférences des Contacts')}</div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
+              <label class="ep-fld">
+                ${mT('Default sorting', 'Tri par défaut')}
+                <select id="cfg-ct-sort">
+                  <option value="name" ${(prefs.ctDefaultSort || 'name') === 'name' ? 'selected' : ''}>A–Z (${mT('Name', 'Nom')})</option>
+                  <option value="fav" ${prefs.ctDefaultSort === 'fav' ? 'selected' : ''}>⭐ ${mT('Favorites first', 'Favoris d\'abord')}</option>
+                  <option value="company" ${prefs.ctDefaultSort === 'company' ? 'selected' : ''}>🏢 ${mT('Company', 'Société')}</option>
+                  <option value="recent" ${prefs.ctDefaultSort === 'recent' ? 'selected' : ''}>🕒 ${mT('Most recent', 'Plus récents')}</option>
+                </select>
+              </label>
+              <label class="ep-fld">
+                ${mT('Default view mode', 'Affichage par défaut')}
+                <select id="cfg-ct-view">
+                  <option value="split" ${(prefs.ctDefaultView || 'split') === 'split' ? 'selected' : ''}>☰ ${mT('List + Details', 'Liste + Fiche')}</option>
+                  <option value="cards" ${prefs.ctDefaultView === 'cards' ? 'selected' : ''}>⊞ ${mT('Cards grid', 'Grille de cartes')}</option>
+                </select>
+              </label>
+              <label class="ep-fld">
+                ${mT('Default group for new contacts', 'Groupe par défaut (nouveau contact)')}
+                <input type="text" id="cfg-ct-grp" value="${escHtml(prefs.ctDefaultGroup || 'Personnel')}" placeholder="Personnel, Travail...">
+              </label>
+              <label class="ep-fld">
+                ${mT('Default avatar color', 'Couleur d\'avatar par défaut')}
+                <input type="color" id="cfg-ct-col" value="${escHtml(prefs.ctDefaultColor || '#38bdf8')}" style="height:32px;padding:2px">
+              </label>
+            </div>
+            <label style="display:flex;align-items:center;gap:8px;font-size:.82rem;margin-bottom:12px">
+              <input type="checkbox" id="cfg-ct-sh" ${prefs.ctDefaultShared ? 'checked' : ''}> 🤝 ${mT('Share newly created contacts with IsrBox users by default', 'Partager par défaut les nouveaux contacts avec les utilisateurs IsrBox')}
+            </label>
+            <button type="button" class="btn-win" id="cfg-ct-save" style="margin-bottom:16px">💾 ${mT('Save Contacts Settings', 'Enregistrer les paramètres Contacts')}</button>
+
+            <div style="padding:12px;border:1px solid var(--win-border);border-radius:10px;background:var(--win-layer);margin-bottom:12px">
+              <div style="font-weight:700;font-size:.84rem;margin-bottom:8px">📥📤 ${mT('Import & Export Contacts', 'Importer & Exporter vos contacts')}</div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button type="button" class="btn-win sec" id="cfg-ct-imp">📥 ${mT('Import vCard (.vcf) or CSV', 'Importer vCard (.vcf) ou CSV')}</button>
+                <input type="file" id="cfg-ct-imp-in" accept=".vcf,.vcard,.csv" style="display:none">
+                <button type="button" class="btn-win sec" id="cfg-ct-exp-vcf">📤 ${mT('Export vCard (.vcf)', 'Exporter vCard (.vcf)')}</button>
+                <button type="button" class="btn-win sec" id="cfg-ct-exp-csv">📊 ${mT('Export CSV (Google / Excel)', 'Exporter CSV (Google / Excel)')}</button>
+              </div>
+            </div>
+
+            <div style="padding:12px;border:1px solid var(--win-border);border-radius:10px;background:var(--win-layer)">
+              <div style="font-weight:700;font-size:.84rem;margin-bottom:8px">🔄 ${mT('CardDAV Sync & Addressbook Tools', 'Synchronisation CardDAV & Outils du carnet')}</div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button type="button" class="btn-win" id="cfg-ct-cdav">🔄 ${mT('CardDAV Sync (External + Server)', 'Synchro CardDAV (Externe + Serveur)')}</button>
+                <button type="button" class="btn-win sec" id="cfg-ct-dups">🧹 ${mT('Find & merge duplicates', 'Détecter / fusionner doublons')}</button>
+                <button type="button" class="btn-win sec" id="cfg-ct-disc">🔎 ${mT('Discover from recent emails', 'Extraire depuis les emails')}</button>
+                <button type="button" class="btn-win sec" id="cfg-ct-bday">🎂 ${mT('Sync birthdays to Calendar', 'Synchro anniversaires → Calendrier')}</button>
+              </div>
+            </div>`;
+
+          cfgBody.querySelector('#cfg-ct-save').onclick = () => {
+            prefs.ctDefaultSort = cfgBody.querySelector('#cfg-ct-sort').value;
+            prefs.ctDefaultView = cfgBody.querySelector('#cfg-ct-view').value;
+            prefs.ctDefaultGroup = cfgBody.querySelector('#cfg-ct-grp').value.trim() || 'Personnel';
+            prefs.ctDefaultColor = cfgBody.querySelector('#cfg-ct-col').value || '#38bdf8';
+            prefs.ctDefaultShared = cfgBody.querySelector('#cfg-ct-sh').checked;
+            savePrefs();
+            state.contactSort = prefs.ctDefaultSort;
+            state.contactViewMode = prefs.ctDefaultView;
+            if (state.section === 'contacts') renderContactsWorkspace(false);
+            showToast(mT('Contacts settings saved!', 'Paramètres Contacts enregistrés !'), 'ok');
+          };
+          const ctImpIn = cfgBody.querySelector('#cfg-ct-imp-in');
+          cfgBody.querySelector('#cfg-ct-imp').onclick = () => ctImpIn.click();
+          ctImpIn.onchange = async (e) => {
+            const f = e.target.files[0]; if (!f) return;
+            const text = await f.text();
+            if (f.name.toLowerCase().endsWith('.csv')) {
+              const r = await mailApi('contacts_import_csv', { csv: text });
+              ctImpIn.value = '';
+              if (r.ok) { await contactsCtx.reloadContacts(); showToast(mT(`Imported ${r.imported} contact(s) from CSV!`, `${r.imported} contact(s) importé(s) depuis CSV !`), 'ok'); }
+              else showToast(r.error || 'CSV error', 'err');
+            } else if (window.IsrContactsPro) {
+              const parsed = window.IsrContactsPro.parseVcfRich(text);
+              let ok = 0;
+              for (const ct of parsed) {
+                const r = await mailApi('contact_save', { payload: JSON.stringify(ct) });
+                if (r.ok) ok++;
+              }
+              ctImpIn.value = '';
+              await contactsCtx.reloadContacts();
+              showToast(mT(`Imported ${ok} contact(s) from vCard!`, `${ok} contact(s) importé(s) depuis vCard !`), 'ok');
+            }
+          };
+          cfgBody.querySelector('#cfg-ct-exp-vcf').onclick = () => {
+            if (window.IsrContactsPro) U().downloadBlob(window.IsrContactsPro.exportContactsVcfRich(state.contacts), 'isrbox-contacts.vcf', 'text/vcard;charset=utf-8');
+          };
+          cfgBody.querySelector('#cfg-ct-exp-csv').onclick = () => {
+            if (window.IsrContactsPro) U().downloadBlob(window.IsrContactsPro.exportContactsCsv(state.contacts), 'isrbox-contacts.csv', 'text/csv;charset=utf-8');
+          };
+          cfgBody.querySelector('#cfg-ct-cdav').onclick = () => { modal.remove(); if (window.IsrContactsPro) window.IsrContactsPro.openCardDavModal(contactsCtx); };
+          cfgBody.querySelector('#cfg-ct-dups').onclick = () => { modal.remove(); if (window.IsrContactsPro) window.IsrContactsPro.openDuplicatesModal(contactsCtx); };
+          cfgBody.querySelector('#cfg-ct-disc').onclick = () => { modal.remove(); if (window.IsrContactsPro) window.IsrContactsPro.openDiscoverModal(contactsCtx); };
+          cfgBody.querySelector('#cfg-ct-bday').onclick = async () => {
+            const r = await mailApi('contacts_sync_birthdays');
+            if (r.ok) { await loadEvents(); showToast(mT(`Added ${r.created} birthday(s) to Calendar!`, `${r.created} anniversaire(s) ajouté(s) au Calendrier !`), 'ok'); }
+          };
+        } else if (activeTab === 'calendar_cfg') {
+          cfgBody.innerHTML = `
+            <div style="font-weight:700;font-size:.86rem;margin-bottom:8px">📅 ${mT('Calendar Preferences', 'Préférences du Calendrier')}</div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
+              <label class="ep-fld">
+                ${mT('Default view', 'Vue par défaut')}
+                <select id="cfg-cal-view">
+                  <option value="day" ${prefs.calDefaultView === 'day' ? 'selected' : ''}>${mT('Day', 'Jour')}</option>
+                  <option value="week" ${prefs.calDefaultView === 'week' ? 'selected' : ''}>${mT('Week', 'Semaine')}</option>
+                  <option value="month" ${(prefs.calDefaultView || 'month') === 'month' ? 'selected' : ''}>${mT('Month', 'Mois')}</option>
+                  <option value="year" ${prefs.calDefaultView === 'year' ? 'selected' : ''}>${mT('Year', 'Année')}</option>
+                  <option value="agenda" ${prefs.calDefaultView === 'agenda' ? 'selected' : ''}>${mT('Agenda', 'Agenda')}</option>
+                </select>
+              </label>
+              <label class="ep-fld">
+                ${mT('Week starts on', 'Premier jour de la semaine')}
+                <select id="cfg-ws">
+                  <option value="1" ${prefs.weekStart === 1 ? 'selected' : ''}>${mT('Monday', 'Lundi')}</option>
+                  <option value="0" ${prefs.weekStart === 0 ? 'selected' : ''}>${mT('Sunday', 'Dimanche')}</option>
+                </select>
+              </label>
+              <label class="ep-fld">
+                ${mT('Day start hour (timeline)', 'Heure de début de journée')}
+                <select id="cfg-cal-hr">
+                  ${[6, 7, 8, 9, 10].map(h => `<option value="${h}" ${(prefs.calWorkStartHour || 8) == h ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('')}
+                </select>
+              </label>
+              <label class="ep-fld">
+                ${mT('Default event duration', 'Durée par défaut d\'un événement')}
+                <select id="cfg-cal-dur">
+                  <option value="15" ${prefs.calDefaultDurationMin == 15 ? 'selected' : ''}>15 min</option>
+                  <option value="30" ${prefs.calDefaultDurationMin == 30 ? 'selected' : ''}>30 min</option>
+                  <option value="45" ${prefs.calDefaultDurationMin == 45 ? 'selected' : ''}>45 min</option>
+                  <option value="60" ${(prefs.calDefaultDurationMin || 60) == 60 ? 'selected' : ''}>1 heure</option>
+                  <option value="120" ${prefs.calDefaultDurationMin == 120 ? 'selected' : ''}>2 heures</option>
+                </select>
+              </label>
+              <label class="ep-fld">
+                🔔 ${mT('Default reminder', 'Rappel par défaut')}
+                <select id="cfg-cal-rem">
+                  <option value="0" ${Number(prefs.calDefaultReminderMin) === 0 ? 'selected' : ''}>${mT('None', 'Aucun')}</option>
+                  <option value="5" ${prefs.calDefaultReminderMin == 5 ? 'selected' : ''}>5 min avant</option>
+                  <option value="15" ${(prefs.calDefaultReminderMin ?? 15) == 15 ? 'selected' : ''}>15 min avant</option>
+                  <option value="30" ${prefs.calDefaultReminderMin == 30 ? 'selected' : ''}>30 min avant</option>
+                  <option value="60" ${prefs.calDefaultReminderMin == 60 ? 'selected' : ''}>1 heure avant</option>
+                  <option value="1440" ${prefs.calDefaultReminderMin == 1440 ? 'selected' : ''}>1 jour avant</option>
+                </select>
+              </label>
+              <label class="ep-fld">
+                ${mT('Default category color', 'Catégorie par défaut')}
+                <select id="cfg-cal-cat">
+                  ${Object.entries(EVENT_COLORS).map(([k, cfg]) => `<option value="${k}" ${(prefs.calDefaultCat || 'blue') === k ? 'selected' : ''}>${escHtml(cfg.label())}</option>`).join('')}
+                </select>
+              </label>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:6px;font-size:.82rem;margin-bottom:12px">
+              <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="cfg-cal-sh" ${prefs.calShowShared !== false ? 'checked' : ''}> 🤝 ${mT('Show shared IsrBox calendars by default', 'Afficher les agendas partagés par défaut')}</label>
+              <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="cfg-cal-bd" ${prefs.calShowBirthdays !== false ? 'checked' : ''}> 🎂 ${mT('Show Contacts birthdays overlay by default', 'Afficher le calque Anniversaires (Contacts) par défaut')}</label>
+              <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="cfg-cal-tk" ${prefs.calShowTasks !== false ? 'checked' : ''}> ☑️ ${mT('Show To-Do tasks on calendar by default', 'Afficher les tâches To-Do sur le calendrier par défaut')}</label>
+            </div>
+            <button type="button" class="btn-win" id="cfg-cal-save" style="margin-bottom:16px">💾 ${mT('Save Calendar Settings', 'Enregistrer les paramètres Calendrier')}</button>
+
+            <div style="padding:12px;border:1px solid var(--win-border);border-radius:10px;background:var(--win-layer);margin-bottom:12px">
+              <div style="font-weight:700;font-size:.84rem;margin-bottom:8px">📥📤 ${mT('Import & Export iCalendar (.ics)', 'Importer & Exporter iCalendar (.ics)')}</div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button type="button" class="btn-win sec" id="cfg-cal-imp">📥 ${mT('Import iCal (.ics)', 'Importer un fichier .ics')}</button>
+                <input type="file" id="cfg-cal-imp-in" accept=".ics" style="display:none">
+                <button type="button" class="btn-win sec" id="cfg-cal-exp">📤 ${mT('Export Calendar (.ics)', 'Exporter le calendrier (.ics)')}</button>
+              </div>
+            </div>
+
+            <div style="padding:12px;border:1px solid var(--win-border);border-radius:10px;background:var(--win-layer)">
+              <div style="font-weight:700;font-size:.84rem;margin-bottom:8px">🔄 ${mT('CalDAV Sync & Remote ICS Subscriptions', 'Synchronisation CalDAV & Abonnements ICS')}</div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button type="button" class="btn-win" id="cfg-cal-cdav">🔄 ${mT('CalDAV & ICS Subscriptions (External + Server)', 'CalDAV & Abonnements .ics (Externe + Serveur)')}</button>
+              </div>
+            </div>`;
+
+          cfgBody.querySelector('#cfg-cal-save').onclick = () => {
+            prefs.calDefaultView = cfgBody.querySelector('#cfg-cal-view').value;
+            prefs.weekStart = parseInt(cfgBody.querySelector('#cfg-ws').value, 10);
+            prefs.calWorkStartHour = parseInt(cfgBody.querySelector('#cfg-cal-hr').value, 10) || 8;
+            prefs.calDefaultDurationMin = parseInt(cfgBody.querySelector('#cfg-cal-dur').value, 10) || 60;
+            prefs.calDefaultReminderMin = parseInt(cfgBody.querySelector('#cfg-cal-rem').value, 10) || 0;
+            prefs.calDefaultCat = cfgBody.querySelector('#cfg-cal-cat').value || 'blue';
+            prefs.calShowShared = cfgBody.querySelector('#cfg-cal-sh').checked;
+            prefs.calShowBirthdays = cfgBody.querySelector('#cfg-cal-bd').checked;
+            prefs.calShowTasks = cfgBody.querySelector('#cfg-cal-tk').checked;
+            savePrefs();
+            state.calView = prefs.calDefaultView;
+            state.calLayers = { shared: prefs.calShowShared, birthdays: prefs.calShowBirthdays, tasks: prefs.calShowTasks };
+            if (state.section === 'calendar') { renderLeftSidebar(); renderCalendarWorkspace(); }
+            showToast(mT('Calendar settings saved!', 'Paramètres Calendrier enregistrés !'), 'ok');
+          };
+          const calImpIn = cfgBody.querySelector('#cfg-cal-imp-in');
+          cfgBody.querySelector('#cfg-cal-imp').onclick = () => calImpIn.click();
+          calImpIn.onchange = async (e) => {
+            const f = e.target.files[0]; if (!f) return;
+            const parsed = window.IsrCalendarPro ? window.IsrCalendarPro.parseIcsRich(await f.text()) : parseIcsText(await f.text());
+            let okCount = 0;
+            for (const ev of parsed) {
+              const r = await mailApi('event_save', { payload: JSON.stringify(ev) });
+              if (r.ok) okCount++;
+            }
+            calImpIn.value = '';
+            await calendarCtx.reloadEvents();
+            showToast(mT(`Imported ${okCount} event(s)!`, `${okCount} événement(s) importé(s) !`), 'ok');
+          };
+          cfgBody.querySelector('#cfg-cal-exp').onclick = () => {
+            const icsTxt = window.IsrCalendarPro ? window.IsrCalendarPro.exportEventsIcsRich(state.events) : exportEventsIcs(state.events);
+            U().downloadBlob(icsTxt, 'isrbox-calendar.ics', 'text/calendar;charset=utf-8');
+          };
+          cfgBody.querySelector('#cfg-cal-cdav').onclick = () => { modal.remove(); if (window.IsrCalendarPro) window.IsrCalendarPro.openCalDavModal(calendarCtx); };
         } else {
           const rows = [
             ['C', mT('New Message / Contact / Event', 'Nouveau message / contact / événement')],
@@ -2858,7 +3106,11 @@
       else if (state.section === 'calendar') openEventModal();
       else openComposeWindow();
     };
-    b.querySelector('.ml-config-btn').onclick = () => openConfigModal('accounts');
+    b.querySelector('.ml-config-btn').onclick = () => {
+      if (state.section === 'contacts') openConfigModal('contacts_cfg');
+      else if (state.section === 'calendar') openConfigModal('calendar_cfg');
+      else openConfigModal('accounts');
+    };
     b.querySelector('.ml-refresh').onclick = async () => {
       if (state.section === 'contacts') { await loadContacts(); renderLeftSidebar(); renderContactsWorkspace(); }
       else if (state.section === 'calendar') { await loadEvents(); renderLeftSidebar(); renderCalendarWorkspace(); }

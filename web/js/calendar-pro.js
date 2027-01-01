@@ -578,16 +578,22 @@
   }
 
   /* ==================== RICH EVENT MODAL (RECURRENCE, REMINDERS, ATTENDEES, AI, VISIO) ==================== */
-  function openEventModal(ctx, ev = null, defaultDate = '', defaultHour = 9) {
+  function openEventModal(ctx, ev = null, defaultDate = '', defaultHour = null) {
     const old = document.getElementById('ml-event-modal');
     if (old) old.remove();
 
+    const p = ctx.prefs || {};
     const dStr = defaultDate || toIsoDate(new Date());
-    const hStr = pad2(defaultHour);
-    const hEndStr = pad2(Math.min(23, defaultHour + 1));
+    const startHr = (defaultHour !== null && defaultHour !== undefined) ? Number(defaultHour) : (Number(p.calWorkStartHour) || 9);
+    const durMin = Math.max(15, Number(p.calDefaultDurationMin) || 60);
+    const startTot = Math.min(23 * 60 + 45, Math.max(0, startHr * 60));
+    const endTot = Math.min(23 * 60 + 55, startTot + durMin);
+    const hStr = `${pad2(Math.floor(startTot / 60))}:${pad2(startTot % 60)}`;
+    const hEndStr = `${pad2(Math.floor(endTot / 60))}:${pad2(endTot % 60)}`;
     const eObj = ev || {
-      id: null, title: '', start_dt: `${dStr}T${hStr}:00`, end_dt: `${dStr}T${hEndStr}:00`,
-      all_day: false, location: '', category: 'blue', rrule: '', reminder_min: 15,
+      id: null, title: '', start_dt: `${dStr}T${hStr}`, end_dt: `${dStr}T${hEndStr}`,
+      all_day: false, location: '', category: p.calDefaultCat || 'blue', rrule: '',
+      reminder_min: (p.calDefaultReminderMin !== undefined ? Number(p.calDefaultReminderMin) : 15),
       meeting_url: '', attendees: [], status: 'confirmed', busy: 'busy', is_shared: false, description: ''
     };
     const readonly = Boolean(eObj.readonly_shared);
@@ -954,19 +960,6 @@
               <span class="cal-tk-txt">${escHtml(t.title)}</span>
             </div>`).join('')}
         </div>
-      </div>
-
-      <div style="padding:6px 8px;border-top:1px solid var(--win-border);display:flex;flex-direction:column;gap:4px">
-        <button type="button" class="btn-win cal-caldav-btn" style="width:100%;font-size:.73rem">🔄 CalDAV & ICS</button>
-        <div style="display:flex;gap:4px">
-          <button type="button" class="btn-win sec cal-ai-nl-btn" style="flex:1;font-size:.71rem">✨ IA RDV</button>
-          <button type="button" class="btn-win sec cal-ai-brief-btn" style="flex:1;font-size:.71rem">🧠 Briefing</button>
-        </div>
-        <div style="display:flex;gap:4px">
-          <button type="button" class="btn-win sec ml-ev-imp-btn" style="flex:1;font-size:.71rem">📥 .ics</button>
-          <input type="file" class="ml-ev-imp-inp" accept=".ics" style="display:none">
-          <button type="button" class="btn-win sec ml-ev-exp-btn" style="flex:1;font-size:.71rem">📤 .ics</button>
-        </div>
       </div>`;
 
     sideDynamic.querySelector('.cal-mini-prev').onclick = () => {
@@ -1010,28 +1003,6 @@
       const tk = (state.tasks || []).find(t => String(t.id) === row.dataset.tid);
       if (tk) openTaskModal(ctx, tk);
     });
-
-    sideDynamic.querySelector('.cal-caldav-btn').onclick = () => openCalDavModal(ctx);
-    sideDynamic.querySelector('.cal-ai-nl-btn').onclick = () => openAiNaturalLanguageEvent(ctx);
-    sideDynamic.querySelector('.cal-ai-brief-btn').onclick = () => openAiBriefing(ctx);
-
-    const impInp = sideDynamic.querySelector('.ml-ev-imp-inp');
-    sideDynamic.querySelector('.ml-ev-imp-btn').onclick = () => impInp.click();
-    impInp.onchange = async (e) => {
-      const f = e.target.files[0]; if (!f) return;
-      const parsed = parseIcsRich(await f.text());
-      let okCount = 0;
-      for (const ev of parsed) {
-        const r = await ctx.mailApi('event_save', { payload: JSON.stringify(ev) });
-        if (r.ok) okCount++;
-      }
-      impInp.value = '';
-      await ctx.reloadEvents();
-      showToast(mT(`Imported ${okCount} event(s)!`, `${okCount} événement(s) importé(s) !`), 'ok');
-    };
-    sideDynamic.querySelector('.ml-ev-exp-btn').onclick = () => {
-      U().downloadBlob(exportEventsIcsRich(state.events || []), 'isrbox-calendar.ics', 'text/calendar;charset=utf-8');
-    };
   }
 
   /* ==================== EVENT RIGHT-CLICK CONTEXT MENU ==================== */
@@ -1343,6 +1314,8 @@
             <button type="button" class="cmd-btn ${state.calView === 'month' ? 'primary' : ''} cal-vm" data-v="month">${mT('Month', 'Mois')}</button>
             <button type="button" class="cmd-btn ${state.calView === 'year' ? 'primary' : ''} cal-vm" data-v="year">${mT('Year', 'Année')}</button>
             <button type="button" class="cmd-btn ${state.calView === 'agenda' ? 'primary' : ''} cal-vm" data-v="agenda">${mT('Agenda', 'Agenda')}</button>
+            <button type="button" class="cmd-btn cal-ai-nl" title="${mT('Create event with AI (natural language)', 'Créer un événement en langage naturel (IA)')}">✨</button>
+            <button type="button" class="cmd-btn cal-ai-brief" title="${mT('AI Briefing & conflict check', 'Briefing IA & conflits d\'horaires')}">🧠</button>
             <button type="button" class="cmd-btn cal-print" title="${mT('Print', 'Imprimer')}">🖨️</button>
             <button type="button" class="cmd-btn primary cal-new">➕ ${mT('Event', 'Événement')}</button>
           </div>
@@ -1350,9 +1323,10 @@
         ${bodyHtml}
       </div>`;
 
-    // Scroll timeline to 07:30 by default
+    // Scroll timeline to configured work start hour (default 07:30)
     const tScroll = secCalendar.querySelector('.cal-time-scroll');
-    if (tScroll) tScroll.scrollTop = 7.5 * 44;
+    const scrollHr = Math.max(0, Math.min(20, (prefs && prefs.calWorkStartHour !== undefined) ? (Number(prefs.calWorkStartHour) - 0.5) : 7.5));
+    if (tScroll) tScroll.scrollTop = scrollHr * 44;
 
     // Navigation buttons
     const stepDate = (dir) => {
@@ -1379,6 +1353,8 @@
       state.calView = btn.dataset.v;
       renderWorkspace(ctx);
     });
+    secCalendar.querySelector('.cal-ai-nl').onclick = () => openAiNaturalLanguageEvent(ctx);
+    secCalendar.querySelector('.cal-ai-brief').onclick = () => openAiBriefing(ctx);
     secCalendar.querySelector('.cal-new').onclick = () => openEventModal(ctx, null, state.calSelectedDate);
     secCalendar.querySelector('.cal-print').onclick = () => {
       const aStart = new Date(state.calYear, state.calMonth, 1);
