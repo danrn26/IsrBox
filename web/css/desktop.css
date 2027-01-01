@@ -621,9 +621,44 @@ body.login-page {
 .grid-card:hover { background:var(--win-hover); transform:translateY(-1px); }
 .grid-card.selected { background:var(--win-sel); border-color:var(--win-accent); }
 .grid-card.cut-ghost { opacity:0.48; }
-.grid-card .big-ico { font-size:2.3rem; margin-bottom:7px; display:flex; align-items:center; justify-content:center; height:48px; }
+.grid-card .big-ico { font-size:2.3rem; margin-bottom:7px; display:flex; align-items:center; justify-content:center; height:60px; }
 .grid-card .big-ico .isr-ficon { width:46px; height:46px; filter:drop-shadow(0 4px 8px rgba(0,0,0,0.22)); }
 .grid-card .grid-lbl { font-size:.8rem; word-break:break-word; line-height:1.25; }
+
+/* Real image thumbnails inside file icons (Explorer grid, list & Desktop shortcuts) */
+.isr-thumb-wrap {
+  position:relative; display:inline-flex; align-items:center; justify-content:center;
+  overflow:hidden; flex-shrink:0;
+}
+.isr-thumb-fallback { display:inline-flex; align-items:center; justify-content:center; }
+.isr-thumb-img {
+  position:absolute; inset:0; width:100%; height:100%; object-fit:cover;
+  opacity:0; transition:opacity .16s ease, transform .18s ease;
+  pointer-events:none; user-select:none;
+}
+.isr-thumb-img.loaded { opacity:1; }
+.isr-thumb-grid {
+  width:78px; height:58px; border-radius:8px;
+  background:rgba(127,127,127,0.12);
+  border:1px solid rgba(255,255,255,0.14);
+  box-shadow:0 4px 12px rgba(0,0,0,0.28);
+}
+[data-theme="light"] .isr-thumb-grid {
+  border-color:rgba(0,0,0,0.12);
+  box-shadow:0 3px 10px rgba(0,0,0,0.12);
+}
+.grid-card:hover .isr-thumb-grid .isr-thumb-img.loaded { transform:scale(1.04); }
+.isr-thumb-list {
+  width:24px; height:24px; border-radius:5px;
+  background:rgba(127,127,127,0.12);
+  border:1px solid rgba(255,255,255,0.12);
+}
+.isr-thumb-desktop {
+  width:50px; height:44px; border-radius:8px;
+  background:rgba(0,0,0,0.22);
+  border:1px solid rgba(255,255,255,0.22);
+  box-shadow:0 4px 10px rgba(0,0,0,0.38);
+}
 
 .win-statusbar {
   display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;

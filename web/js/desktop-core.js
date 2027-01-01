@@ -2167,7 +2167,7 @@ function renderDesktopShortcuts() {
     el.className = 'desktop-icon';
     el.dataset.deskId = 'sc:' + sc.share + '::' + sc.rel;
     el.title = `${sc.share} / ${sc.rel}`;
-    const ico = getFileIcon(sc.name, sc.is_dir);
+    const ico = getFileThumbHtml(sc.share, sc.rel, sc.name, sc.is_dir, 'desktop');
 
     el.innerHTML = `
       <button type="button" class="d-del-btn" title="${escHtml(t('del_shortcut'))}">×</button>
@@ -3632,9 +3632,22 @@ function isTxtFile(name) {
   return /\.txt$/i.test(String(name || ''));
 }
 const IMG_EXTS = new Set(['jpg','jpeg','png','gif','webp','bmp']);
+const THUMB_IMG_EXTS = new Set(['jpg','jpeg','png','gif','webp','bmp','svg','avif','heic','heif','tif','tiff']);
 function isImageFile(name) {
   const ext = (String(name || '').split('.').pop() || '').toLowerCase();
   return IMG_EXTS.has(ext);
+}
+function isThumbImageFile(name) {
+  const ext = (String(name || '').split('.').pop() || '').toLowerCase();
+  return THUMB_IMG_EXTS.has(ext);
+}
+function getFileThumbHtml(share, rel, name, isDir, variant = 'grid', mtimeTs = 0) {
+  const fallback = getFileIcon(name, isDir);
+  if (isDir || !rel || !isThumbImageFile(name)) return fallback;
+  const dim = variant === 'list' ? 120 : (variant === 'desktop' ? 180 : 220);
+  const bust = mtimeTs ? `&t=${encodeURIComponent(String(mtimeTs))}` : '';
+  const url = `/api/photos.php?thumb=1&share=${encodeURIComponent(share || 'home')}&rel=${encodeURIComponent(rel)}&dim=${dim}${bust}`;
+  return `<span class="isr-thumb-wrap isr-thumb-${variant}"><span class="isr-thumb-fallback">${fallback}</span><img class="isr-thumb-img" loading="lazy" decoding="async" draggable="false" src="${escHtml(url)}" alt="" onload="this.classList.add('loaded');var f=this.previousElementSibling;if(f)f.style.display='none';" onerror="this.remove();"></span>`;
 }
 function isPreviewable(name) {
   const ext = (String(name || '').split('.').pop() || '').toLowerCase();
@@ -4462,7 +4475,7 @@ function renderExplorerWindow(meta, fdata) {
   const frag = document.createDocumentFragment();
   entries.forEach((ent, idx) => {
     if (!showHidden && String(ent.name || '').startsWith('.')) return;
-    const ico = getFileIcon(ent.name, ent.is_dir);
+    const ico = getFileThumbHtml(curShare, ent.rel, ent.name, ent.is_dir, isGridView ? 'grid' : 'list', ent.mtime_ts || 0);
     const sizeLabel = ent.is_dir ? '—' : formatBytes(ent.size);
     const mtimeSrc = ent.mtime_ts || ent.mtime;
     const mtimeDisp = (typeof fmtUserSmartDate === 'function' && mtimeSrc) ? fmtUserSmartDate(mtimeSrc) : (ent.mtime || '');
