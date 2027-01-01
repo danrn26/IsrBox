@@ -178,28 +178,51 @@
   transition:transform .14s ease, box-shadow .14s ease;
 }
 .sol-card.face-up {
-  background:linear-gradient(165deg, #ffffff 0%, #f8fafc 78%, #eef2f6 100%);
-  border:1px solid rgba(15, 23, 42, 0.18);
-  box-shadow:0 4px 12px rgba(0, 0, 0, 0.30), inset 0 1px 0 #ffffff;
-  color:#0f172a; cursor:grab;
+  background:linear-gradient(162deg, #ffffff 0%, #fdfcf8 66%, #f1ede4 100%);
+  border:1px solid rgba(15, 23, 42, 0.20);
+  box-shadow:
+    0 5px 14px rgba(0, 0, 0, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 0 0 2px rgba(217, 179, 108, 0.14);
+  color:#111827; cursor:grab;
 }
-.sol-card.face-up.red { color:#dc2626; }
+.sol-card.face-up.red { color:#cf1b26; }
 .sol-card.face-up:hover {
-  box-shadow:0 8px 20px rgba(0, 0, 0, 0.38), 0 0 0 1.5px rgba(56, 189, 248, 0.45);
+  box-shadow:0 8px 20px rgba(0, 0, 0, 0.40), 0 0 0 1.5px rgba(56, 189, 248, 0.50);
 }
+
+/* Luxury Ornamental Filigree Card Back */
 .sol-card.face-down {
-  background:
-    repeating-linear-gradient(45deg, rgba(255,255,255,0.10) 0 4px, transparent 4px 10px),
-    repeating-linear-gradient(-45deg, rgba(255,255,255,0.10) 0 4px, transparent 4px 10px),
-    linear-gradient(145deg, var(--sol-back-a), var(--sol-back-b));
-  border:2px solid rgba(255, 255, 255, 0.88);
-  box-shadow:0 3px 9px rgba(0, 0, 0, 0.34), inset 0 0 0 3px rgba(255, 255, 255, 0.14);
+  background-color:var(--sol-back-b);
+  background-image:
+    radial-gradient(circle at 50% 50%, rgba(251, 191, 36, 0.24) 0%, transparent 46%),
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.11) 0 1.5px, transparent 1.5px 9px),
+    repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.11) 0 1.5px, transparent 1.5px 9px),
+    radial-gradient(circle at 50% 50%, var(--sol-back-a) 0%, var(--sol-back-b) 100%);
+  border:2.5px solid #f8fafc;
+  box-shadow:
+    0 4px 11px rgba(0, 0, 0, 0.38),
+    inset 0 0 0 3px rgba(255, 255, 255, 0.24),
+    inset 0 0 0 6px rgba(251, 191, 36, 0.26);
   cursor:default;
 }
-.sol-card.face-down::after {
-  content:'◆'; position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
-  font-size:1.45rem; color:rgba(255, 255, 255, 0.28); pointer-events:none;
+.sol-card.face-down::before {
+  content:''; position:absolute; inset:7px; border-radius:5px;
+  border:1px solid rgba(255, 255, 255, 0.42);
+  box-shadow:inset 0 0 0 1.5px rgba(251, 191, 36, 0.28);
+  pointer-events:none;
 }
+.sol-card.face-down::after {
+  content:'✦'; position:absolute; left:50%; top:50%; transform:translate(-50%, -50%);
+  width:34%; aspect-ratio:1/1; border-radius:50%;
+  display:flex; align-items:center; justify-content:center;
+  font-size:clamp(.95rem, 1.7vw, 1.35rem); color:rgba(254, 243, 199, 0.88);
+  background:radial-gradient(circle, rgba(255, 255, 255, 0.20) 0%, rgba(15, 23, 42, 0.28) 100%);
+  border:1.5px solid rgba(253, 224, 71, 0.55);
+  box-shadow:0 0 10px rgba(0, 0, 0, 0.25), inset 0 0 6px rgba(255, 255, 255, 0.22);
+  pointer-events:none;
+}
+
 .sol-card.sol-selected {
   box-shadow:0 0 0 3px #38bdf8, 0 10px 24px rgba(56, 189, 248, 0.60) !important;
   transform:translateY(-4px);
@@ -215,37 +238,76 @@
 
 /* Card Interior Layout */
 .sol-c-top {
-  position:absolute; top:5px; left:6px; right:6px;
+  position:absolute; top:4px; left:6px; right:6px;
   display:flex; align-items:center; justify-content:space-between; line-height:1;
   pointer-events:none;
 }
-.sol-c-rank { font-size:clamp(.82rem, 1.25vw, 1.05rem); font-weight:800; letter-spacing:-.03em; }
-.sol-c-suit-sm { font-size:clamp(.80rem, 1.2vw, 1.02rem); }
+.sol-c-rank {
+  font-family:'Georgia', 'Times New Roman', serif;
+  font-size:clamp(.84rem, 1.3vw, 1.06rem); font-weight:800; letter-spacing:-.04em;
+}
+.sol-c-suit-sm { display:inline-flex; align-items:center; justify-content:center; }
+.sol-svg-sm { width:clamp(11px, 1.25vw, 15px); height:clamp(11px, 1.25vw, 15px); display:block; }
 
 .sol-c-center {
-  position:absolute; inset:22px 6px 20px; display:flex; flex-direction:column;
+  position:absolute; inset:22px 8px 22px; display:flex; flex-direction:column;
   align-items:center; justify-content:center; pointer-events:none;
 }
-.sol-c-suit-lg { font-size:clamp(1.75rem, 3.1vw, 2.55rem); line-height:1; opacity:0.92; }
 .sol-c-pips {
   position:relative; width:100%; height:100%;
 }
 .sol-pip {
   position:absolute; transform:translate(-50%, -50%);
-  font-size:clamp(.78rem, 1.35vw, 1.12rem); line-height:1;
+  display:inline-flex; align-items:center; justify-content:center;
+  filter:drop-shadow(0 1px 0.8px rgba(0, 0, 0, 0.14));
 }
 .sol-pip.flip { transform:translate(-50%, -50%) rotate(180deg); }
-.sol-c-court {
-  width:72%; height:76%; border-radius:7px; border:1.5px solid currentColor;
-  display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px;
-  background:radial-gradient(circle, rgba(251, 191, 36, 0.14) 0%, transparent 72%);
-  font-size:clamp(.9rem, 1.4vw, 1.2rem); font-weight:800;
+.sol-svg-pip { width:clamp(12px, 1.7vw, 18px); height:clamp(12px, 1.7vw, 18px); display:block; }
+
+/* Ornate Ace Centerpiece */
+.sol-c-ace {
+  position:relative; width:76%; aspect-ratio:1/1;
+  display:flex; align-items:center; justify-content:center;
 }
-.sol-c-court .sol-crown { font-size:clamp(.9rem, 1.4vw, 1.15rem); line-height:1; }
+.sol-ace-ring {
+  position:absolute; inset:2px; border-radius:50%;
+  border:1.5px dashed rgba(217, 119, 6, 0.42);
+  background:radial-gradient(circle, rgba(251, 191, 36, 0.14) 0%, transparent 70%);
+}
+.sol-c-ace.is-spade .sol-ace-ring {
+  border-style:double; border-width:3px; border-color:rgba(217, 119, 6, 0.58);
+}
+.sol-svg-ace {
+  position:relative; width:64%; height:64%; display:block;
+  filter:drop-shadow(0 3px 4px rgba(0, 0, 0, 0.18));
+}
+
+/* Illustrated Royal Court Cards (J, Q, K) */
+.sol-c-court {
+  position:relative; width:88%; height:92%; border-radius:6px;
+  border:1.5px solid rgba(217, 119, 6, 0.65);
+  box-shadow:inset 0 0 0 2px rgba(255, 255, 255, 0.7), inset 0 0 12px rgba(217, 119, 6, 0.15);
+  display:flex; flex-direction:column; align-items:center; justify-content:center;
+  background:linear-gradient(155deg, rgba(254, 249, 195, 0.42) 0%, rgba(255, 255, 255, 0.92) 48%, rgba(254, 243, 199, 0.45) 100%);
+  overflow:hidden;
+}
+.sol-c-court.red { border-color:rgba(185, 28, 28, 0.45); }
+.sol-c-court.black { border-color:rgba(30, 41, 59, 0.45); }
+.sol-court-svg { width:82%; height:72%; display:block; filter:drop-shadow(0 2px 3px rgba(0, 0, 0, 0.14)); }
+.sol-court-lbl {
+  font-family:'Georgia', serif; font-size:clamp(.72rem, 1.05vw, .88rem);
+  font-weight:900; line-height:1; opacity:.85; margin-top:-2px;
+}
+.sol-court-corner {
+  position:absolute; opacity:.72;
+}
+.sol-court-corner.tl { top:3px; left:3px; }
+.sol-court-corner.br { bottom:3px; right:3px; transform:rotate(180deg); }
+.sol-court-corner .sol-svg-sm { width:10px; height:10px; }
 
 .sol-c-bot {
-  position:absolute; bottom:5px; right:6px; display:flex; align-items:center; gap:2px;
-  transform:rotate(180deg); line-height:1; pointer-events:none; opacity:0.85;
+  position:absolute; bottom:4px; right:6px; display:flex; align-items:center; gap:3px;
+  transform:rotate(180deg); line-height:1; pointer-events:none; opacity:0.88;
 }
 
 /* Floating Drag Layer */

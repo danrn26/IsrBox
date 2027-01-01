@@ -2416,22 +2416,26 @@
       modal.id = 'ml-cfg-modal';
       modal.className = 'win-modal-bg open';
       modal.innerHTML = `
-        <div class="win-modal" style="max-width:850px;width:95vw;max-height:89vh;display:flex;flex-direction:column;gap:10px">
-          <div style="display:flex;align-items:center;justify-content:space-between">
+        <div class="win-modal ml-cfg-dialog">
+          <div class="ml-cfg-head">
             <h3 style="margin:0">⚙️ ${mT('Configuration — Mail, Contacts & Calendar', 'Configuration — Messagerie, Contacts & Calendrier')}</h3>
-            <button type="button" class="btn-win sec" id="cfg-x">✖</button>
+            <button type="button" class="btn-win sec" id="cfg-x" aria-label="Fermer">✖</button>
           </div>
-          <div style="display:flex;gap:5px;flex-wrap:wrap;border-bottom:1px solid var(--win-border);padding-bottom:8px">
-            <button type="button" class="cmd-btn cfg-tab" data-ct="accounts">📬 ${mT('Accounts', 'Comptes')}</button>
-            <button type="button" class="cmd-btn cfg-tab" data-ct="rules">⚡ ${mT('Rules', 'Règles')}</button>
-            <button type="button" class="cmd-btn cfg-tab" data-ct="templates">📋 ${mT('Templates', 'Modèles')}</button>
-            <button type="button" class="cmd-btn cfg-tab" data-ct="tags">🏷️ ${mT('Tags', 'Étiquettes')}</button>
-            <button type="button" class="cmd-btn cfg-tab" data-ct="general">📧 ${mT('Mail', 'Messagerie')}</button>
-            <button type="button" class="cmd-btn cfg-tab" data-ct="contacts_cfg">📇 ${mT('Contacts', 'Contacts')}</button>
-            <button type="button" class="cmd-btn cfg-tab" data-ct="calendar_cfg">📅 ${mT('Calendar', 'Calendrier')}</button>
-            <button type="button" class="cmd-btn cfg-tab" data-ct="shortcuts">⌨️ ${mT('Shortcuts', 'Raccourcis')}</button>
+          <div class="ml-cfg-layout">
+            <aside class="ml-cfg-side">
+              <div class="ml-cfg-group-lbl">${mT('Mail Management', 'Messagerie')}</div>
+              <button type="button" class="ml-cfg-nav cfg-tab" data-ct="accounts"><span class="ml-cfg-ico">📬</span><span>${mT('Accounts', 'Comptes')}</span></button>
+              <button type="button" class="ml-cfg-nav cfg-tab" data-ct="rules"><span class="ml-cfg-ico">⚡</span><span>${mT('Rules', 'Règles')}</span></button>
+              <button type="button" class="ml-cfg-nav cfg-tab" data-ct="templates"><span class="ml-cfg-ico">📋</span><span>${mT('Templates', 'Modèles')}</span></button>
+              <button type="button" class="ml-cfg-nav cfg-tab" data-ct="tags"><span class="ml-cfg-ico">🏷️</span><span>${mT('Tags', 'Étiquettes')}</span></button>
+              <div class="ml-cfg-group-lbl" style="margin-top:10px">${mT('Preferences & Sync', 'Préférences & Synchro')}</div>
+              <button type="button" class="ml-cfg-nav cfg-tab" data-ct="general"><span class="ml-cfg-ico">📧</span><span>${mT('Mail Options', 'Messagerie')}</span></button>
+              <button type="button" class="ml-cfg-nav cfg-tab" data-ct="contacts_cfg"><span class="ml-cfg-ico">📇</span><span>${mT('Contacts', 'Contacts')}</span></button>
+              <button type="button" class="ml-cfg-nav cfg-tab" data-ct="calendar_cfg"><span class="ml-cfg-ico">📅</span><span>${mT('Calendar', 'Calendrier')}</span></button>
+              <button type="button" class="ml-cfg-nav cfg-tab" data-ct="shortcuts"><span class="ml-cfg-ico">⌨️</span><span>${mT('Shortcuts', 'Raccourcis')}</span></button>
+            </aside>
+            <div id="cfg-body" class="ml-cfg-body"></div>
           </div>
-          <div id="cfg-body" style="flex:1;overflow-y:auto;padding-right:2px"></div>
         </div>`;
       modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
       modal.querySelector('#cfg-x').onclick = () => modal.remove();
@@ -2440,7 +2444,12 @@
       const cfgBody = modal.querySelector('#cfg-body');
 
       function renderConfigTab() {
-        modal.querySelectorAll('.cfg-tab').forEach(btn => btn.classList.toggle('primary', btn.dataset.ct === activeTab));
+        modal.querySelectorAll('.cfg-tab').forEach(btn => {
+          const isAct = btn.dataset.ct === activeTab;
+          btn.classList.toggle('active', isAct);
+          btn.classList.toggle('primary', isAct);
+        });
+        cfgBody.scrollTop = 0;
 
         if (activeTab === 'accounts') {
           const a = curEdit || { label: '', color: '#38bdf8', display_name: '', email_address: '', aliases: '', imap_host: '', imap_port: 993, imap_security: 'ssl', smtp_host: '', smtp_port: 465, smtp_security: 'ssl', login_user: '', signature: '', signature_html: '', alias_signatures: '', allow_self_signed: 0 };

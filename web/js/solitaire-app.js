@@ -281,32 +281,98 @@
   // Classic playing-card pip coordinates [x%, y%, flipped] for ranks 2..10
   const PIP_LAYOUTS = {
     2:  [[50,18,0],[50,82,1]],
-    3:  [[50,18,0],[50,50,0],[50,82,1]],
-    4:  [[28,18,0],[72,18,0],[28,82,1],[72,82,1]],
-    5:  [[28,18,0],[72,18,0],[50,50,0],[28,82,1],[72,82,1]],
-    6:  [[28,18,0],[72,18,0],[28,50,0],[72,50,0],[28,82,1],[72,82,1]],
-    7:  [[28,18,0],[72,18,0],[50,34,0],[28,50,0],[72,50,0],[28,82,1],[72,82,1]],
-    8:  [[28,18,0],[72,18,0],[50,34,0],[28,50,0],[72,50,0],[50,66,1],[28,82,1],[72,82,1]],
-    9:  [[28,15,0],[72,15,0],[28,38,0],[72,38,0],[50,50,0],[28,62,1],[72,62,1],[28,85,1],[72,85,1]],
-    10: [[28,15,0],[72,15,0],[50,27,0],[28,38,0],[72,38,0],[28,62,1],[72,62,1],[50,73,1],[28,85,1],[72,85,1]],
+    3:  [[50,17,0],[50,50,0],[50,83,1]],
+    4:  [[29,18,0],[71,18,0],[29,82,1],[71,82,1]],
+    5:  [[29,18,0],[71,18,0],[50,50,0],[29,82,1],[71,82,1]],
+    6:  [[29,17,0],[71,17,0],[29,50,0],[71,50,0],[29,83,1],[71,83,1]],
+    7:  [[29,17,0],[71,17,0],[50,33,0],[29,50,0],[71,50,0],[29,83,1],[71,83,1]],
+    8:  [[29,17,0],[71,17,0],[50,33,0],[29,50,0],[71,50,0],[50,67,1],[29,83,1],[71,83,1]],
+    9:  [[29,14,0],[71,14,0],[29,38,0],[71,38,0],[50,50,0],[29,62,1],[71,62,1],[29,86,1],[71,86,1]],
+    10: [[29,14,0],[71,14,0],[50,26,0],[29,38,0],[71,38,0],[29,62,1],[71,62,1],[50,74,1],[29,86,1],[71,86,1]],
   };
+
+  // Sculpted vector SVG suit symbols (crisp on every OS/DPI)
+  function suitSvg(suitKey, cls = 'sol-svg-pip') {
+    if (suitKey === 'H') {
+      return `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21.4C11.4 20.9 2.5 14.3 2.5 8.1C2.5 4.8 5 2.5 8 2.5C9.9 2.5 11.4 3.6 12 5C12.6 3.6 14.1 2.5 16 2.5C19 2.5 21.5 4.8 21.5 8.1C21.5 14.3 12.6 20.9 12 21.4Z" fill="currentColor"/><path d="M7.6 5.2C6 5.2 4.8 6.4 4.8 8C4.8 8.7 5.2 9.4 5.6 9.9C5.5 8.2 6.6 6.4 8.5 5.8C8.2 5.4 7.9 5.2 7.6 5.2Z" fill="rgba(255,255,255,0.28)"/></svg>`;
+    }
+    if (suitKey === 'D') {
+      return `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1.6C14.3 6.2 17.8 9.7 21.6 12C17.8 14.3 14.3 17.8 12 22.4C9.7 17.8 6.2 14.3 2.4 12C6.2 9.7 9.7 6.2 12 1.6Z" fill="currentColor"/><path d="M12 4.3L7.2 11.4L12 10.6Z" fill="rgba(255,255,255,0.25)"/></svg>`;
+    }
+    if (suitKey === 'S') {
+      return `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1.8C12 1.8 3.2 8.7 3.2 13.7C3.2 16.7 5.4 18.6 8 18.6C9.5 18.6 10.6 17.9 11.2 16.9C11 19.1 10.1 20.9 8.5 22H15.5C13.9 20.9 13 19.1 12.8 16.9C13.4 17.9 14.5 18.6 16 18.6C18.6 18.6 20.8 16.7 20.8 13.7C20.8 8.7 12 1.8 12 1.8Z" fill="currentColor"/><path d="M11.2 5.4C9 7.8 6.2 10.9 6.2 13.5C6.2 14.8 7 15.6 8 15.7C7.5 13.4 9.1 9.8 11.2 5.4Z" fill="rgba(255,255,255,0.18)"/></svg>`;
+    }
+    return `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.4C9.5 2.4 7.6 4.3 7.6 6.7C7.6 8 8.2 9.1 9.1 9.9C8.5 9.6 7.8 9.4 7.1 9.4C4.7 9.4 2.8 11.3 2.8 13.7C2.8 16.1 4.7 18 7.1 18C8.8 18 10.3 17 11 15.6C10.9 18.3 10 20.6 8.4 22H15.6C14 20.6 13.1 18.3 13 15.6C13.7 17 15.2 18 16.9 18C19.3 18 21.2 16.1 21.2 13.7C21.2 11.3 19.3 9.4 16.9 9.4C16.2 9.4 15.5 9.6 14.9 9.9C15.8 9.1 16.4 8 16.4 6.7C16.4 4.3 14.5 2.4 12 2.4Z" fill="currentColor"/><circle cx="10.4" cy="5.8" r="1.2" fill="rgba(255,255,255,0.18)"/></svg>`;
+  }
+
+  function courtArtSvg(rank, suitKey, isRed) {
+    const accent = isRed ? '#b91c1c' : '#1e293b';
+    const gold = '#d97706';
+    const goldLt = '#fbbf24';
+    if (rank === 13) {
+      // Royal King Crown + Scepter emblem
+      return `<svg class="sol-court-svg" viewBox="0 0 64 76" aria-hidden="true">
+        <defs><linearGradient id="kg${suitKey}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${goldLt}"/><stop offset="100%" stop-color="${gold}"/></linearGradient></defs>
+        <path d="M12 44 L16 24 L26 33 L32 17 L38 33 L48 24 L52 44 Z" fill="url(#kg${suitKey})" stroke="${accent}" stroke-width="1.6" stroke-linejoin="round"/>
+        <rect x="12" y="44" width="40" height="7" rx="2.5" fill="${accent}"/>
+        <circle cx="16" cy="21" r="2.6" fill="${goldLt}" stroke="${accent}" stroke-width="1.2"/>
+        <circle cx="32" cy="14" r="3" fill="${goldLt}" stroke="${accent}" stroke-width="1.2"/>
+        <circle cx="48" cy="21" r="2.6" fill="${goldLt}" stroke="${accent}" stroke-width="1.2"/>
+        <circle cx="24" cy="47.5" r="1.6" fill="${goldLt}"/><circle cx="32" cy="47.5" r="2" fill="#fff"/><circle cx="40" cy="47.5" r="1.6" fill="${goldLt}"/>
+        <path d="M32 6 V11 M29.5 8.5 H34.5" stroke="${gold}" stroke-width="2" stroke-linecap="round"/>
+        <path d="M18 59 H46 M24 64 H40" stroke="${gold}" stroke-width="1.5" stroke-linecap="round" opacity=".75"/>
+      </svg>`;
+    }
+    if (rank === 12) {
+      // Royal Queen Coronet + Fleur-de-lis
+      return `<svg class="sol-court-svg" viewBox="0 0 64 76" aria-hidden="true">
+        <defs><linearGradient id="qg${suitKey}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${goldLt}"/><stop offset="100%" stop-color="${gold}"/></linearGradient></defs>
+        <path d="M14 45 C14 35 20 27 24 34 C26 24 32 16 32 16 C32 16 38 24 40 34 C44 27 50 35 50 45 Z" fill="url(#qg${suitKey})" stroke="${accent}" stroke-width="1.6" stroke-linejoin="round"/>
+        <path d="M14 45 Q32 51 50 45 L48 51 Q32 56 16 51 Z" fill="${accent}"/>
+        <circle cx="32" cy="36" r="3.4" fill="#fff" stroke="${accent}" stroke-width="1.2"/>
+        <circle cx="22" cy="40" r="2" fill="${goldLt}"/><circle cx="42" cy="40" r="2" fill="${goldLt}"/>
+        <path d="M20 60 Q32 67 44 60" fill="none" stroke="${gold}" stroke-width="1.8" stroke-linecap="round"/>
+      </svg>`;
+    }
+    // Royal Jack Shield + Crossed Blades
+    return `<svg class="sol-court-svg" viewBox="0 0 64 76" aria-hidden="true">
+      <defs><linearGradient id="jg${suitKey}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${goldLt}"/><stop offset="100%" stop-color="${gold}"/></linearGradient></defs>
+      <path d="M16 18 L48 56 M48 18 L16 56" stroke="${gold}" stroke-width="2.4" stroke-linecap="round" opacity=".85"/>
+      <path d="M32 17 L46 23 V39 C46 50 38.5 57 32 61 C25.5 57 18 50 18 39 V23 Z" fill="url(#jg${suitKey})" stroke="${accent}" stroke-width="1.8" stroke-linejoin="round"/>
+      <path d="M32 23 L41 27 V38 C41 46 36 51.5 32 54.5 C28 51.5 23 46 23 38 V27 Z" fill="${accent}" opacity=".92"/>
+      <path d="M32 28 L35 35 L42 35 L36.5 39.5 L38.5 46 L32 42 L25.5 46 L27.5 39.5 L22 35 L29 35 Z" fill="${goldLt}"/>
+    </svg>`;
+  }
 
   function renderCardInner(card) {
     const s = SUIT_MAP[card.suit];
     const rLbl = RANKS[card.rank];
+    const isRed = s.color === 'red';
+    const smSvg = suitSvg(card.suit, 'sol-svg-sm');
     let centerHtml = '';
     if (card.rank >= 11) {
-      centerHtml = `<div class="sol-c-court"><span class="sol-crown">${COURT_GLYPH[card.rank]}</span><span>${rLbl}${s.sym}</span></div>`;
+      centerHtml = `
+        <div class="sol-c-court ${isRed ? 'red' : 'black'}">
+          <span class="sol-court-corner tl">${smSvg}</span>
+          ${courtArtSvg(card.rank, card.suit, isRed)}
+          <span class="sol-court-lbl">${rLbl}</span>
+          <span class="sol-court-corner br">${smSvg}</span>
+        </div>`;
     } else if (card.rank === 1) {
-      centerHtml = `<span class="sol-c-suit-lg">${s.sym}</span>`;
+      centerHtml = `
+        <div class="sol-c-ace ${card.suit === 'S' ? 'is-spade' : ''}">
+          <div class="sol-ace-ring"></div>
+          ${suitSvg(card.suit, 'sol-svg-ace')}
+        </div>`;
     } else {
       const pts = PIP_LAYOUTS[card.rank] || [];
-      centerHtml = `<div class="sol-c-pips">${pts.map(([x, y, fl]) => `<span class="sol-pip${fl ? ' flip' : ''}" style="left:${x}%;top:${y}%">${s.sym}</span>`).join('')}</div>`;
+      const pipSvg = suitSvg(card.suit, 'sol-svg-pip');
+      centerHtml = `<div class="sol-c-pips">${pts.map(([x, y, fl]) => `<span class="sol-pip${fl ? ' flip' : ''}" style="left:${x}%;top:${y}%">${pipSvg}</span>`).join('')}</div>`;
     }
     return `
-      <div class="sol-c-top"><span class="sol-c-rank">${rLbl}</span><span class="sol-c-suit-sm">${s.sym}</span></div>
+      <div class="sol-c-top"><span class="sol-c-rank">${rLbl}</span><span class="sol-c-suit-sm">${smSvg}</span></div>
       <div class="sol-c-center">${centerHtml}</div>
-      <div class="sol-c-bot"><span class="sol-c-rank">${rLbl}</span><span class="sol-c-suit-sm">${s.sym}</span></div>
+      <div class="sol-c-bot"><span class="sol-c-rank">${rLbl}</span><span class="sol-c-suit-sm">${smSvg}</span></div>
     `;
   }
 

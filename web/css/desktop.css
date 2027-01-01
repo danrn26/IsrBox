@@ -4982,6 +4982,61 @@ body.isr-icon-lg .desktop-icon .d-lbl { font-size:.82rem; }
   .start-apps-grid { grid-template-columns:repeat(4, minmax(0, 1fr)); }
 }
 
+/* Fixed-Size 2-Pane Sidebar Modal for Mail / Contacts / Calendar Configuration */
+.ml-cfg-dialog {
+  width:min(960px, 95vw) !important;
+  max-width:960px !important;
+  height:min(680px, 86vh) !important;
+  max-height:86vh !important;
+  padding:0 !important;
+  display:flex !important;
+  flex-direction:column !important;
+  overflow:hidden !important;
+}
+.ml-cfg-head {
+  display:flex; align-items:center; justify-content:space-between; gap:10px;
+  padding:13px 18px; border-bottom:1px solid var(--win-border); flex-shrink:0;
+  background:var(--win-layer);
+}
+.ml-cfg-head h3 { font-size:.98rem; color:var(--win-text); }
+.ml-cfg-layout {
+  flex:1; min-height:0; display:flex; overflow:hidden;
+}
+.ml-cfg-side {
+  width:212px; flex-shrink:0; border-right:1px solid var(--win-border);
+  background:var(--win-layer); padding:10px 8px;
+  display:flex; flex-direction:column; gap:3px; overflow-y:auto;
+}
+.ml-cfg-group-lbl {
+  font-size:.67rem; font-weight:700; text-transform:uppercase; letter-spacing:.06em;
+  color:var(--win-muted); padding:4px 10px 3px;
+}
+.ml-cfg-nav {
+  display:flex; align-items:center; gap:9px; width:100%;
+  padding:8px 11px; border-radius:9px; border:1px solid transparent;
+  background:transparent; color:var(--win-text); font-size:.82rem; font-weight:600;
+  cursor:pointer; text-align:left;
+  transition:background .14s, border-color .14s, color .14s;
+}
+.ml-cfg-nav:hover { background:var(--win-hover); }
+.ml-cfg-nav.active, .ml-cfg-nav.primary {
+  background:var(--win-sel); color:var(--win-accent);
+  border-color:rgba(56, 189, 248, 0.35);
+}
+.ml-cfg-ico { width:18px; text-align:center; flex-shrink:0; font-size:.95rem; }
+.ml-cfg-body {
+  flex:1; min-width:0; overflow-y:auto; padding:16px 20px;
+}
+@media (max-width: 700px) {
+  .ml-cfg-layout { flex-direction:column; }
+  .ml-cfg-side {
+    width:100%; flex-direction:row; align-items:center; overflow-x:auto; overflow-y:hidden;
+    border-right:none; border-bottom:1px solid var(--win-border); padding:8px;
+  }
+  .ml-cfg-group-lbl { display:none; }
+  .ml-cfg-nav { width:auto; white-space:nowrap; padding:6px 10px; }
+}
+
 
 
 
