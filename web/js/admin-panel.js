@@ -6232,8 +6232,14 @@ function renderAdminChatTab(d, meta) {
             <input type="text" name="display_name" value="${escHtml(cfg.display_name || d.hostname || 'IsrBox')}" required>
           </label>
           <label class="bkp-field">
-            <span>${escHtml(fwTri('Public HTTPS URL (QuickConnect, Domain or LAN IP)', 'URL HTTPS publique (QuickConnect, Domaine ou IP LAN)', 'URL HTTPS pública'))}</span>
-            <input type="text" name="public_url" value="${escHtml(cfg.public_url || '')}" placeholder="https://monbox.isrbox.com">
+            <span>${escHtml(fwTri('Public HTTPS URL (QuickConnect, Domain or IP:port)', 'URL HTTPS publique (QuickConnect, Domaine ou IP:port)', 'URL HTTPS pública'))}</span>
+            <div style="display:flex;gap:6px;align-items:center">
+              <input type="text" id="adm-chat-pub-url" name="public_url" value="${escHtml(cfg.public_url || '')}" placeholder="https://monbox.isrbox.com ou https://IP:8088" style="flex:1">
+              <button type="button" class="btn-win sec" style="padding:5px 9px;font-size:.76rem;white-space:nowrap" onclick="admChatUseCurrentUrl()" title="${escHtml(window.location.origin)}">📍 ${escHtml(fwTri('Current URL', 'URL actuelle', 'URL actual'))}</button>
+            </div>
+            ${(window.location.origin && cfg.public_url && cfg.public_url.replace(/\/+$/, '') !== window.location.origin.replace(/\/+$/, ''))
+              ? `<small style="color:#f59e0b;margin-top:3px;display:block">⚠️ ${escHtml(fwTri('Browser is connected via', 'Navigateur connecté via', 'Navegador conectado vía'))} <code>${escHtml(window.location.origin)}</code> — ${escHtml(fwTri('click "Current URL" then Save if the port/domain differs.', 'cliquez sur « URL actuelle » puis Enregistrer si le port ou domaine diffère.', 'usa «URL actual» y guarda si el puerto/dominio difiere.'))}</small>`
+              : ''}
           </label>
           <label style="display:flex;align-items:center;gap:8px;font-size:.84rem;cursor:pointer">
             <input type="checkbox" name="federation_enabled" value="1" ${cfg.federation_enabled !== false ? 'checked' : ''}>
@@ -6265,16 +6271,18 @@ function renderAdminChatTab(d, meta) {
                 <input type="text" id="adm-chat-pair-val" readonly value="${escHtml(lastCode)}" style="flex:1;font-family:monospace;font-size:.76rem">
                 <button type="button" class="btn-win sec" onclick="admChatCopyCode()">📋 ${escHtml(fwTri('Copy', 'Copier', 'Copiar'))}</button>
               </div>
+              <small id="adm-chat-pair-url" style="color:var(--win-muted);display:block;margin-top:4px">${cfg.public_url ? `🌐 URL encodée : ${escHtml(cfg.public_url)}` : ''}</small>
               <small style="color:var(--win-muted)">${escHtml(fwTri('Paste this code in Admin → Chat & Federation on the other IsrBox.', 'Collez ce code dans Admin → Chat & Fédération sur l’autre serveur IsrBox.', 'Pega este código en el otro servidor IsrBox.'))}</small>
             </div>
           </div>
 
-          <form onsubmit="admChatAcceptPair(event, this)" style="padding:10px;border-radius:8px;border:1px solid var(--win-border);background:var(--win-layer)">
-            <div style="font-weight:700;font-size:.84rem;margin-bottom:6px">2. ${escHtml(fwTri('Join / Pair with an existing code', 'Rejoindre un serveur avec son code', 'Emparejar con un código'))}</div>
+          <form onsubmit="admChatAcceptPair(event, this)" style="padding:10px;border-radius:8px;border:1px solid var(--win-border);background:var(--win-layer);display:flex;flex-direction:column;gap:7px">
+            <div style="font-weight:700;font-size:.84rem">2. ${escHtml(fwTri('Join / Pair with an existing code', 'Rejoindre un serveur avec son code', 'Emparejar con un código'))}</div>
             <div style="display:flex;gap:6px">
               <input type="text" name="pairing_code" placeholder="ISRBOX-PEER-..." required style="flex:1;font-family:monospace;font-size:.8rem">
               <button type="submit" class="btn-win">🔗 ${escHtml(fwTri('Pair', 'Appairer', 'Emparejar'))}</button>
             </div>
+            <input type="text" name="override_url" placeholder="${escHtml(fwTri('Optional: override remote URL (e.g. https://box.domain.com or https://IP:8088)', 'Optionnel : forcer l’URL distante (ex. https://sr7.isrbox.com ou https://IP:8088)', 'Opcional: forzar URL remota'))}" style="font-size:.78rem">
           </form>
         </div>
       </div>
@@ -6314,6 +6322,14 @@ async function admChatSaveConfig(e, formEl) {
   });
 }
 
+function admChatUseCurrentUrl() {
+  const inp = document.getElementById('adm-chat-pub-url');
+  if (!inp) return;
+  inp.value = window.location.origin;
+  inp.focus();
+  showToast('📍 ' + window.location.origin + ' — ' + fwTri('click Save to apply', 'cliquez sur Enregistrer pour valider', 'pulsa Guardar para aplicar'), 'ok');
+}
+
 async function admChatGenPair(btn) {
   if (btn) btn.disabled = true;
   try {
@@ -6327,7 +6343,9 @@ async function admChatGenPair(btn) {
       window._admLastChatPairCode = j.pairing.code;
       const box = document.getElementById('adm-chat-pair-out');
       const inp = document.getElementById('adm-chat-pair-val');
+      const urlEl = document.getElementById('adm-chat-pair-url');
       if (inp) inp.value = j.pairing.code;
+      if (urlEl && j.pairing.public_url) urlEl.textContent = '🌐 URL encodée : ' + j.pairing.public_url;
       if (box) box.style.display = 'block';
       showToast('🔑 ' + (j.message || 'Code généré'), 'ok');
     } else {
@@ -6355,8 +6373,11 @@ async function admChatAcceptPair(e, formEl) {
   e.preventDefault();
   const fd = new FormData(formEl);
   const code = String(fd.get('pairing_code') || '').trim();
+  const ovUrl = String(fd.get('override_url') || '').trim();
   if (!code) return;
-  await submitAdminAction({ sub_action: 'chat_pair_accept', pairing_code: code });
+  const payload = { sub_action: 'chat_pair_accept', pairing_code: code };
+  if (ovUrl) payload.override_url = ovUrl;
+  await submitAdminAction(payload);
   formEl.reset();
 }
 
@@ -6389,6 +6410,7 @@ async function admChatFlushOutbox(btn) {
 }
 
 window.admChatSaveConfig = admChatSaveConfig;
+window.admChatUseCurrentUrl = admChatUseCurrentUrl;
 window.admChatGenPair = admChatGenPair;
 window.admChatCopyCode = admChatCopyCode;
 window.admChatAcceptPair = admChatAcceptPair;

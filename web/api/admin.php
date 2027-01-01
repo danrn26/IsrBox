@@ -1188,10 +1188,13 @@ if ($sub === 'add_user') {
     }
 } elseif ($sub === 'chat_pair_accept') {
     $code = trim((string)($_POST['pairing_code'] ?? ''));
+    $ovUrl = trim((string)($_POST['override_url'] ?? ''));
     if ($code === '') {
         $msg = 'Veuillez coller un code ISRBOX-PEER-...';
     } else {
-        [$rc, $out] = call_mgr(['--api-chat-admin-pair-accept', $code], 25);
+        $mgrArgs = ['--api-chat-admin-pair-accept', $code];
+        if ($ovUrl !== '') $mgrArgs[] = $ovUrl;
+        [$rc, $out] = call_mgr($mgrArgs, 25);
         $dec = json_decode($out, true);
         if ($rc === 0 && is_array($dec) && !empty($dec['ok'])) {
             $pName = (string)($dec['peer_name'] ?? 'Serveur distant');

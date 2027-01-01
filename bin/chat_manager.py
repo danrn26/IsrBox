@@ -226,8 +226,42 @@ def ensure_chat_tables(conn):
 
 # ==================== SERVER IDENTITY & CONFIG ====================
 
+def _detect_apache_web_endpoint():
+    """Read actual IsrBox Apache VirtualHost port, scheme (https/http) and ServerName."""
+    port = 8088
+    scheme = "https"
+    srv_name = ""
+    conf = "/etc/apache2/sites-available/samba-manager.conf"
+    try:
+        if os.path.isfile(conf):
+            txt = open(conf, "r", encoding="utf-8", errors="ignore").read()
+            m_port = re.search(r"<VirtualHost\s+\*:(\d+)>", txt)
+            if m_port:
+                p = int(m_port.group(1))
+                if 1 <= p <= 65535:
+                    port = p
+            if re.search(r"^\s*SSLEngine\s+off\b", txt, re.I | re.M):
+                scheme = "http"
+            elif not re.search(r"^\s*SSLEngine\s+on\b", txt, re.I | re.M):
+                scheme = "http" if port == 80 else "https"
+            m_sn = re.search(r"^\s*ServerName\s+(\S+)", txt, re.M)
+            if m_sn:
+                cand = m_sn.group(1).strip().lower()
+                if cand and cand not in ("localhost", "_default_") and "." in cand:
+                    srv_name = cand
+    except Exception:
+        pass
+    return scheme, port, srv_name
+
+
+def _format_endpoint_url(scheme, host, port):
+    default_p = 443 if scheme == "https" else 80
+    sfx = "" if int(port) == default_p else f":{int(port)}"
+    return f"{scheme}://{host}{sfx}"
+
+
 def _detect_default_public_url(conn):
-    """Best-effort auto-detection of this IsrBox server's HTTPS URL (QuickConnect > public_domain > LAN IP)."""
+    """Best-effort auto-detection of this IsrBox server's reachable URL (QuickConnect > domain > Apache ServerName > LAN IP)."""
     # 1) QuickConnect active client URL
     try:
         qc_file = "/var/lib/isrbox-quickconnect/client.json"
@@ -237,22 +271,24 @@ def _detect_default_public_url(conn):
                 return str(qc["public_url"]).rstrip("/")
     except Exception:
         pass
-    # 2) Configured public_domain / security_settings web_port
+    # 2) Configured domain + real Apache VirtualHost port/scheme
     try:
+        scheme, port, apache_sn = _detect_apache_web_endpoint()
         with conn.cursor() as cur:
-            cur.execute("SELECT k, v FROM settings WHERE k IN ('public_domain', 'security_settings')")
+            cur.execute("SELECT k, v FROM settings WHERE k IN ('public_domain', 'security_mode')")
             st = {r["k"]: r["v"] for r in cur.fetchall()}
-        port = 443
-        try:
-            sec = json.loads(st.get("security_settings") or "{}")
-            port = int(sec.get("web_port") or 443)
-        except Exception:
-            port = 443
         dom = str(st.get("public_domain") or "").strip()
+        if not dom:
+            try:
+                sm = json.loads(st.get("security_mode") or "{}")
+                dom = str(sm.get("domain") or "").strip()
+            except Exception:
+                dom = ""
+        if not dom and apache_sn and not apache_sn.endswith(".local"):
+            dom = apache_sn
         if dom:
-            sfx = "" if port == 443 else f":{port}"
-            return f"https://{dom}{sfx}"
-        # 3) LAN IP fallback
+            return _format_endpoint_url(scheme, dom, port)
+        # 3) LAN IP fallback with real Apache port
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             s.connect(("1.1.1.1", 80))
@@ -260,8 +296,7 @@ def _detect_default_public_url(conn):
         finally:
             s.close()
         if ip and not ip.startswith("127."):
-            sfx = "" if port == 443 else f":{port}"
-            return f"https://{ip}{sfx}"
+            return _format_endpoint_url(scheme, ip, port)
     except Exception:
         pass
     return ""
@@ -362,10 +397,14 @@ def _http_post_federation(peer_url, peer_server_id, shared_secret, local_server_
             "X-IsrBox-Signature": sig,
         },
     )
-    ctx = ssl.create_default_context()
-    if allow_self_signed:
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
+    ctx = None
+    if url.lower().startswith("https://"):
+        if allow_self_signed:
+            ctx = ssl._create_unverified_context()
+            if hasattr(ssl, "OP_LEGACY_SERVER_CONNECT"):
+                ctx.options |= ssl.OP_LEGACY_SERVER_CONNECT
+        else:
+            ctx = ssl.create_default_context()
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
             txt = resp.read().decode("utf-8", errors="replace")
@@ -380,7 +419,14 @@ def _http_post_federation(peer_url, peer_server_id, shared_secret, local_server_
         except Exception:
             return he.code, {"ok": False, "error": f"HTTP {he.code}: {body[:160]}"}
     except Exception as e:
-        return 0, {"ok": False, "error": str(e)}
+        msg = str(e)
+        if "RECORD_LAYER_FAILURE" in msg or "WRONG_VERSION_NUMBER" in msg or "TLSV1_ALERT" in msg:
+            msg = (
+                f"Erreur TLS ({msg}) — le port cible ne répond pas en HTTPS. "
+                f"Vérifiez l'URL publique du serveur distant (ajoutez le port ex. :8088 ou :8443 si IsrBox n'est pas sur 443, "
+                f"ou utilisez son nom de domaine HTTPS / http://)."
+            )
+        return 0, {"ok": False, "error": msg}
 
 
 # ==================== PAIRING & PEERS (ADMIN) ====================
@@ -411,7 +457,7 @@ def create_pairing_code(conn, admin_user):
     return {"ok": True, "code": code, "expires_at": exp, "public_url": cfg["public_url"]}
 
 
-def accept_pairing_code_outbound(conn, code_str):
+def accept_pairing_code_outbound(conn, code_str, override_url=""):
     """Server B pastes Server A's ISRBOX-PEER-... code and performs mutual signed handshake."""
     ensure_chat_tables(conn)
     cfg = get_server_config(conn)
@@ -427,7 +473,9 @@ def accept_pairing_code_outbound(conn, code_str):
     except Exception:
         raise RuntimeError("Code d'appairage corrompu ou illisible.")
 
-    a_url = str(bundle.get("url") or "").strip().rstrip("/")
+    a_url = str(override_url or "").strip().rstrip("/") or str(bundle.get("url") or "").strip().rstrip("/")
+    if a_url and not re.match(r"^https?://[a-zA-Z0-9._:\-\[\]]+(/[^\s]*)?\Z", a_url):
+        raise RuntimeError("URL du serveur distant invalide (doit commencer par https:// ou http://).")
     a_sid = str(bundle.get("sid") or "").strip()
     a_name = str(bundle.get("name") or a_sid).strip()[:120]
     tok = str(bundle.get("tok") or "").strip()

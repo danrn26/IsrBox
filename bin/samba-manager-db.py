@@ -5625,7 +5625,8 @@ def dispatch_command(argv, conn):
             log_audit(conn, "CHAT_PAIR_GEN", argv[2] if len(argv) > 2 else "admin", "Generated 30-min pairing code")
             return json.dumps(res)
         elif cmd == "--api-chat-admin-pair-accept":
-            res = chm.accept_pairing_code_outbound(conn, argv[2])
+            ov_url = argv[3] if len(argv) > 3 else ""
+            res = chm.accept_pairing_code_outbound(conn, argv[2], override_url=ov_url)
             log_audit(conn, "CHAT_PAIR_ACCEPT", res.get("peer_name", ""), res.get("peer_url", ""))
             return json.dumps(res)
         elif cmd == "--api-chat-admin-peer-ping":
