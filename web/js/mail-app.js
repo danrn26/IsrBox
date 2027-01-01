@@ -594,7 +594,9 @@
         sideSyncTxt.textContent = mT('Error', 'Erreur');
         topLedBox.title = errMsg || mT('Sync error', 'Erreur synchro');
       } else {
-        state.lastSyncAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        state.lastSyncAt = (typeof fmtUserTime === 'function')
+          ? fmtUserTime(new Date(), { forceSeconds: false })
+          : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         const msg = `${mT('Synced', 'Synchro')} ${state.lastSyncAt}`;
         sideSyncTxt.textContent = msg;
         topLedBox.title = msg;
@@ -959,7 +961,7 @@
             <div class="ml-msg-meta">
               <div class="ml-msg-top">
                 <span class="ml-msg-from">⏰ ${escHtml(s.to)}</span>
-                <span class="ml-msg-date">${escHtml(s.send_at)}</span>
+                <span class="ml-msg-date">${escHtml(typeof fmtUserDateTime === 'function' ? fmtUserDateTime(s.send_at, { forceSeconds: false }) : s.send_at)}</span>
               </div>
               <div class="ml-msg-subj">${escHtml(s.subject)}</div>
               <div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px;font-size:.72rem">
@@ -985,7 +987,7 @@
             <div class="ml-msg-meta">
               <div class="ml-msg-top">
                 <span class="ml-msg-from">${sn.status === 'due' ? '🔔 ' : '⏰ '}${escHtml(senderNameOnly(sn.sender))}</span>
-                <span class="ml-msg-date">${escHtml(sn.remind_at)}</span>
+                <span class="ml-msg-date">${escHtml(typeof fmtUserDateTime === 'function' ? fmtUserDateTime(sn.remind_at, { forceSeconds: false }) : sn.remind_at)}</span>
               </div>
               <div class="ml-msg-subj">${escHtml(sn.subject)}</div>
               <div style="display:flex;justify-content:flex-end;margin-top:4px">
@@ -1220,7 +1222,7 @@
             <div class="ml-msg-meta">
               <div class="ml-msg-top">
                 <span class="ml-msg-from">${accPill}${m.high_priority ? '<span style="color:#ef4444" title="High priority">❗</span> ' : ''}${escHtml(sender)}</span>
-                <span class="ml-msg-date">${m.snooze ? '🔔 ' : ''}${m.has_attachments ? '📎 ' : ''}${escHtml(m.date)}</span>
+                <span class="ml-msg-date" title="${escHtml(typeof fmtUserDateTime === 'function' ? fmtUserDateTime(m.date) : m.date)}">${m.snooze ? '🔔 ' : ''}${m.has_attachments ? '📎 ' : ''}${escHtml(typeof fmtUserSmartDate === 'function' ? fmtUserSmartDate(m.date) : m.date)}</span>
               </div>
               <div class="ml-msg-subj" style="display:flex;align-items:center">${folderPill}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">${m.answered ? '↩ ' : ''}${escHtml(m.subject)}</span>${threadBtn}</div>
               ${tagHtml}
@@ -1451,7 +1453,7 @@
             </div>
             <div><strong>${mT('To:', 'À :')}</strong> ${escHtml(m.to)}</div>
             ${m.cc ? `<div><strong>Cc :</strong> ${escHtml(m.cc)}</div>` : ''}
-            <div><strong>${mT('Date:', 'Date :')}</strong> ${escHtml(m.date)}${m.snooze ? ` · <span style="color:var(--win-accent)">🔔 ${escHtml(m.snooze.remind_at)}</span>` : ''}</div>
+            <div><strong>${mT('Date:', 'Date :')}</strong> ${escHtml(typeof fmtUserDateTime === 'function' ? fmtUserDateTime(m.date) : m.date)}${m.snooze ? ` · <span style="color:var(--win-accent)">🔔 ${escHtml(typeof fmtUserDateTime === 'function' ? fmtUserDateTime(m.snooze.remind_at, { forceSeconds: false }) : m.snooze.remind_at)}</span>` : ''}</div>
           </div>
         </div>
         ${secWarnBanner}
@@ -1645,7 +1647,7 @@
         const bodyOut = usePlain ? `<pre style="white-space:pre-wrap">${escHtml(m.body_text)}</pre>` : cleanRes.html;
         const pFrame = document.createElement('iframe');
         pFrame.style.cssText = 'position:fixed;width:0;height:0;border:0;visibility:hidden;pointer-events:none';
-        pFrame.srcdoc = `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:${state.allowRemoteImgs ? ' https: http:' : ''}; style-src 'unsafe-inline';"><title>${escHtml(m.subject)}</title></head><body style="font-family:Segoe UI,Arial,sans-serif;padding:24px"><h2>${escHtml(m.subject)}</h2><p><strong>From:</strong> ${escHtml(m.from)}<br><strong>To:</strong> ${escHtml(m.to)}<br><strong>Date:</strong> ${escHtml(m.date)}</p><hr>${bodyOut}</body></html>`;
+        pFrame.srcdoc = `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:${state.allowRemoteImgs ? ' https: http:' : ''}; style-src 'unsafe-inline';"><title>${escHtml(m.subject)}</title></head><body style="font-family:Segoe UI,Arial,sans-serif;padding:24px"><h2>${escHtml(m.subject)}</h2><p><strong>From:</strong> ${escHtml(m.from)}<br><strong>To:</strong> ${escHtml(m.to)}<br><strong>Date:</strong> ${escHtml(typeof fmtUserDateTime === 'function' ? fmtUserDateTime(m.date) : m.date)}</p><hr>${bodyOut}</body></html>`;
         document.body.appendChild(pFrame);
         pFrame.onload = () => {
           try { pFrame.contentWindow.focus(); pFrame.contentWindow.print(); } catch (_) {}
@@ -2233,7 +2235,9 @@
             if (res && res.ok) {
               if (res.draft_uid) draftUid = res.draft_uid;
               if (res.draft_folder) draftFolder = res.draft_folder;
-              const hhmm = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+              const hhmm = (typeof fmtUserTime === 'function')
+                ? fmtUserTime(new Date(), { forceSeconds: false })
+                : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
               autosaveLbl.textContent = `💾 ${mT('Auto-saved', 'Brouillon')} ${hhmm}`;
             }
           } catch (_) {}
@@ -3042,7 +3046,7 @@
               <div style="font-size:.74rem;color:var(--win-muted);margin-bottom:8px">
                 ${accs.map(a => {
                   const dot = a.last_sync_status === 'ok' ? '🟢' : (a.last_sync_status === 'offline' ? '🟠' : (a.last_sync_status === 'error' ? '🔴' : '⚪'));
-                  return `<div>${dot} <strong>${escHtml(a.label)}</strong> : ${a.folders} ${mT('folders', 'dossiers')} · ${a.messages} msgs (${a.bodies} ${mT('bodies', 'corps')}) · ${a.attachments} PJ (${fmtSz(a.att_bytes)}) · ${a.last_sync_at ? mT('Last sync', 'Dernière synchro') + ' ' + escHtml(a.last_sync_at) : mT('Never synced', 'Jamais synchronisé')}${a.last_sync_error ? ` — <span style="color:#ef4444">${escHtml(a.last_sync_error)}</span>` : ''}</div>`;
+                  return `<div>${dot} <strong>${escHtml(a.label)}</strong> : ${a.folders} ${mT('folders', 'dossiers')} · ${a.messages} msgs (${a.bodies} ${mT('bodies', 'corps')}) · ${a.attachments} PJ (${fmtSz(a.att_bytes)}) · ${a.last_sync_at ? mT('Last sync', 'Dernière synchro') + ' ' + escHtml(typeof fmtUserDateTime === 'function' ? fmtUserDateTime(a.last_sync_at) : a.last_sync_at) : mT('Never synced', 'Jamais synchronisé')}${a.last_sync_error ? ` — <span style="color:#ef4444">${escHtml(a.last_sync_error)}</span>` : ''}</div>`;
                 }).join('')}
               </div>
               ${qItems.length ? `
@@ -3761,9 +3765,25 @@
     };
     document.addEventListener('keydown', onKeyDown);
 
+    const onUserPrefsChanged = () => {
+      if (!meta.el || !meta.el.isConnected) return;
+      renderLeftSidebar();
+      if (state.section === 'mail') {
+        if (state.specialView) renderSpecialListView();
+        else renderMessages();
+        if (state.currentMsg) renderReader();
+      } else if (state.section === 'calendar') {
+        renderCalendarWorkspace();
+      } else if (state.section === 'contacts') {
+        renderContactsWorkspace(false);
+      }
+    };
+    window.addEventListener('isrbox:prefs-changed', onUserPrefsChanged);
+
     meta.cleanups.push(() => {
       if (autoRefreshTimer) clearInterval(autoRefreshTimer);
       document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('isrbox:prefs-changed', onUserPrefsChanged);
     });
 
     scheduleAutoRefresh();

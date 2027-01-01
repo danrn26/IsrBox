@@ -1250,7 +1250,7 @@
       histEl.innerHTML = r.messages.slice(0, 8).map(m => `
         <div class="ml-up-item ct-hist-open" data-uid="${escHtml(m.uid)}" data-fld="${escHtml(m.folder)}" style="display:flex;justify-content:space-between;gap:8px;padding:5px 8px">
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><strong>${escHtml(m.subject)}</strong> <small style="color:var(--win-muted)">(${escHtml(m.folder)})</small></span>
-          <small style="color:var(--win-muted);white-space:nowrap">${escHtml(m.date)}</small>
+          <small style="color:var(--win-muted);white-space:nowrap">${escHtml(typeof fmtUserSmartDate === 'function' ? fmtUserSmartDate(m.date) : m.date)}</small>
         </div>`).join('');
       histEl.querySelectorAll('.ct-hist-open').forEach(el => el.onclick = () => {
         ctx.openMailFromHistory(el.dataset.uid, el.dataset.fld);

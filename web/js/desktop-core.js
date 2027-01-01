@@ -102,9 +102,12 @@ function restoreOpenWindowsSession(initShare = 'home', initPath = '') {
     saved = null;
   }
 
-  // First visit ever: open default Explorer
-  if (saved === null) {
-    openExplorerWindow(initShare, initPath, null, true);
+  const uPrefs = window.IsrPrefs ? window.IsrPrefs.get() : null;
+  const effShare = (!hasUrlNav && uPrefs && uPrefs.defaultShare) ? uPrefs.defaultShare : initShare;
+
+  // First visit ever or restoreSession disabled: open default Explorer
+  if (saved === null || (uPrefs && uPrefs.restoreSession === false)) {
+    openExplorerWindow(effShare, initPath, null, true);
     return;
   }
 
@@ -3146,7 +3149,15 @@ function setGetTabMeta(tab) {
   const map = {
     appearance: {
       ico: '🎨', catKey: 'set_cat_personal', tabKey: 'set_tab_appearance',
-      sub: tri('Choose interface language, display theme and window layout.', 'Choisissez la langue de l\'interface, le thème et l\'organisation des fenêtres.', 'Elige el idioma, el tema de visualización y la disposición de ventanas.')
+      sub: tri('Choose interface language, theme, accent color, font scale and density.', 'Choisissez la langue, le thème, la couleur d\'accentuation, la taille du texte et la densité.', 'Elige idioma, tema, color de acento, tamaño de texto y densidad.')
+    },
+    datetime: {
+      ico: '🕒', catKey: 'set_cat_personal', tabKey: 'set_tab_datetime',
+      sub: tri('Pick your preferred date & time format for your entire profile (Clock, Mail, Calendar, Files, Photos).', 'Choisissez votre format de date et d\'heure pour tout votre profil (Horloge, Mail, Calendrier, Fichiers, Photos).', 'Elige tu formato de fecha y hora para todo tu perfil (Reloj, Correo, Calendario, Archivos, Fotos).')
+    },
+    desktop: {
+      ico: '🖥️', catKey: 'set_cat_personal', tabKey: 'set_tab_desktop',
+      sub: tri('Customize desktop icons, file explorer defaults, window session, notifications and profile backup.', 'Personnalisez les icônes du bureau, l\'explorateur, la session, les notifications et la sauvegarde du profil.', 'Personaliza iconos del escritorio, explorador, sesión, notificaciones y copia de perfil.')
     },
     wallpaper: {
       ico: '🖼️', catKey: 'set_cat_personal', tabKey: 'set_tab_wallpaper',
@@ -3170,6 +3181,343 @@ function setGetTabMeta(tab) {
     },
   };
   return map[tab] || map.appearance;
+}
+
+function renderUserDisplayExtra(box) {
+  if (!box || !window.IsrPrefs) return;
+  const tri = (en, fr, es) => (typeof i18nTri === 'function' ? i18nTri(en, fr, es) : fr);
+  const lang = typeof currentLang !== 'undefined' ? currentLang : 'fr';
+  const p = window.IsrPrefs.get();
+
+  const swatches = window.IsrPrefs.ACCENT_PALETTE.map(c => {
+    const active = (p.accentColor || '') === c.hex;
+    const bg = c.hex || 'linear-gradient(135deg,#38bdf8,#6366f1)';
+    const lbl = (c.label && (c.label[lang] || c.label.fr)) || c.id;
+    return `<button type="button" class="set-accent-dot ${active ? 'active' : ''}" data-acc="${escHtml(c.hex)}" style="background:${bg}" title="${escHtml(lbl)}">${active ? '✓' : ''}</button>`;
+  }).join('');
+
+  box.innerHTML = `
+    <div class="sec-card" style="margin-bottom:14px">
+      <div class="sec-card-head">
+        <h3>✨ ${escHtml(tri('Accent Color & Readability', 'Couleur d\'accentuation & Lisibilité', 'Color de acento y Legibilidad'))}</h3>
+      </div>
+      <div style="margin-bottom:12px">
+        <div style="font-size:.8rem;color:var(--win-muted);margin-bottom:7px">${escHtml(tri('Accent color', 'Couleur d\'accentuation', 'Color de acento'))}</div>
+        <div class="set-accent-row">${swatches}</div>
+      </div>
+      <div class="set-form-grid" style="margin-bottom:12px">
+        <label class="ep-fld" style="font-size:.82rem">
+          🔤 ${escHtml(tri('Interface text size', 'Taille du texte de l\'interface', 'Tamaño del texto'))}
+          <select id="set-font-scale" style="margin-top:4px">
+            <option value="92" ${p.fontScale === 92 ? 'selected' : ''}>${escHtml(tri('Compact (92%)', 'Compact (92 %)', 'Compacto (92%)'))}</option>
+            <option value="100" ${p.fontScale === 100 ? 'selected' : ''}>${escHtml(tri('Normal (100%)', 'Normal (100 %)', 'Normal (100%)'))}</option>
+            <option value="108" ${p.fontScale === 108 ? 'selected' : ''}>${escHtml(tri('Comfort (108%)', 'Confort (108 %)', 'Cómodo (108%)'))}</option>
+            <option value="116" ${p.fontScale === 116 ? 'selected' : ''}>${escHtml(tri('Large (116%)', 'Grand (116 %)', 'Grande (116%)'))}</option>
+          </select>
+        </label>
+        <div style="display:flex;flex-direction:column;justify-content:center;gap:7px;font-size:.82rem">
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+            <input type="checkbox" id="set-compact-lists" ${p.compactLists ? 'checked' : ''}>
+            📐 ${escHtml(tri('Compact lists (Files, Mail, Contacts)', 'Mode compact des listes (Fichiers, Mail, Contacts)', 'Listas compactas (Archivos, Correo, Contactos)'))}
+          </label>
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+            <input type="checkbox" id="set-reduce-motion" ${p.reduceMotion ? 'checked' : ''}>
+            🧘 ${escHtml(tri('Reduce animations & transitions', 'Réduire les animations et transitions', 'Reducir animaciones y transiciones'))}
+          </label>
+        </div>
+      </div>
+    </div>`;
+
+  box.querySelectorAll('.set-accent-dot').forEach(btn => {
+    btn.onclick = () => {
+      window.IsrPrefs.set({ accentColor: btn.dataset.acc || '' });
+      renderUserDisplayExtra(box);
+      showToast(tri('Accent color updated!', 'Couleur d\'accentuation appliquée !', '¡Color de acento aplicado!'), 'ok');
+    };
+  });
+  box.querySelector('#set-font-scale').onchange = (e) => {
+    window.IsrPrefs.set({ fontScale: parseInt(e.target.value, 10) || 100 });
+    showToast(tri('Text size updated!', 'Taille du texte mise à jour !', '¡Tamaño de texto actualizado!'), 'ok');
+  };
+  box.querySelector('#set-compact-lists').onchange = (e) => {
+    window.IsrPrefs.set({ compactLists: e.target.checked });
+  };
+  box.querySelector('#set-reduce-motion').onchange = (e) => {
+    window.IsrPrefs.set({ reduceMotion: e.target.checked });
+  };
+}
+
+function renderUserDateTimeBox(box) {
+  if (!box || !window.IsrPrefs) return;
+  const tri = (en, fr, es) => (typeof i18nTri === 'function' ? i18nTri(en, fr, es) : fr);
+  const lang = typeof currentLang !== 'undefined' ? currentLang : 'fr';
+  const P = window.IsrPrefs;
+  const p = P.get();
+  const sampleNow = new Date();
+  const samplePast = new Date(sampleNow.getFullYear(), 11, 31, 16, 45, 8);
+  const clk = P.formatClock(sampleNow);
+
+  const presetCards = P.PRESETS.map(pr => {
+    const isAct = p.dateFormat === pr.dateFormat && p.timeFormat === pr.timeFormat && Number(p.weekStart) === Number(pr.weekStart);
+    const exDate = P.formatDate(samplePast, { dateFormat: pr.dateFormat });
+    const exTime = P.formatTime(samplePast, { timeFormat: pr.timeFormat });
+    const wsLbl = pr.weekStart === 0 ? tri('Sun', 'Dim', 'Dom') : tri('Mon', 'Lun', 'Lun');
+    const lbl = (pr.label && (pr.label[lang] || pr.label.fr)) || pr.id;
+    return `
+      <button type="button" class="set-preset-card ${isAct ? 'active' : ''}" data-preset="${escHtml(pr.id)}">
+        <div style="font-weight:700;font-size:.84rem">${pr.flag} ${escHtml(lbl)}</div>
+        <small>${escHtml(exDate)} · ${escHtml(exTime)} · ${escHtml(tri('Week:', 'Sem. :', 'Sem.:'))} ${escHtml(wsLbl)}</small>
+      </button>`;
+  }).join('');
+
+  const dateOpts = P.DATE_FORMAT_OPTIONS.map(fmt => {
+    const ex = P.formatDate(samplePast, { dateFormat: fmt });
+    return `<option value="${escHtml(fmt)}" ${p.dateFormat === fmt ? 'selected' : ''}>${escHtml(ex)}   (${escHtml(fmt)})</option>`;
+  }).join('');
+
+  const timeOpts = P.TIME_FORMAT_OPTIONS.map(opt => {
+    const ex = P.formatTime(samplePast, { timeFormat: opt.id });
+    const lbl = (opt.label && (opt.label[lang] || opt.label.fr)) || opt.id;
+    return `<option value="${escHtml(opt.id)}" ${p.timeFormat === opt.id ? 'selected' : ''}>${escHtml(ex)} — ${escHtml(lbl)}</option>`;
+  }).join('');
+
+  const tzOpts = P.TIMEZONE_OPTIONS.map(opt => {
+    const lbl = (opt.label && (opt.label[lang] || opt.label.fr)) || opt.id;
+    return `<option value="${escHtml(opt.id)}" ${p.timeZone === opt.id ? 'selected' : ''}>${escHtml(lbl)}</option>`;
+  }).join('');
+
+  box.innerHTML = `
+    <div class="set-dt-preview">
+      <div class="set-dt-prev-box">
+        <small>🕒 ${escHtml(tri('Taskbar Clock', 'Horloge bureau', 'Reloj barra'))}</small>
+        <strong>${escHtml(clk.time)} · ${escHtml(clk.date)}</strong>
+      </div>
+      <div class="set-dt-prev-box">
+        <small>📧 ${escHtml(tri('Mail & Files (Today)', 'Mail & Fichiers (Aujourd\'hui)', 'Correo y Archivos (Hoy)'))}</small>
+        <strong>${escHtml(P.formatSmartDate(sampleNow))}</strong>
+      </div>
+      <div class="set-dt-prev-box">
+        <small>📅 ${escHtml(tri('Calendar & Archive', 'Calendrier & Historique', 'Calendario e Historial'))}</small>
+        <strong>${escHtml(P.formatDateTime(samplePast))}</strong>
+      </div>
+    </div>
+
+    <div class="sec-card" style="margin-bottom:14px">
+      <div class="sec-card-head">
+        <h3>⚡ ${escHtml(tri('Preconfigured Regional Presets', 'Modèles régionaux préconfigurés', 'Perfiles regionales preconfigurados'))}</h3>
+      </div>
+      <div class="set-preset-cards">${presetCards}</div>
+    </div>
+
+    <div class="sec-card" style="margin-bottom:14px">
+      <div class="sec-card-head">
+        <h3>🛠️ ${escHtml(tri('Custom Date & Time Format', 'Format personnalisé de la date et de l\'heure', 'Formato personalizado de fecha y hora'))}</h3>
+      </div>
+      <div class="set-form-grid" style="margin-bottom:12px">
+        <label class="ep-fld" style="font-size:.82rem">
+          📆 ${escHtml(tri('Date format', 'Format de la date', 'Formato de fecha'))}
+          <select id="set-dt-datefmt" style="margin-top:4px">${dateOpts}</select>
+        </label>
+        <label class="ep-fld" style="font-size:.82rem">
+          ⏰ ${escHtml(tri('Time format', 'Format de l\'heure', 'Formato de hora'))}
+          <select id="set-dt-timefmt" style="margin-top:4px">${timeOpts}</select>
+        </label>
+        <label class="ep-fld" style="font-size:.82rem">
+          📅 ${escHtml(tri('First day of week (Calendar)', 'Premier jour de la semaine (Calendrier)', 'Primer día de la semana (Calendario)'))}
+          <select id="set-dt-weekstart" style="margin-top:4px">
+            <option value="1" ${Number(p.weekStart) === 1 ? 'selected' : ''}>${escHtml(tri('Monday (Europe / ISO)', 'Lundi (Europe / ISO)', 'Lunes (Europa / ISO)'))}</option>
+            <option value="0" ${Number(p.weekStart) === 0 ? 'selected' : ''}>${escHtml(tri('Sunday (Israel / US)', 'Dimanche (Israël / US)', 'Domingo (Israel / EE. UU.)'))}</option>
+            <option value="6" ${Number(p.weekStart) === 6 ? 'selected' : ''}>${escHtml(tri('Saturday', 'Samedi', 'Sábado'))}</option>
+          </select>
+        </label>
+        <label class="ep-fld" style="font-size:.82rem">
+          🌍 ${escHtml(tri('Time zone', 'Fuseau horaire', 'Zona horaria'))}
+          <select id="set-dt-tz" style="margin-top:4px">${tzOpts}</select>
+        </label>
+      </div>
+      <div class="set-toggle-list">
+        <div class="set-toggle-row">
+          <label><input type="checkbox" id="set-dt-rel" ${p.relativeDates ? 'checked' : ''}> ✨ ${escHtml(tri('Use relative dates ("Today", "Yesterday") in Mail & Files', 'Dates relatives (« Aujourd\'hui », « Hier ») dans Mail & Fichiers', 'Fechas relativas ("Hoy", "Ayer") en Correo y Archivos'))}</label>
+        </div>
+        <div class="set-toggle-row">
+          <label><input type="checkbox" id="set-dt-wkday" ${p.clockShowWeekday ? 'checked' : ''}> 📆 ${escHtml(tri('Show day of week in taskbar clock', 'Afficher le jour de la semaine dans l\'horloge', 'Mostrar día de la semana en el reloj'))}</label>
+        </div>
+        <div class="set-toggle-row">
+          <label><input type="checkbox" id="set-dt-sec" ${p.clockShowSeconds ? 'checked' : ''}> ⏱️ ${escHtml(tri('Show live seconds in taskbar clock', 'Afficher les secondes en direct dans l\'horloge', 'Mostrar segundos en vivo en el reloj'))}</label>
+        </div>
+      </div>
+    </div>`;
+
+  const applyAndRedraw = (patch, msg) => {
+    P.set(patch);
+    renderUserDateTimeBox(box);
+    if (msg) showToast(msg, 'ok');
+  };
+
+  box.querySelectorAll('.set-preset-card').forEach(btn => {
+    btn.onclick = () => {
+      const pr = P.PRESETS.find(x => x.id === btn.dataset.preset);
+      if (!pr) return;
+      applyAndRedraw(
+        { dateFormat: pr.dateFormat, timeFormat: pr.timeFormat, weekStart: pr.weekStart, relativeDates: pr.relativeDates },
+        tri('Regional format applied across your profile!', 'Format régional appliqué à tout votre profil !', '¡Formato regional aplicado a todo tu perfil!')
+      );
+    };
+  });
+  box.querySelector('#set-dt-datefmt').onchange = (e) => applyAndRedraw({ dateFormat: e.target.value }, tri('Date format updated!', 'Format de date mis à jour !', '¡Formato de fecha actualizado!'));
+  box.querySelector('#set-dt-timefmt').onchange = (e) => applyAndRedraw({ timeFormat: e.target.value }, tri('Time format updated!', 'Format de l\'heure mis à jour !', '¡Formato de hora actualizado!'));
+  box.querySelector('#set-dt-weekstart').onchange = (e) => applyAndRedraw({ weekStart: parseInt(e.target.value, 10) }, tri('Calendar week start updated!', 'Début de semaine mis à jour !', '¡Inicio de semana actualizado!'));
+  box.querySelector('#set-dt-tz').onchange = (e) => applyAndRedraw({ timeZone: e.target.value }, tri('Time zone updated!', 'Fuseau horaire mis à jour !', '¡Zona horaria actualizada!'));
+  box.querySelector('#set-dt-rel').onchange = (e) => applyAndRedraw({ relativeDates: e.target.checked });
+  box.querySelector('#set-dt-wkday').onchange = (e) => applyAndRedraw({ clockShowWeekday: e.target.checked });
+  box.querySelector('#set-dt-sec').onchange = (e) => applyAndRedraw({ clockShowSeconds: e.target.checked });
+}
+
+function renderUserDesktopBox(box) {
+  if (!box || !window.IsrPrefs) return;
+  const tri = (en, fr, es) => (typeof i18nTri === 'function' ? i18nTri(en, fr, es) : fr);
+  const P = window.IsrPrefs;
+  const p = P.get();
+
+  box.innerHTML = `
+    <div class="sec-card" style="margin-bottom:14px">
+      <div class="sec-card-head">
+        <h3>🖥️ ${escHtml(tri('Desktop & Explorer Defaults', 'Bureau & Explorateur de fichiers', 'Escritorio y Explorador'))}</h3>
+      </div>
+      <div class="set-form-grid" style="margin-bottom:12px">
+        <label class="ep-fld" style="font-size:.82rem">
+          🧩 ${escHtml(tri('Desktop icon size', 'Taille des icônes du bureau', 'Tamaño de iconos del escritorio'))}
+          <select id="set-desk-iconsz" style="margin-top:4px">
+            <option value="sm" ${p.desktopIconSize === 'sm' ? 'selected' : ''}>${escHtml(tri('Small', 'Petites', 'Pequeños'))}</option>
+            <option value="md" ${p.desktopIconSize === 'md' ? 'selected' : ''}>${escHtml(tri('Medium (default)', 'Moyennes (défaut)', 'Medianos (defecto)'))}</option>
+            <option value="lg" ${p.desktopIconSize === 'lg' ? 'selected' : ''}>${escHtml(tri('Large', 'Grandes', 'Grandes'))}</option>
+          </select>
+        </label>
+        <label class="ep-fld" style="font-size:.82rem">
+          📂 ${escHtml(tri('Default Explorer folder', 'Dossier par défaut de l\'Explorateur', 'Carpeta predeterminada del Explorador'))}
+          <select id="set-desk-share" style="margin-top:4px">
+            <option value="home" ${p.defaultShare === 'home' ? 'selected' : ''}>🏠 ${escHtml(tri('Personal Home', 'Espace personnel (Home)', 'Carpeta personal (Home)'))}</option>
+            <option value="public" ${p.defaultShare === 'public' ? 'selected' : ''}>🌐 ${escHtml(tri('Public Share', 'Partage Public', 'Carpeta Pública'))}</option>
+          </select>
+        </label>
+      </div>
+      <div class="set-toggle-list" style="margin-bottom:10px">
+        <div class="set-toggle-row">
+          <label><input type="checkbox" id="set-desk-hidden" ${p.showHiddenFiles ? 'checked' : ''}> 👁️ ${escHtml(tri('Show hidden files (starting with ".") in Explorer', 'Afficher les fichiers cachés (commençant par « . »)', 'Mostrar archivos ocultos (que empiezan por ".")'))}</label>
+        </div>
+        <div class="set-toggle-row">
+          <label><input type="checkbox" id="set-desk-confirm" ${p.confirmDelete ? 'checked' : ''}> 🛡️ ${escHtml(tri('Ask for confirmation before deleting files', 'Demander confirmation avant de supprimer des fichiers', 'Pedir confirmación antes de eliminar archivos'))}</label>
+        </div>
+        <div class="set-toggle-row">
+          <label><input type="checkbox" id="set-desk-restore" ${p.restoreSession ? 'checked' : ''}> 🪟 ${escHtml(tri('Restore open windows automatically on sign-in', 'Restaurer automatiquement les fenêtres ouvertes à la reconnexion', 'Restaurar ventanas abiertas al iniciar sesión'))}</label>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn-win sec" id="set-desk-align">📐 ${escHtml(tri('Realign desktop icons', 'Réaligner les icônes du bureau', 'Realignar iconos del escritorio'))}</button>
+        <button type="button" class="btn-win sec" id="set-desk-resetwin">🪟 ${escHtml(tri('Reset saved window positions', 'Réinitialiser la position des fenêtres', 'Restablecer posiciones de ventanas'))}</button>
+      </div>
+    </div>
+
+    <div class="sec-card" style="margin-bottom:14px">
+      <div class="sec-card-head">
+        <h3>🔔 ${escHtml(tri('Notifications & Sounds', 'Notifications & Sons', 'Notificaciones y Sonidos'))}</h3>
+      </div>
+      <div class="set-form-grid" style="margin-bottom:10px">
+        <label class="ep-fld" style="font-size:.82rem">
+          ⏱️ ${escHtml(tri('Notification banner duration', 'Durée d\'affichage des notifications', 'Duración de notificaciones'))}
+          <select id="set-desk-toast" style="margin-top:4px">
+            <option value="2" ${Number(p.toastDurationSec) === 2 ? 'selected' : ''}>2 s (${escHtml(tri('Short', 'Court', 'Corto'))})</option>
+            <option value="4" ${Number(p.toastDurationSec) === 4 ? 'selected' : ''}>4 s (${escHtml(tri('Normal', 'Normal', 'Normal'))})</option>
+            <option value="7" ${Number(p.toastDurationSec) === 7 ? 'selected' : ''}>7 s (${escHtml(tri('Long', 'Long', 'Largo'))})</option>
+          </select>
+        </label>
+        <div style="display:flex;flex-direction:column;justify-content:center;gap:8px">
+          <label style="display:flex;align-items:center;gap:8px;font-size:.82rem;cursor:pointer">
+            <input type="checkbox" id="set-desk-sounds" ${p.uiSounds ? 'checked' : ''}> 🔊 ${escHtml(tri('Enable subtle UI & mail sounds', 'Activer les sons d\'interface et de messagerie', 'Activar sonidos de interfaz y correo'))}
+          </label>
+          <button type="button" class="btn-win sec" id="set-desk-testnot" style="align-self:flex-start;font-size:.76rem">🔔 ${escHtml(tri('Test browser notification', 'Tester une notification bureau', 'Probar notificación'))}</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="sec-card">
+      <div class="sec-card-head">
+        <h3>💾 ${escHtml(tri('Profile Preferences Backup', 'Sauvegarde des préférences du profil', 'Copia de preferencias del perfil'))}</h3>
+      </div>
+      <div style="font-size:.78rem;color:var(--win-muted);margin-bottom:10px">
+        ${escHtml(tri('Your profile preferences are automatically synced across all your devices on IsrBox.', 'Vos préférences sont synchronisées automatiquement sur tous vos appareils IsrBox (PC & Mobile).', 'Tus preferencias se sincronizan automáticamente en todos tus dispositivos IsrBox.'))}
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <button type="button" class="btn-win sec" id="set-prefs-export">📤 ${escHtml(tri('Export JSON', 'Exporter (JSON)', 'Exportar JSON'))}</button>
+        <button type="button" class="btn-win sec" id="set-prefs-import">📥 ${escHtml(tri('Import JSON', 'Importer (JSON)', 'Importar JSON'))}</button>
+        <button type="button" class="btn-win sec" id="set-prefs-reset" style="color:#ef4444">♻️ ${escHtml(tri('Reset to defaults', 'Réinitialiser par défaut', 'Restablecer valores'))}</button>
+        <input type="file" id="set-prefs-file" accept=".json,application/json" style="display:none">
+      </div>
+    </div>`;
+
+  box.querySelector('#set-desk-iconsz').onchange = (e) => {
+    P.set({ desktopIconSize: e.target.value });
+    if (typeof layoutDesktopIconsGrid === 'function') { try { layoutDesktopIconsGrid(false); } catch (_) {} }
+  };
+  box.querySelector('#set-desk-share').onchange = (e) => P.set({ defaultShare: e.target.value });
+  box.querySelector('#set-desk-hidden').onchange = (e) => P.set({ showHiddenFiles: e.target.checked });
+  box.querySelector('#set-desk-confirm').onchange = (e) => P.set({ confirmDelete: e.target.checked });
+  box.querySelector('#set-desk-restore').onchange = (e) => P.set({ restoreSession: e.target.checked });
+  box.querySelector('#set-desk-toast').onchange = (e) => P.set({ toastDurationSec: parseInt(e.target.value, 10) || 4 });
+  box.querySelector('#set-desk-sounds').onchange = (e) => P.set({ uiSounds: e.target.checked });
+
+  box.querySelector('#set-desk-align').onclick = () => {
+    if (typeof resetDesktopIconPositions === 'function') resetDesktopIconPositions();
+    else if (typeof initDesktopIconsGrid === 'function') initDesktopIconsGrid(true);
+    showToast(tri('Desktop icons realigned!', 'Icônes du bureau réalignées !', '¡Iconos del escritorio realineados!'), 'ok');
+  };
+  box.querySelector('#set-desk-resetwin').onclick = () => {
+    try { localStorage.removeItem(WIN_GEOM_KEY); } catch (_) {}
+    showToast(tri('Window positions reset!', 'Positions des fenêtres réinitialisées !', '¡Posiciones de ventanas restablecidas!'), 'ok');
+  };
+  box.querySelector('#set-desk-testnot').onclick = async () => {
+    if (!('Notification' in window)) {
+      showToast(tri('Browser notifications are not supported.', 'Notifications navigateur non supportées.', 'Notificaciones no soportadas.'), 'warn');
+      return;
+    }
+    let perm = Notification.permission;
+    if (perm === 'default') perm = await Notification.requestPermission();
+    if (perm === 'granted') {
+      new Notification('IsrBox', { body: tri('Desktop notifications are working!', 'Les notifications bureau fonctionnent !', '¡Las notificaciones funcionan!') });
+      showToast(tri('Notification sent!', 'Notification envoyée !', '¡Notificación enviada!'), 'ok');
+    } else {
+      showToast(tri('Notifications blocked by browser.', 'Notifications bloquées par le navigateur.', 'Notificaciones bloqueadas por el navegador.'), 'warn');
+    }
+  };
+  box.querySelector('#set-prefs-export').onclick = () => {
+    const blob = new Blob([JSON.stringify(P.get(), null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `isrbox-prefs-${CUR_USER || 'user'}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  };
+  const fileIn = box.querySelector('#set-prefs-file');
+  box.querySelector('#set-prefs-import').onclick = () => fileIn.click();
+  fileIn.onchange = async () => {
+    const f = fileIn.files && fileIn.files[0];
+    if (!f) return;
+    try {
+      const parsed = JSON.parse(await f.text());
+      P.set(parsed);
+      renderUserDesktopBox(box);
+      showToast(tri('Profile preferences imported!', 'Préférences importées !', '¡Preferencias importadas!'), 'ok');
+    } catch (_) {
+      showToast(tri('Invalid JSON file.', 'Fichier JSON invalide.', 'Archivo JSON inválido.'), 'err');
+    }
+    fileIn.value = '';
+  };
+  box.querySelector('#set-prefs-reset').onclick = () => {
+    if (!confirm(tri('Reset all profile preferences to defaults?', 'Réinitialiser toutes vos préférences aux valeurs par défaut ?', '¿Restablecer todas las preferencias?'))) return;
+    P.reset();
+    renderUserDesktopBox(box);
+    showToast(tri('Preferences reset to defaults!', 'Préférences réinitialisées !', '¡Preferencias restablecidas!'), 'ok');
+  };
 }
 
 function renderSettingsHub(meta) {
@@ -3197,6 +3545,9 @@ function renderSettingsHub(meta) {
   b.querySelectorAll('.set-pane').forEach(pane => {
     pane.classList.toggle('is-active', pane.dataset.spane === tab);
   });
+  if (tab === 'appearance') renderUserDisplayExtra(b.querySelector('.settings-display-extra'));
+  else if (tab === 'datetime') renderUserDateTimeBox(b.querySelector('.settings-datetime-box'));
+  else if (tab === 'desktop') renderUserDesktopBox(b.querySelector('.settings-desktop-box'));
   if (typeof saveOpenWindowsSession === 'function') saveOpenWindowsSession();
 }
 window.renderSettingsHub = renderSettingsHub;
@@ -3251,12 +3602,28 @@ function openSettingsWindow(initialTab = null) {
   applyTranslations(meta.el);
   syncAppearanceUI();
   renderSettingsHub(meta);
+  renderUserDisplayExtra(meta.bodyEl.querySelector('.settings-display-extra'));
+  renderUserDateTimeBox(meta.bodyEl.querySelector('.settings-datetime-box'));
+  renderUserDesktopBox(meta.bodyEl.querySelector('.settings-desktop-box'));
   renderDetailedQuotas(meta.bodyEl.querySelector('.settings-quota-details'));
   renderUserWireGuardBox(meta.bodyEl.querySelector('.settings-wg-box'));
   renderUser2faBox(meta.bodyEl.querySelector('.settings-2fa-box'));
   renderUserWebdavBox(meta.bodyEl.querySelector('.settings-webdav-box'));
   return meta;
 }
+
+window.addEventListener('isrbox:prefs-changed', () => {
+  // Re-render open Explorer & Settings windows live when Date/Time or Display preferences change
+  if (typeof windowsRegistry !== 'undefined') {
+    windowsRegistry.forEach(m => {
+      if (m.type === 'explorer' && typeof renderExplorerWindow === 'function') {
+        try { renderExplorerWindow(m); } catch (_) {}
+      } else if (m.type === 'settings' && m.bodyEl) {
+        try { renderSettingsHub(m); } catch (_) {}
+      }
+    });
+  }
+});
 
 function isTxtFile(name) {
   return /\.txt$/i.test(String(name || ''));
@@ -3352,7 +3719,8 @@ function showToast(msg, kind = 'ok') {
   el.textContent = ico + msg;
   el.style.display = 'block';
   clearTimeout(el._timer);
-  el._timer = setTimeout(() => { el.style.display = 'none'; }, 4500);
+  const durMs = (window.IsrPrefs ? (Number(window.IsrPrefs.get().toastDurationSec) || 4) : 4.5) * 1000;
+  el._timer = setTimeout(() => { el.style.display = 'none'; }, durMs);
 }
 
 function renderSafeQrSvg(svgStr, altText = 'QR Code') {
@@ -4087,10 +4455,15 @@ function renderExplorerWindow(meta, fdata) {
     tbody.appendChild(trUp);
   }
 
+  const showHidden = !window.IsrPrefs || window.IsrPrefs.get().showHiddenFiles !== false;
   const frag = document.createDocumentFragment();
   entries.forEach((ent, idx) => {
+    if (!showHidden && String(ent.name || '').startsWith('.')) return;
     const ico = getFileIcon(ent.name, ent.is_dir);
     const sizeLabel = ent.is_dir ? '—' : formatBytes(ent.size);
+    const mtimeSrc = ent.mtime_ts || ent.mtime;
+    const mtimeDisp = (typeof fmtUserSmartDate === 'function' && mtimeSrc) ? fmtUserSmartDate(mtimeSrc) : (ent.mtime || '');
+    const mtimeFull = (typeof fmtUserDateTime === 'function' && mtimeSrc) ? fmtUserDateTime(mtimeSrc) : (ent.mtime || '');
 
     if (!isGridView) {
       const typeLabel = ent.is_dir ? t('dir_type') : `${t('file_type')} ${ent.ext}`;
@@ -4105,7 +4478,7 @@ function renderExplorerWindow(meta, fdata) {
         <td style="text-align:center"><input type="checkbox" class="row-chk"></td>
         <td><div class="item-name-cell"><span>${ico}</span><a>${escHtml(ent.name)}</a></div></td>
         <td style="color:var(--win-muted)">👤 ${escHtml(ent.owner || '-')}</td>
-        <td style="color:var(--win-muted)">${escHtml(ent.mtime)}</td>
+        <td style="color:var(--win-muted)" title="${escHtml(mtimeFull)}">${escHtml(mtimeDisp)}</td>
         <td style="color:var(--win-muted)">${escHtml(typeLabel)}</td>
         <td style="color:var(--win-muted)">${escHtml(sizeLabel)}</td>
       `;
@@ -4118,7 +4491,7 @@ function renderExplorerWindow(meta, fdata) {
       card.dataset.rel = ent.rel;
       card.dataset.name = ent.name;
       card.dataset.isdir = ent.is_dir ? '1' : '0';
-      card.title = `${ent.name}\n${t('col_owner')}: ${ent.owner}\n${t('col_size')}: ${sizeLabel}`;
+      card.title = `${ent.name}\n${t('col_owner')}: ${ent.owner}\n${mtimeFull}\n${t('col_size')}: ${sizeLabel}`;
       card.innerHTML = `<div class="big-ico">${ico}</div><div class="grid-lbl">${escHtml(ent.name)}</div>`;
       bindItemRowEvents(meta, card, ent, idx);
       frag.appendChild(card);

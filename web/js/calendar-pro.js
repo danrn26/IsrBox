@@ -64,6 +64,27 @@
     const [h, m] = hm.split(':').map(Number);
     return h * 60 + m;
   }
+  function effWeekStart(prefs) {
+    if (window.IsrPrefs && typeof window.IsrPrefs.getWeekStart === 'function') {
+      return window.IsrPrefs.getWeekStart();
+    }
+    const v = prefs ? Number(prefs.weekStart) : 1;
+    return [0, 1, 6].includes(v) ? v : 1;
+  }
+  function fmtCalTime(dtOrHm) {
+    const hm = String(dtOrHm || '').match(/[T ](\d{2}:\d{2})/) ? eventTimeHm(dtOrHm) : String(dtOrHm || '');
+    if (!hm) return '';
+    return (typeof fmtUserTime === 'function') ? fmtUserTime(hm, { forceSeconds: false }) : hm;
+  }
+  function fmtCalDate(d) {
+    return (typeof fmtUserDate === 'function') ? fmtUserDate(d) : toIsoDate(parseIsoDate(d));
+  }
+  function fmtCalDt(dtStr, allDay) {
+    if (!dtStr) return '';
+    if (allDay) return fmtCalDate(String(dtStr).slice(0, 10));
+    if (typeof fmtUserDateTime === 'function') return fmtUserDateTime(dtStr, { forceSeconds: false });
+    return String(dtStr).replace('T', ' ');
+  }
 
   /* ==================== RRULE RECURRENCE EXPANSION ==================== */
   function parseRruleStr(rrule) {
@@ -895,13 +916,16 @@
     const miniY = state.calYear;
     const miniM = state.calMonth;
     const first = new Date(miniY, miniM, 1);
-    const startOff = (first.getDay() - (prefs.weekStart || 1) + 7) % 7;
+    const wkStart = effWeekStart(prefs);
+    const startOff = (first.getDay() - wkStart + 7) % 7;
     const miniDays = [];
     for (let i = 0; i < 42; i++) {
       const d = new Date(miniY, miniM, 1 - startOff + i);
       miniDays.push({ iso: toIsoDate(d), num: d.getDate(), inMonth: d.getMonth() === miniM });
     }
-    const dayH = (prefs.weekStart === 0) ? ['D', 'L', 'M', 'M', 'J', 'V', 'S'] : ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
+    const dayH = (window.IsrPrefs && typeof window.IsrPrefs.getDayLetters === 'function')
+      ? window.IsrPrefs.getDayLetters(wkStart)
+      : ((wkStart === 0) ? ['D', 'L', 'M', 'M', 'J', 'V', 'S'] : ['L', 'M', 'M', 'J', 'V', 'S', 'D']);
     const miniTitle = first.toLocaleDateString(locale, { month: 'short', year: 'numeric' });
     const allMonthEvs = buildVisibleItems(state, miniDays[0].iso, miniDays[41].iso);
     const busySet = new Set(allMonthEvs.map(e => e._occDate));
@@ -1092,15 +1116,17 @@
     if (!['day', 'week', 'month', 'year', 'agenda'].includes(state.calView)) state.calView = 'month';
 
     const selDate = parseIsoDate(state.calSelectedDate);
+    const wkStart = effWeekStart(prefs);
     let titleLabel = '';
     if (state.calView === 'day') {
-      titleLabel = selDate.toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+      const wkDay = selDate.toLocaleDateString(locale, { weekday: 'long' });
+      titleLabel = `${wkDay} ${fmtCalDate(selDate)}`;
     } else if (state.calView === 'week') {
       const ws = new Date(selDate);
-      const off = (ws.getDay() - (prefs.weekStart || 1) + 7) % 7;
+      const off = (ws.getDay() - wkStart + 7) % 7;
       ws.setDate(ws.getDate() - off);
       const we = new Date(ws); we.setDate(we.getDate() + 6);
-      titleLabel = `S${pad2(getIsoWeek(ws))} · ${ws.toLocaleDateString(locale, { day: 'numeric', month: 'short' })} – ${we.toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' })}`;
+      titleLabel = `S${pad2(getIsoWeek(ws))} · ${fmtCalDate(ws)} – ${fmtCalDate(we)}`;
     } else if (state.calView === 'year') {
       titleLabel = String(state.calYear);
     } else {
@@ -1118,16 +1144,18 @@
 
     if (state.calView === 'month') {
       const firstDay = new Date(state.calYear, state.calMonth, 1);
-      const startOffset = (firstDay.getDay() - (prefs.weekStart || 1) + 7) % 7;
+      const startOffset = (firstDay.getDay() - wkStart + 7) % 7;
       const cells = [];
       for (let i = 0; i < 42; i++) {
         const d = new Date(state.calYear, state.calMonth, 1 - startOffset + i);
         cells.push({ iso: toIsoDate(d), num: d.getDate(), inMonth: d.getMonth() === state.calMonth, dObj: d });
       }
       const items = buildVisibleItems(state, cells[0].iso, cells[41].iso);
-      const dows = prefs.weekStart === 0
-        ? (locale.startsWith('en') ? ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] : ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'])
-        : (locale.startsWith('en') ? ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] : ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim']);
+      const dows = (window.IsrPrefs && typeof window.IsrPrefs.getDayHeadersShort === 'function')
+        ? window.IsrPrefs.getDayHeadersShort(wkStart)
+        : (wkStart === 0
+          ? (locale.startsWith('en') ? ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] : ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'])
+          : (locale.startsWith('en') ? ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] : ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim']));
 
       const weeksHtml = [];
       for (let w = 0; w < 6; w++) {
@@ -1143,9 +1171,9 @@
                 ${dayEvs.slice(0, 4).map(ev => {
                   const k = registerItem(ev);
                   const col = (EVENT_COLORS[ev.category] || EVENT_COLORS.blue).hex;
-                  const tm = !ev.all_day ? eventTimeHm(ev.start_dt) + ' ' : '';
+                  const tm = !ev.all_day ? fmtCalTime(ev.start_dt) + ' ' : '';
                   const canDrag = !ev.readonly_shared && ev._kind !== 'birthday' && ev._kind !== 'task';
-                  return `<div class="ml-cal-pill ${ev.status === 'cancelled' ? 'cancelled' : ''}" data-ek="${escHtml(k)}" draggable="${canDrag ? 'true' : 'false'}" style="background:${col}" title="${escHtml(ev.title)}">${ev.rrule ? '🔁 ' : ''}${escHtml(tm + ev.title)}</div>`;
+                  return `<div class="ml-cal-pill ${ev.status === 'cancelled' ? 'cancelled' : ''}" data-ek="${escHtml(k)}" draggable="${canDrag ? 'true' : 'false'}" style="background:${col}" title="${escHtml(fmtCalDt(ev.start_dt, ev.all_day) + ' · ' + ev.title)}">${ev.rrule ? '🔁 ' : ''}${escHtml(tm + ev.title)}</div>`;
                 }).join('')}
                 ${dayEvs.length > 4 ? `<div class="ml-cal-more" data-jump-day="${c.iso}">+${dayEvs.length - 4} ${mT('more', 'autres')}</div>` : ''}
               </div>
@@ -1164,7 +1192,7 @@
         cols.push({ dObj: selDate, iso: toIsoDate(selDate) });
       } else {
         const ws = new Date(selDate);
-        const off = (ws.getDay() - (prefs.weekStart || 1) + 7) % 7;
+        const off = (ws.getDay() - wkStart + 7) % 7;
         ws.setDate(ws.getDate() - off);
         for (let i = 0; i < 7; i++) {
           const d = new Date(ws.getFullYear(), ws.getMonth(), ws.getDate() + i);
@@ -1179,15 +1207,15 @@
 
       bodyHtml = `
         <div class="cal-time-wrap">
-          <div class="cal-time-head" style="grid-template-columns:54px repeat(${cols.length}, minmax(0,1fr))">
+          <div class="cal-time-head" style="grid-template-columns:64px repeat(${cols.length}, minmax(0,1fr))">
             <div class="cal-time-corner"></div>
             ${cols.map(c => `
-              <div class="cal-time-colhdr ${c.iso === todayIso ? 'today' : ''}">
+              <div class="cal-time-colhdr ${c.iso === todayIso ? 'today' : ''}" title="${escHtml(fmtCalDate(c.dObj))}">
                 <span>${c.dObj.toLocaleDateString(locale, { weekday: 'short' })}</span>
                 <strong>${c.dObj.getDate()}</strong>
               </div>`).join('')}
           </div>
-          <div class="cal-allday-row" style="grid-template-columns:54px repeat(${cols.length}, minmax(0,1fr))">
+          <div class="cal-allday-row" style="grid-template-columns:64px repeat(${cols.length}, minmax(0,1fr))">
             <div class="cal-allday-lbl">${mT('All day', 'Journée')}</div>
             ${cols.map(c => {
               const adEvs = items.filter(ev => ev.all_day && ev._occDate <= c.iso && ev._occEndDate >= c.iso);
@@ -1202,9 +1230,9 @@
             }).join('')}
           </div>
           <div class="cal-time-scroll">
-            <div class="cal-time-body" style="grid-template-columns:54px repeat(${cols.length}, minmax(0,1fr))">
+            <div class="cal-time-body" style="grid-template-columns:64px repeat(${cols.length}, minmax(0,1fr))">
               <div class="cal-hours-gutter">
-                ${hours.map(h => `<div class="cal-hour-lbl" style="height:${hourH}px">${pad2(h)}:00</div>`).join('')}
+                ${hours.map(h => `<div class="cal-hour-lbl" style="height:${hourH}px">${escHtml(fmtCalTime(`${pad2(h)}:00`))}</div>`).join('')}
               </div>
               ${cols.map(c => {
                 const timed = items.filter(ev => !ev.all_day && ev._occDate === c.iso);
@@ -1220,9 +1248,10 @@
                       const topPx = (stM / 60) * hourH;
                       const hPx = Math.max(22, ((enM - stM) / 60) * hourH - 2);
                       const canDrag = !ev.readonly_shared && ev._kind !== 'birthday' && ev._kind !== 'task';
+                      const dispTm = fmtCalTime(ev.start_dt);
                       return `
-                        <div class="cal-time-ev ${ev.status === 'cancelled' ? 'cancelled' : ''}" data-ek="${escHtml(k)}" draggable="${canDrag ? 'true' : 'false'}" style="top:${topPx}px;height:${hPx}px;background:${col}" title="${escHtml(ev.title)}">
-                          <div style="font-weight:700;font-size:.73rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${ev.rrule ? '🔁 ' : ''}${escHtml(eventTimeHm(ev.start_dt))} ${escHtml(ev.title)}</div>
+                        <div class="cal-time-ev ${ev.status === 'cancelled' ? 'cancelled' : ''}" data-ek="${escHtml(k)}" draggable="${canDrag ? 'true' : 'false'}" style="top:${topPx}px;height:${hPx}px;background:${col}" title="${escHtml(fmtCalDt(ev.start_dt, false) + ' · ' + ev.title)}">
+                          <div style="font-weight:700;font-size:.73rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${ev.rrule ? '🔁 ' : ''}${escHtml(dispTm)} ${escHtml(ev.title)}</div>
                           ${hPx > 34 && ev.location ? `<div style="font-size:.66rem;opacity:.9;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">📍 ${escHtml(ev.location)}</div>` : ''}
                         </div>`;
                     }).join('')}
@@ -1240,7 +1269,7 @@
       const monthsHtml = [];
       for (let mo = 0; mo < 12; mo++) {
         const mf = new Date(state.calYear, mo, 1);
-        const mOff = (mf.getDay() - (prefs.weekStart || 1) + 7) % 7;
+        const mOff = (mf.getDay() - wkStart + 7) % 7;
         const mName = mf.toLocaleDateString(locale, { month: 'long' });
         const dCells = [];
         for (let i = 0; i < 42; i++) {
@@ -1249,7 +1278,7 @@
           const inM = d.getMonth() === mo;
           const cnt = inM ? (countByDay[iso] || 0) : 0;
           const heat = cnt >= 3 ? 'h3' : (cnt === 2 ? 'h2' : (cnt === 1 ? 'h1' : ''));
-          dCells.push(`<button type="button" class="cal-yr-day ${inM ? '' : 'other'} ${iso === todayIso ? 'today' : ''} ${heat}" data-jump-day="${iso}" title="${cnt ? `${cnt} événement(s)` : iso}">${inM ? d.getDate() : ''}</button>`);
+          dCells.push(`<button type="button" class="cal-yr-day ${inM ? '' : 'other'} ${iso === todayIso ? 'today' : ''} ${heat}" data-jump-day="${iso}" title="${escHtml(fmtCalDate(d))}${cnt ? ` · ${cnt} événement(s)` : ''}">${inM ? d.getDate() : ''}</button>`);
         }
         monthsHtml.push(`
           <div class="cal-yr-card">
@@ -1281,11 +1310,17 @@
             const k = registerItem(ev);
             const col = (EVENT_COLORS[ev.category] || EVENT_COLORS.blue).hex;
             const hasConf = conflictIds.has(k);
+            const startDisp = fmtCalDt(ev.start_dt, ev.all_day);
+            let endDisp = '';
+            if (ev.end_dt && ev.end_dt !== ev.start_dt) {
+              const sameDay = String(ev.start_dt).slice(0, 10) === String(ev.end_dt).slice(0, 10);
+              endDisp = (!ev.all_day && sameDay) ? fmtCalTime(ev.end_dt) : fmtCalDt(ev.end_dt, ev.all_day);
+            }
             return `
               <div class="ml-agenda-card" data-ek="${escHtml(k)}" style="border-left:4px solid ${col}">
                 <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
                   <strong>${ev.rrule ? '🔁 ' : ''}${escHtml(ev.title)} ${hasConf ? '<span class="ml-count-pill" style="background:#ef4444;color:#fff">⚠️ Conflit</span>' : ''} ${ev.readonly_shared && ev._kind !== 'birthday' ? '<span class="ml-count-pill">🤝 Partagé</span>' : ''}</strong>
-                  <span style="font-size:.76rem;color:var(--win-muted)">${escHtml(String(ev.start_dt).replace('T', ' '))}${ev.end_dt && ev.end_dt !== ev.start_dt ? ' → ' + escHtml(String(ev.end_dt).replace('T', ' ')) : ''}</span>
+                  <span style="font-size:.76rem;color:var(--win-muted)">${escHtml(startDisp)}${endDisp ? ' → ' + escHtml(endDisp) : ''}</span>
                 </div>
                 <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:4px;font-size:.77rem;color:var(--win-muted)">
                   ${ev.location ? `<span>📍 ${escHtml(ev.location)}</span>` : ''}

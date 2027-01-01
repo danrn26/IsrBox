@@ -21,7 +21,7 @@
   }
 
   function getTemplates() {
-    const today = new Date().toLocaleDateString();
+    const today = (typeof fmtUserDate === 'function') ? fmtUserDate(new Date()) : new Date().toLocaleDateString();
     return {
       meeting: {
         name: 'meeting-notes.md',
@@ -892,7 +892,7 @@
       } else if (op === 'url_dec') {
         transformPlainText(s => decodeURIComponent(s));
       } else if (op === 'ins_date') {
-        insertTextAtCursor(new Date().toLocaleString());
+        insertTextAtCursor((typeof fmtUserDateTime === 'function') ? fmtUserDateTime(new Date()) : new Date().toLocaleString());
       } else if (op === 'ins_iso') {
         insertTextAtCursor(new Date().toISOString().slice(0, 10));
       } else if (op === 'ins_uuid') {

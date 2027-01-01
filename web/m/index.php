@@ -404,7 +404,8 @@ $jsonFlags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JS
   <!-- Toast Stack -->
   <div id="m-toast-stack" class="m-toast-stack"></div>
 
-  <script>window.ISRBOX_MOBILE_BOOT = <?= json_encode($boot, $jsonFlags) ?>;</script>
+  <script>window.ISRBOX_MOBILE_BOOT = <?= json_encode($boot, $jsonFlags) ?>; window.CUR_USER = (window.ISRBOX_MOBILE_BOOT && window.ISRBOX_MOBILE_BOOT.user) || '';</script>
+  <script src="/js/user-prefs.js?v=<?= htmlspecialchars($app_version) ?>"></script>
   <script src="/m/js/api.js?v=<?= htmlspecialchars($app_version) ?>"></script>
   <script src="/m/js/mobile-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
   <script>

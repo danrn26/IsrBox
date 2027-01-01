@@ -989,7 +989,7 @@
       msg.subject || m.subject || '(Sans objet)',
       `<div style="padding:12px 14px;background:var(--m-surface);border-bottom:1px solid var(--m-border);font-size:.84rem">
         <div><strong>${esc(msg.from || m.from || '')}</strong></div>
-        <div style="color:var(--m-muted);font-size:.78rem;margin-top:2px">${esc(msg.date || m.date || '')}${msg.to ? ' · → ' + esc(msg.to) : ''}</div>
+        <div style="color:var(--m-muted);font-size:.78rem;margin-top:2px">${esc(typeof fmtUserDateTime === 'function' ? fmtUserDateTime(msg.date || m.date || '') : (msg.date || m.date || ''))}${msg.to ? ' · → ' + esc(msg.to) : ''}</div>
       </div>
       ${bodyEl}
       ${attsHtml}`,
@@ -1357,7 +1357,7 @@
             <div class="m-mail-body">
               <div class="m-mail-top">
                 <span class="m-mail-from">${esc(m.from || '')}</span>
-                <span class="m-mail-date">${esc(m.date_short || m.date || '')}</span>
+                <span class="m-mail-date">${esc(typeof fmtUserSmartDate === 'function' ? fmtUserSmartDate(m.date || m.date_short || '') : (m.date_short || m.date || ''))}</span>
               </div>
               <div class="m-mail-subj">${m.has_attachments ? '📎 ' : ''}${esc(m.subject || '(Sans objet)')}</div>
               ${m.snippet ? `<div class="m-mail-snip">${esc(m.snippet)}</div>` : ''}

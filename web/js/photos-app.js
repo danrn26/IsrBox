@@ -20,6 +20,7 @@
 
   function fmtDateFull(ts) {
     if (!ts) return '—';
+    if (typeof fmtUserDateTime === 'function') return fmtUserDateTime(ts);
     const d = new Date(ts * 1000);
     const loc = (typeof getUILocale === 'function') ? getUILocale() : 'fr-FR';
     return d.toLocaleDateString(loc, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });

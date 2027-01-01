@@ -1087,6 +1087,13 @@ def ensure_schema(conn, force=False):
                 INDEX idx_wdap_user (username)
             ) ENGINE=InnoDB
         """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS user_preferences (
+                username VARCHAR(64) PRIMARY KEY,
+                prefs_json MEDIUMTEXT NOT NULL,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        """)
         defaults = {
             "retention_count": "10",
             "sched_days": "*",
@@ -6136,6 +6143,7 @@ def dispatch_command(argv, conn):
             with conn.cursor() as cur:
                 cur.execute("DELETE FROM webdav_app_passwords WHERE username=%s", (u,))
                 cur.execute("DELETE FROM user_2fa WHERE username=%s", (u,))
+                cur.execute("DELETE FROM user_preferences WHERE username=%s", (u,))
             conn.commit()
         except Exception:
             pass
@@ -6147,6 +6155,36 @@ def dispatch_command(argv, conn):
         sync_system_to_db(conn)
         log_audit(conn, "DEL_USER", u, f"Delete folder={del_d}")
         return "OK"
+    elif cmd == "--api-user-prefs-get":
+        u = _validate_username(argv[2])
+        with conn.cursor() as cur:
+            cur.execute("SELECT prefs_json FROM user_preferences WHERE username=%s LIMIT 1", (u,))
+            row = cur.fetchone()
+        if row and row.get("prefs_json"):
+            try:
+                parsed = json.loads(row["prefs_json"])
+                if isinstance(parsed, dict):
+                    return json.dumps(parsed, ensure_ascii=False)
+            except Exception:
+                pass
+        return "{}"
+    elif cmd == "--api-user-prefs-set":
+        u = _validate_username(argv[2])
+        raw = argv[3] if len(argv) > 3 else "{}"
+        if len(raw) > 32768:
+            raise RuntimeError("Preferences payload too large.")
+        parsed = json.loads(raw)
+        if not isinstance(parsed, dict):
+            raise RuntimeError("Invalid preferences JSON.")
+        clean_json = json.dumps(parsed, ensure_ascii=False)
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO user_preferences (username, prefs_json) VALUES (%s, %s) "
+                "ON DUPLICATE KEY UPDATE prefs_json=VALUES(prefs_json)",
+                (u, clean_json),
+            )
+        conn.commit()
+        return clean_json
     elif cmd == "--api-add-group":
         data_dir = get_data_dir(conn)
         g = re.sub(r"[^a-zA-Z0-9_-]", "", argv[2])

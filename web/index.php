@@ -906,7 +906,7 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
     <a class="tray-logout-btn" href="?logout=1" title="Déconnexion / Sign out" aria-label="Déconnexion">
       <svg viewBox="0 0 20 20" fill="none" width="15" height="15" aria-hidden="true"><path d="M12.5 5.5V4.2A1.7 1.7 0 0 0 10.8 2.5H5.2A1.7 1.7 0 0 0 3.5 4.2V15.8A1.7 1.7 0 0 0 5.2 17.5H10.8A1.7 1.7 0 0 0 12.5 15.8V14.5M8.5 10H17M14.2 7.2L17 10L14.2 12.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </a>
-    <div id="taskbar-clock" class="taskbar-clock"></div>
+    <div id="taskbar-clock" class="taskbar-clock" onclick="openSettingsWindow('datetime')" title="Date &amp; Heure / Date &amp; Time"></div>
   </div>
 </div>
 
@@ -1077,9 +1077,17 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
       <nav class="adm-nav-list">
         <div class="adm-nav-group">
           <div class="adm-nav-cat" data-i18n="set_cat_personal">Personnalisation</div>
-          <button type="button" class="admin-tab-btn set-tab-btn" data-stab="appearance" data-kw="appearance apparence langue language theme clair gris sombre dark light windows fenetres">
+          <button type="button" class="admin-tab-btn set-tab-btn" data-stab="appearance" data-kw="appearance apparence langue language theme clair gris sombre dark light accent couleur police font compact">
             <span class="adm-nav-ico">🎨</span>
             <span class="adm-nav-lbl" data-i18n="set_tab_appearance">Apparence &amp; Langue</span>
+          </button>
+          <button type="button" class="admin-tab-btn set-tab-btn" data-stab="datetime" data-kw="date heure time horloge clock format 24h 12h region fuseau timezone calendrier semaine week">
+            <span class="adm-nav-ico">🕒</span>
+            <span class="adm-nav-lbl" data-i18n="set_tab_datetime">Date, Heure &amp; Région</span>
+          </button>
+          <button type="button" class="admin-tab-btn set-tab-btn" data-stab="desktop" data-kw="bureau desktop comportement behavior icones icons taille explorateur session fenetres notifications sons export import">
+            <span class="adm-nav-ico">🖥️</span>
+            <span class="adm-nav-lbl" data-i18n="set_tab_desktop">Bureau &amp; Comportement</span>
           </button>
           <button type="button" class="admin-tab-btn set-tab-btn" data-stab="wallpaper" data-kw="wallpaper fond ecran bureau image photo prisme aurore fluide background">
             <span class="adm-nav-ico">🖼️</span>
@@ -1172,6 +1180,8 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
             </div>
           </div>
 
+          <div class="settings-display-extra"></div>
+
           <div class="sec-card">
             <div class="sec-card-head">
               <h3>🪟 <span data-i18n="set_win_title">Fenêtres</span></h3>
@@ -1181,6 +1191,16 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
               <button type="button" class="preset-btn" onclick="openExplorerWindow('home', '', null)" data-i18n="btn_new_exp">+ Nouvelle fenêtre Explorateur</button>
             </div>
           </div>
+        </div>
+
+        <!-- Pane: Date, Time & Region -->
+        <div class="set-pane" data-spane="datetime">
+          <div class="settings-datetime-box"></div>
+        </div>
+
+        <!-- Pane: Desktop & Behavior -->
+        <div class="set-pane" data-spane="desktop">
+          <div class="settings-desktop-box"></div>
         </div>
 
         <!-- Pane: Wallpaper -->
@@ -1610,17 +1630,32 @@ function escHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 }
 
+let _taskbarClockTimer = null;
 function updateClock() {
   const d = new Date();
+  const el = document.getElementById('taskbar-clock');
+  if (!el) return;
+  if (window.IsrPrefs && typeof window.IsrPrefs.formatClock === 'function') {
+    const c = window.IsrPrefs.formatClock(d);
+    el.innerHTML = `${c.time}<br>${c.date}`;
+    return;
+  }
   const lang = typeof currentLang !== 'undefined' ? currentLang : (DEFAULT_LANG || 'en');
   const locale = (typeof getUILocale === 'function') ? getUILocale() : (lang === 'fr' ? 'fr-FR' : lang === 'es' ? 'es-ES' : 'en-GB');
   const tStr = d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
   const dStr = d.toLocaleDateString(locale);
-  const el = document.getElementById('taskbar-clock');
-  if (el) el.innerHTML = `${tStr}<br>${dStr}`;
+  el.innerHTML = `${tStr}<br>${dStr}`;
 }
+function rescheduleTaskbarClock() {
+  if (_taskbarClockTimer) { clearInterval(_taskbarClockTimer); _taskbarClockTimer = null; }
+  const showSec = window.IsrPrefs ? !!window.IsrPrefs.get().clockShowSeconds : false;
+  _taskbarClockTimer = setInterval(updateClock, showSec ? 1000 : 15000);
+}
+window.updateClock = updateClock;
+window.rescheduleTaskbarClock = rescheduleTaskbarClock;
 </script>
 <script src="/js/i18n.js?v=<?= htmlspecialchars($app_version) ?>"></script>
+<script src="/js/user-prefs.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/isrbox-icons.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/desktop-core.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <script src="/js/editor-shared.js?v=<?= htmlspecialchars($app_version) ?>"></script>
@@ -1646,8 +1681,9 @@ function updateClock() {
 <script>
 applyTranslations(document);
 initAppearance();
+if (window.IsrPrefs) window.IsrPrefs.applyVisualPrefs();
 updateClock();
-setInterval(updateClock, 15000);
+rescheduleTaskbarClock();
 renderDesktopShortcuts();
 if (typeof applyUserAppStoreVisibility === 'function') applyUserAppStoreVisibility(userStoreState);
 if (typeof initDesktopIconsGrid === 'function') initDesktopIconsGrid();

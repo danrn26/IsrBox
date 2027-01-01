@@ -986,7 +986,7 @@
       const pg = curPage();
       if (!pg) { showToast(pdfT('Open or create a PDF first.', 'Ouvrez ou créez un PDF d\'abord.', 'Abre un PDF primero.'), 'warn'); return; }
       const locale = (typeof getUILocale === 'function') ? getUILocale() : 'fr-FR';
-      const dateStr = new Date().toLocaleDateString(locale);
+      const dateStr = (typeof fmtUserDate === 'function') ? fmtUserDate(new Date()) : new Date().toLocaleDateString(locale);
       const ann = {
         id: 'a' + (doc.nextId++),
         type: 'text',
