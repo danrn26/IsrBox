@@ -1,0 +1,177 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__ . '/_common.php';
+
+const PRO_ROOT_DIR = '/opt/samba-manager/pro';
+
+function pro_serve_asset(string $relPath): void {
+    $rel = ltrim(trim($relPath), '/');
+    if ($rel === '' || str_contains($rel, '..') || str_contains($rel, '\\') || !preg_match('/^[a-zA-Z0-9._\/-]+$/', $rel)) {
+        http_response_code(400);
+        exit('Invalid asset path.');
+    }
+    $ext = strtolower(pathinfo($rel, PATHINFO_EXTENSION));
+    $mimeMap = [
+        'js'   => 'application/javascript; charset=utf-8',
+        'css'  => 'text/css; charset=utf-8',
+        'svg'  => 'image/svg+xml',
+        'png'  => 'image/png',
+        'jpg'  => 'image/jpeg',
+        'jpeg' => 'image/jpeg',
+        'webp' => 'image/webp',
+        'woff2'=> 'font/woff2',
+        'json' => 'application/json; charset=utf-8',
+    ];
+    if (!isset($mimeMap[$ext])) {
+        http_response_code(403);
+        exit('Asset type not allowed.');
+    }
+    $baseReal = realpath(PRO_ROOT_DIR);
+    $real = $baseReal ? realpath($baseReal . DIRECTORY_SEPARATOR . $rel) : false;
+    if (!$baseReal || !$real || !str_starts_with($real, $baseReal . DIRECTORY_SEPARATOR) || !is_file($real)) {
+        http_response_code(404);
+        exit('Pro asset not found.');
+    }
+    while (ob_get_level() > 0) { @ob_end_clean(); }
+    header('X-Content-Type-Options: nosniff');
+    header('Content-Type: ' . $mimeMap[$ext]);
+    header('Cache-Control: private, max-age=300');
+    header('Content-Length: ' . (int)filesize($real));
+    readfile($real);
+    exit;
+}
+
+// GET authenticated Pro static asset (JS/CSS/image)
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['asset'])) {
+    api_require_auth();
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        @session_write_close();
+    }
+    pro_serve_asset((string)$_GET['asset']);
+}
+
+// GET unauthenticated public login branding asset (strictly allowlisted via manifest.json -> login_css)
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['public_asset'])) {
+    $reqRel = ltrim(trim((string)$_GET['public_asset']), '/');
+    [$rc, $out] = call_mgr(['--api-pro-status'], 6);
+    $st = ($rc === 0) ? json_decode($out, true) : null;
+    if (!is_array($st) || empty($st['pro_active'])) {
+        http_response_code(404);
+        exit;
+    }
+    // Only allow CSS files explicitly declared in active Pro css list
+    $allowedCss = is_array($st['css'] ?? null) ? $st['css'] : [];
+    if (!in_array($reqRel, $allowedCss, true) || strtolower(pathinfo($reqRel, PATHINFO_EXTENSION)) !== 'css') {
+        http_response_code(403);
+        exit;
+    }
+    pro_serve_asset($reqRel);
+}
+
+api_require_post();
+$action = trim((string)($_POST['action'] ?? ''));
+
+switch ($action) {
+    case 'status': {
+        api_require_auth();
+        if (session_status() === PHP_SESSION_ACTIVE) { @session_write_close(); }
+        [$rc, $out] = call_mgr(['--api-pro-status'], 10);
+        if ($rc !== 0) api_json(['ok' => false, 'error' => $out]);
+        api_json(json_decode($out, true) ?: ['ok' => false, 'error' => 'Invalid response']);
+    }
+
+    case 'call': {
+        $ctx = api_require_auth();
+        if (session_status() === PHP_SESSION_ACTIVE) { @session_write_close(); }
+        $cmd = trim((string)($_POST['cmd'] ?? ''));
+        if (!preg_match('/^[a-z0-9][a-z0-9_-]{0,63}$/', $cmd)) {
+            api_json(['ok' => false, 'error' => 'Invalid Pro command.'], 400);
+        }
+        $payload = (string)($_POST['payload'] ?? '{}');
+        [$rc, $out] = call_mgr([
+            '--api-pro-exec',
+            $cmd,
+            (string)$ctx['user'],
+            $ctx['is_admin'] ? '1' : '0',
+            $payload,
+        ], 30);
+        if ($rc !== 0) api_json(['ok' => false, 'error' => $out]);
+        $dec = json_decode($out, true);
+        api_json(is_array($dec) ? $dec : ['ok' => true, 'result' => $out]);
+    }
+
+    case 'license_save': {
+        api_require_admin();
+        if (session_status() === PHP_SESSION_ACTIVE) { @session_write_close(); }
+        $key = trim((string)($_POST['license_key'] ?? ''));
+        [$rc, $out] = call_mgr(['--api-pro-license-save', $key], 15);
+        if ($rc !== 0) api_json(['ok' => false, 'error' => $out]);
+        api_json(json_decode($out, true) ?: ['ok' => false, 'error' => 'Invalid response']);
+    }
+
+    case 'license_clear': {
+        api_require_admin();
+        if (session_status() === PHP_SESSION_ACTIVE) { @session_write_close(); }
+        [$rc, $out] = call_mgr(['--api-pro-license-clear'], 10);
+        if ($rc !== 0) api_json(['ok' => false, 'error' => $out]);
+        api_json(json_decode($out, true) ?: ['ok' => true]);
+    }
+
+    case 'pack_install': {
+        api_require_admin();
+        if (session_status() === PHP_SESSION_ACTIVE) { @session_write_close(); }
+        if (empty($_FILES['pack']) || !is_uploaded_file($_FILES['pack']['tmp_name'])) {
+            api_json(['ok' => false, 'error' => 'Archive Pro (.tar.gz) manquante.']);
+        }
+        $sz = (int)($_FILES['pack']['size'] ?? 0);
+        if ($sz <= 0 || $sz > 120 * 1024 * 1024) {
+            api_json(['ok' => false, 'error' => 'Taille d’archive invalide (max 120 Mo).']);
+        }
+        if (!is_dir(TMP_UPLOAD_DIR)) {
+            @mkdir(TMP_UPLOAD_DIR, 0770, true);
+        }
+        $staged = TMP_UPLOAD_DIR . '/propack_' . bin2hex(random_bytes(10)) . '.tar.gz';
+        if (!@move_uploaded_file($_FILES['pack']['tmp_name'], $staged)) {
+            api_json(['ok' => false, 'error' => 'Échec réception de l’archive Pro.']);
+        }
+        @chmod($staged, 0640);
+        try {
+            [$rc, $out] = call_mgr(['--api-pro-pack-install', $staged], 60);
+            if ($rc !== 0) api_json(['ok' => false, 'error' => $out]);
+            api_json(json_decode($out, true) ?: ['ok' => false, 'error' => 'Invalid response']);
+        } finally {
+            if (is_file($staged)) @unlink($staged);
+        }
+    }
+
+    case 'pack_remove': {
+        api_require_admin();
+        if (session_status() === PHP_SESSION_ACTIVE) { @session_write_close(); }
+        [$rc, $out] = call_mgr(['--api-pro-pack-remove'], 20);
+        if ($rc !== 0) api_json(['ok' => false, 'error' => $out]);
+        api_json(json_decode($out, true) ?: ['ok' => true]);
+    }
+
+    case 'update_cfg': {
+        api_require_admin();
+        if (session_status() === PHP_SESSION_ACTIVE) { @session_write_close(); }
+        $payload = json_encode([
+            'update_url' => trim((string)($_POST['update_url'] ?? '')),
+            'channel'    => trim((string)($_POST['channel'] ?? 'stable')),
+        ], JSON_UNESCAPED_UNICODE);
+        [$rc, $out] = call_mgr(['--api-pro-update-cfg', $payload], 15);
+        if ($rc !== 0) api_json(['ok' => false, 'error' => $out]);
+        api_json(json_decode($out, true) ?: ['ok' => true]);
+    }
+
+    case 'update_online': {
+        api_require_admin();
+        if (session_status() === PHP_SESSION_ACTIVE) { @session_write_close(); }
+        [$rc, $out] = call_mgr(['--api-pro-update-online'], 90);
+        if ($rc !== 0) api_json(['ok' => false, 'error' => $out]);
+        api_json(json_decode($out, true) ?: ['ok' => false, 'error' => 'Invalid response']);
+    }
+
+    default:
+        api_json(['ok' => false, 'error' => 'Action Pro inconnue.']);
+}

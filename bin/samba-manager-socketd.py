@@ -71,6 +71,12 @@ NOTES_MUTATING_CMDS = {
     "--api-notes-att-add", "--api-notes-att-del",
 }
 
+PRO_MUTATING_CMDS = {
+    "--api-pro-license-save", "--api-pro-license-clear",
+    "--api-pro-pack-install", "--api-pro-pack-remove",
+    "--api-pro-update-cfg", "--api-pro-update-online", "--api-pro-exec",
+}
+
 # Read-only high-frequency commands eligible for short-TTL RAM caching:
 # command -> (ttl_seconds, tags_builder)
 CACHEABLE_CMDS = {
@@ -85,6 +91,7 @@ CACHEABLE_CMDS = {
     "--api-store-user-get": (30.0, lambda a: ("store", f"store:{a[1]}" if len(a) > 1 else "store")),
     "--api-store-admin-get": (30.0, lambda a: ("store", "global")),
     "--api-perf-status": (10.0, lambda a: ("perf", "global")),
+    "--api-pro-status": (30.0, lambda a: ("pro", "global")),
 }
 
 
@@ -204,6 +211,8 @@ def _invalidate_for_command(cmd, str_args):
         RESP_CACHE.invalidate_tags(("chat",))
     elif cmd in NOTES_MUTATING_CMDS:
         RESP_CACHE.invalidate_tags(("notes",))
+    elif cmd in PRO_MUTATING_CMDS:
+        RESP_CACHE.invalidate_tags(("pro", "status"))
 
 
 def _get_live_perf_bundle():

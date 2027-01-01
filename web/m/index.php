@@ -300,6 +300,21 @@ $boot = [
     'officeReady' => $office_ready,
     'initFiles' => $fdata,
 ];
+$pro_state = ['edition' => 'community', 'pro_active' => false, 'pro_version' => '', 'mobile_js' => [], 'mobile_css' => []];
+if (!$force_2fa_setup) {
+    [$prRc, $prJson] = call_mgr(['--api-pro-status'], 6);
+    if ($prRc === 0) {
+        $prDec = json_decode($prJson, true);
+        if (is_array($prDec) && !empty($prDec['ok'])) {
+            $pro_state = $prDec;
+        }
+    }
+}
+$boot['pro'] = [
+    'edition' => $pro_state['edition'] ?? 'community',
+    'pro_active' => !empty($pro_state['pro_active']),
+    'pro_version' => (string)($pro_state['pro_version'] ?? ''),
+];
 $jsonFlags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
 ?>
 <!DOCTYPE html>
@@ -323,6 +338,11 @@ $jsonFlags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JS
     })();
   </script>
   <link rel="stylesheet" href="/m/css/mobile.css?v=<?= htmlspecialchars($app_version) ?>">
+<?php if (!empty($pro_state['pro_active']) && !empty($pro_state['mobile_css'])): ?>
+<?php foreach ($pro_state['mobile_css'] as $pMobCss): ?>
+  <link rel="stylesheet" href="/api/pro.php?asset=<?= urlencode((string)$pMobCss) ?>&amp;v=<?= htmlspecialchars((string)($pro_state['pro_version'] ?? $app_version)) ?>">
+<?php endforeach; ?>
+<?php endif; ?>
 </head>
 <body>
   <div id="m-app" class="m-shell">
@@ -411,6 +431,11 @@ $jsonFlags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JS
   <script src="/js/user-prefs.js?v=<?= htmlspecialchars($app_version) ?>"></script>
   <script src="/m/js/api.js?v=<?= htmlspecialchars($app_version) ?>"></script>
   <script src="/m/js/mobile-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
+<?php if (!empty($pro_state['pro_active']) && !empty($pro_state['mobile_js'])): ?>
+<?php foreach ($pro_state['mobile_js'] as $pMobJs): ?>
+  <script src="/api/pro.php?asset=<?= urlencode((string)$pMobJs) ?>&amp;v=<?= htmlspecialchars((string)($pro_state['pro_version'] ?? $app_version)) ?>"></script>
+<?php endforeach; ?>
+<?php endif; ?>
   <script>
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/m/sw.js', { scope: '/m/' }).catch(function(){});

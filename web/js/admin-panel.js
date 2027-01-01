@@ -93,8 +93,16 @@ function admGetTabMeta(tab) {
       ico: '📈', catKey: 'adm_cat_apps',
       sub: fwTri('Live CPU, RAM, SMB sessions, network traffic, Fail2ban jails and audit trail.', 'CPU, RAM, sessions SMB actives, trafic réseau, jails Fail2ban et journal d\'audit en direct.', 'CPU, RAM, sesiones SMB activas, tráfico de red, jails Fail2ban y registro de auditoría en vivo.')
     },
+    pro: {
+      ico: '👑', catKey: 'adm_cat_apps',
+      sub: fwTri('Manage IsrBox Community / Pro edition, Ed25519 license key and modular Pro packs.', 'Gérez l\'édition IsrBox Community / Pro, votre clé de licence signée Ed25519 et vos modules Pro.', 'Gestiona la edición IsrBox Pro, la clave de licencia Ed25519 y los módulos Pro.')
+    },
   };
-  return map[tab] || map.overview;
+  if (map[tab]) return map[tab];
+  const proTabs = (window.ISRBOX_PRO && Array.isArray(window.ISRBOX_PRO.admin_tabs)) ? window.ISRBOX_PRO.admin_tabs : [];
+  const pt = proTabs.find(x => x.id === tab);
+  if (pt) return { ico: pt.icon || '👑', catKey: 'adm_cat_apps', sub: pt.label || pt.id, customTitle: pt.label || pt.id };
+  return map.overview;
 }
 
 function _admNormalizeRoute(tab, subTab = null) {
@@ -563,7 +571,7 @@ function renderAdminHub(meta, opts = {}) {
 
   const tabMeta = admGetTabMeta(tab);
   const subMeta = activeSub ? admGetSubMeta(tab, activeSub) : null;
-  const tabTitle = t('tab_' + tab);
+  const tabTitle = tabMeta.customTitle || t('tab_' + tab);
   const subTitle = subMeta ? t(subMeta.key) : '';
   meta.titleEl.textContent = subTitle ? `${t('desk_admin')} — ${tabTitle} · ${subTitle}` : `${t('desk_admin')} — ${tabTitle}`;
   meta.taskLabelEl.textContent = t('desk_admin');
@@ -1025,6 +1033,15 @@ function renderAdminHub(meta, opts = {}) {
       monPatchDashboardLive(box, d);
     } else if (box) {
       box.innerHTML = renderMonitoringView(d, logs, monSub, keepFailsOpen);
+    }
+  } else if (tab === 'pro') {
+    if (box) renderAdminProTab(box, meta);
+  } else {
+    const proTabs = (window.ISRBOX_PRO && Array.isArray(window.ISRBOX_PRO.admin_tabs)) ? window.ISRBOX_PRO.admin_tabs : [];
+    const pt = proTabs.find(x => x.id === tab);
+    if (pt && box && pt.render_fn && typeof window[pt.render_fn] === 'function') {
+      box.innerHTML = '';
+      window[pt.render_fn](box, { meta, status: d });
     }
   }
 }
@@ -6421,6 +6438,214 @@ window.admChatPeerPing = admChatPeerPing;
 window.admChatPeerToggle = admChatPeerToggle;
 window.admChatPeerDel = admChatPeerDel;
 window.admChatFlushOutbox = admChatFlushOutbox;
+
+/* ============================================================================
+   ADMIN TAB: PRO EDITION, ED25519 LICENSE & MODULAR PRO PACKS (v0.54.0)
+   ============================================================================ */
+async function admProApi(action, params = {}, fileObj = null) {
+  const fd = new FormData();
+  if (typeof CSRF_TOKEN !== 'undefined' && CSRF_TOKEN) fd.append('csrf_token', CSRF_TOKEN);
+  fd.append('action', action);
+  Object.entries(params || {}).forEach(([k, v]) => {
+    if (v !== undefined && v !== null) fd.append(k, String(v));
+  });
+  if (fileObj) fd.append('pack', fileObj, fileObj.name || 'isrbox-pro.tar.gz');
+  const r = await fetch('/api/pro.php', { method: 'POST', body: fd, credentials: 'same-origin' });
+  return await r.json();
+}
+
+async function renderAdminProTab(box, meta) {
+  box.innerHTML = `<div class="adm-card" style="padding:20px;color:var(--win-muted);">⏳ ${escHtml(fwTri('Loading Pro Edition status…', 'Chargement du statut Édition Pro…', 'Cargando…'))}</div>`;
+  let st = null;
+  try {
+    st = await admProApi('status');
+  } catch (e) {
+    box.innerHTML = `<div class="adm-card" style="padding:18px;color:#f87171;">⚠️ ${escHtml(e.message || 'Error')}</div>`;
+    return;
+  }
+  if (!st || !st.ok) {
+    box.innerHTML = `<div class="adm-card" style="padding:18px;color:#f87171;">⚠️ ${escHtml((st && st.error) || 'Erreur')}</div>`;
+    return;
+  }
+
+  const lic = st.license || {};
+  const isPro = !!st.pro_active;
+  const mods = Array.isArray(st.modules) ? st.modules : [];
+  const ucfg = st.update_config || { update_url: '', channel: 'stable' };
+
+  const statusBadge = isPro
+    ? `<span class="tag" style="background:rgba(245,158,11,.22);color:#fbbf24;border:1px solid rgba(245,158,11,.45);font-weight:700;">👑 IsrBox Pro ${escHtml(st.pro_version || '')}</span>`
+    : `<span class="tag" style="background:rgba(56,189,248,.16);color:#38bdf8;border:1px solid rgba(56,189,248,.35);font-weight:700;">🌐 IsrBox Community (AGPLv3)</span>`;
+
+  let licSummary = '';
+  if (st.license_valid) {
+    const expTxt = lic.expires_at
+      ? `${escHtml(lic.expires_at)}${lic.days_left !== null && lic.days_left !== undefined ? ` (${lic.days_left} j)` : ''}`
+      : fwTri('Perpetual', 'Perpétuelle', 'Perpetua');
+    const maxUTxt = lic.max_users > 0 ? `${st.user_count} / ${lic.max_users}` : `${st.user_count} / ∞`;
+    licSummary = `
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:12px;">
+        <div class="adm-stat-mini"><small>${escHtml(fwTri('Customer', 'Titulaire', 'Cliente'))}</small><strong>${escHtml(lic.customer || '—')}</strong></div>
+        <div class="adm-stat-mini"><small>${escHtml(fwTri('Plan', 'Formule', 'Plan'))}</small><strong style="text-transform:uppercase;color:#fbbf24;">${escHtml(lic.plan || 'pro')}</strong></div>
+        <div class="adm-stat-mini"><small>${escHtml(fwTri('Expiration', 'Expiration', 'Caducidad'))}</small><strong>${expTxt}</strong></div>
+        <div class="adm-stat-mini"><small>${escHtml(fwTri('Users', 'Utilisateurs', 'Usuarios'))}</small><strong style="${st.user_limit_exceeded ? 'color:#f87171;' : ''}">${escHtml(maxUTxt)}</strong></div>
+      </div>
+      ${st.user_limit_exceeded ? `<div style="margin-top:10px;padding:8px 11px;border-radius:8px;background:rgba(239,68,68,.16);color:#f87171;font-size:.82rem;">⚠️ ${escHtml(fwTri('User quota exceeded for this license.', 'Nombre d’utilisateurs dépassé pour cette licence.', 'Límite de usuarios excedido.'))}</div>` : ''}
+    `;
+  } else {
+    const reasonLabels = {
+      no_license: fwTri('No Pro license installed. All Community features remain 100% free and active.', 'Aucune licence Pro installée. Toutes les fonctions Community restent 100 % libres et actives.', 'Sin licencia Pro.'),
+      pubkey_not_configured: fwTri('Ed25519 public key (bin/pro_public.pem) is not configured yet.', 'Clé publique Ed25519 (bin/pro_public.pem) pas encore configurée.', 'Clave pública no configurada.'),
+      expired: fwTri('Pro license has expired.', 'Votre licence Pro a expiré.', 'Licencia caducada.'),
+      invalid_signature: fwTri('Invalid Ed25519 signature.', 'Signature Ed25519 invalide.', 'Firma inválida.'),
+    };
+    licSummary = `<p style="margin:10px 0 0;font-size:.84rem;color:var(--win-muted);">${escHtml(reasonLabels[st.license_reason] || st.license_reason)}</p>`;
+  }
+
+  const modsHtml = mods.length
+    ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px;margin-top:10px;">
+        ${mods.map(m => `
+          <div style="padding:10px 12px;border-radius:10px;border:1px solid var(--win-border);background:var(--win-layer);">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+              <strong>${escHtml(m.icon || '👑')} ${escHtml(m.name)}</strong>
+              <span class="tag" style="font-size:.7rem;margin:0;">v${escHtml(m.version || st.pro_version)}</span>
+            </div>
+            ${m.description ? `<div style="font-size:.78rem;color:var(--win-muted);margin-top:5px;">${escHtml(m.description)}</div>` : ''}
+          </div>
+        `).join('')}
+      </div>`
+    : `<p style="margin:8px 0 0;font-size:.82rem;color:var(--win-muted);">${escHtml(fwTri('No Pro module pack installed in /opt/samba-manager/pro/.', 'Aucun pack de modules Pro installé dans /opt/samba-manager/pro/.', 'Sin módulos Pro instalados.'))}</p>`;
+
+  box.innerHTML = `
+    <div style="display:flex;flex-direction:column;gap:14px;">
+      <div class="adm-card" style="padding:16px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+          <div>
+            <h3 style="margin:0 0 4px;">👑 ${escHtml(fwTri('Edition & Signed License (Ed25519)', 'Édition & Licence signée (Ed25519)', 'Edición y Licencia (Ed25519)'))}</h3>
+            <div style="font-size:.8rem;color:var(--win-muted);">${escHtml(fwTri('Offline cryptographic verification — Community updates never overwrite Pro modules.', 'Vérification cryptographique hors-ligne — les mises à jour Community préservent vos modules Pro.', 'Verificación criptográfica sin conexión.'))}</div>
+          </div>
+          ${statusBadge}
+        </div>
+        ${licSummary}
+        <div style="margin-top:14px;display:flex;flex-direction:column;gap:8px;">
+          <label style="font-size:.78rem;font-weight:700;color:var(--win-muted);">${escHtml(fwTri('Paste IsrBox Pro License Key', 'Coller votre clé de licence IsrBox Pro', 'Pegar clave de licencia'))}</label>
+          <textarea id="adm-pro-key-inp" rows="2" placeholder="ISRBOX-PRO.eyJ..." style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--win-border);background:var(--win-bg);color:var(--win-text);font-family:monospace;font-size:.8rem;">${escHtml(st.license_masked || '')}</textarea>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="cmd-btn primary" id="adm-pro-key-save">🔑 ${escHtml(fwTri('Activate license', 'Activer la licence', 'Activar licencia'))}</button>
+            ${st.license_masked ? `<button type="button" class="cmd-btn" id="adm-pro-key-clear" style="color:#f87171;">🗑️ ${escHtml(fwTri('Remove license', 'Retirer la licence', 'Quitar licencia'))}</button>` : ''}
+          </div>
+        </div>
+      </div>
+
+      <div class="adm-card" style="padding:16px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+          <div>
+            <h3 style="margin:0 0 4px;">📦 ${escHtml(fwTri('Pro Modules Pack (.tar.gz)', 'Pack de modules Pro (.tar.gz)', 'Paquete de módulos Pro'))}</h3>
+            <div style="font-size:.8rem;color:var(--win-muted);">${escHtml(st.pro_installed ? `Installé : v${st.pro_version} (${mods.length} module(s))` : fwTri('Install an official IsrBox Pro .tar.gz archive offline.', 'Installez un pack officiel IsrBox Pro (.tar.gz) directement depuis votre poste.', 'Instalar archivo .tar.gz.'))}</div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <label class="cmd-btn primary" style="cursor:pointer;">
+              ⬆️ ${escHtml(fwTri('Install / Update .tar.gz', 'Installer / MAJ (.tar.gz)', 'Instalar .tar.gz'))}
+              <input type="file" id="adm-pro-pack-file" accept=".tar.gz,.tgz,application/gzip" style="display:none;">
+            </label>
+            ${st.pro_installed ? `<button type="button" class="cmd-btn" id="adm-pro-pack-del" style="color:#f87171;">🗑️ ${escHtml(fwTri('Uninstall Pro pack', 'Désinstaller le pack', 'Desinstalar'))}</button>` : ''}
+          </div>
+        </div>
+        ${modsHtml}
+      </div>
+
+      <div class="adm-card" style="padding:16px;">
+        <h3 style="margin:0 0 4px;">☁️ ${escHtml(fwTri('Pro Update Server (Optional)', 'Serveur de mises à jour Pro (optionnel)', 'Servidor de actualizaciones Pro'))}</h3>
+        <div style="font-size:.8rem;color:var(--win-muted);margin-bottom:10px;">${escHtml(fwTri('Configure your private Pro release endpoint to pull Pro updates in 1 click using your license key.', 'Configurez l’URL de votre serveur de releases Pro (ex: https://updates.isrbox.com/pro/latest.tar.gz) pour mettre à jour Pro en 1 clic.', 'Configura la URL del servidor de actualizaciones Pro.'))}</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <input type="url" id="adm-pro-upd-url" value="${escHtml(ucfg.update_url || '')}" placeholder="https://updates.isrbox.com/pro/latest.tar.gz" style="flex:1;min-width:240px;padding:7px 10px;border-radius:8px;border:1px solid var(--win-border);background:var(--win-bg);color:var(--win-text);font-size:.83rem;">
+          <select id="adm-pro-upd-ch" style="padding:7px 10px;border-radius:8px;border:1px solid var(--win-border);background:var(--win-bg);color:var(--win-text);font-size:.83rem;">
+            <option value="stable" ${ucfg.channel === 'stable' ? 'selected' : ''}>Stable</option>
+            <option value="beta" ${ucfg.channel === 'beta' ? 'selected' : ''}>Beta</option>
+          </select>
+          <button type="button" class="cmd-btn" id="adm-pro-upd-save">💾 ${escHtml(fwTri('Save', 'Enregistrer', 'Guardar'))}</button>
+          ${ucfg.update_url ? `<button type="button" class="cmd-btn primary" id="adm-pro-upd-run">🔄 ${escHtml(fwTri('Update Pro now', 'Mettre à jour Pro', 'Actualizar Pro'))}</button>` : ''}
+        </div>
+      </div>
+    </div>
+  `;
+
+  box.querySelector('#adm-pro-key-save')?.addEventListener('click', async () => {
+    const val = (box.querySelector('#adm-pro-key-inp')?.value || '').trim();
+    if (!val || val.includes('…')) {
+      showToast(fwTri('Please paste a full ISRBOX-PRO key.', 'Collez la clé complète ISRBOX-PRO.', 'Pega la clave completa.'), 'err');
+      return;
+    }
+    const r = await admProApi('license_save', { license_key: val });
+    if (r && r.ok) {
+      showToast(fwTri('Pro license activated! Reload page to load Pro UI modules.', 'Licence Pro activée ! Rechargez la page pour charger les modules Pro.', 'Licencia activada.'), 'ok');
+      renderAdminProTab(box, meta);
+    } else {
+      showToast((r && r.error) || 'Erreur', 'err');
+    }
+  });
+
+  box.querySelector('#adm-pro-key-clear')?.addEventListener('click', async () => {
+    if (!confirm(fwTri('Remove stored Pro license key?', 'Retirer la clé de licence Pro ?', '¿Eliminar licencia?'))) return;
+    const r = await admProApi('license_clear');
+    if (r && r.ok) {
+      showToast(fwTri('License removed.', 'Licence retirée.', 'Licencia eliminada.'), 'ok');
+      renderAdminProTab(box, meta);
+    }
+  });
+
+  box.querySelector('#adm-pro-pack-file')?.addEventListener('change', async (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    showToast(fwTri('Installing Pro pack…', 'Installation du pack Pro en cours…', 'Instalando…'), 'ok');
+    const r = await admProApi('pack_install', {}, f);
+    e.target.value = '';
+    if (r && r.ok) {
+      showToast(fwTri('Pro pack installed! Reloading UI recommended.', 'Pack Pro installé ! Rechargez la page (F5) pour activer les modules.', 'Pack Pro instalado.'), 'ok');
+      renderAdminProTab(box, meta);
+    } else {
+      showToast((r && r.error) || 'Erreur installation', 'err');
+    }
+  });
+
+  box.querySelector('#adm-pro-pack-del')?.addEventListener('click', async () => {
+    if (!confirm(fwTri('Uninstall all Pro modules? Community features are untouched.', 'Désinstaller le pack Pro ? Les fonctions Community restent intactes.', '¿Desinstalar pack Pro?'))) return;
+    const r = await admProApi('pack_remove');
+    if (r && r.ok) {
+      showToast(fwTri('Pro pack removed.', 'Pack Pro désinstallé.', 'Pack eliminado.'), 'ok');
+      renderAdminProTab(box, meta);
+    }
+  });
+
+  box.querySelector('#adm-pro-upd-save')?.addEventListener('click', async () => {
+    const url = (box.querySelector('#adm-pro-upd-url')?.value || '').trim();
+    const ch = box.querySelector('#adm-pro-upd-ch')?.value || 'stable';
+    const r = await admProApi('update_cfg', { update_url: url, channel: ch });
+    if (r && r.ok) {
+      showToast(fwTri('Pro update config saved.', 'Configuration mise à jour Pro enregistrée.', 'Guardado.'), 'ok');
+      renderAdminProTab(box, meta);
+    } else {
+      showToast((r && r.error) || 'Erreur', 'err');
+    }
+  });
+
+  box.querySelector('#adm-pro-upd-run')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      const r = await admProApi('update_online');
+      if (r && r.ok) {
+        showToast(fwTri('Pro updated! Reload page to apply.', 'IsrBox Pro mis à jour ! Rechargez la page.', 'Actualizado.'), 'ok');
+        renderAdminProTab(box, meta);
+      } else {
+        showToast((r && r.error) || 'Erreur mise à jour Pro', 'err');
+      }
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
 
 
 

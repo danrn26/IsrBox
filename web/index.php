@@ -552,6 +552,16 @@ if (!$force_2fa_setup) {
         }
     }
 }
+$pro_state = ['edition' => 'community', 'pro_active' => false, 'pro_version' => '', 'apps' => [], 'admin_tabs' => [], 'js' => [], 'css' => []];
+if (!$force_2fa_setup) {
+    [$prRc, $prJson] = call_mgr(['--api-pro-status'], 6);
+    if ($prRc === 0) {
+        $prDec = json_decode($prJson, true);
+        if (is_array($prDec) && !empty($prDec['ok'])) {
+            $pro_state = $prDec;
+        }
+    }
+}
 $ip_addr = (string)($_SERVER['SERVER_ADDR'] ?? '');
 if ($ip_addr === '' || $ip_addr === '127.0.0.1' || $ip_addr === '::1') {
     $ip_addr = (string)($_SERVER['HTTP_HOST'] ?? $hostname);
@@ -594,6 +604,11 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
 <link rel="stylesheet" href="/css/solitaire-app.css?v=<?= htmlspecialchars($app_version) ?>">
 <link rel="stylesheet" href="/css/mines-app.css?v=<?= htmlspecialchars($app_version) ?>">
 <link rel="stylesheet" href="/css/photos-app.css?v=<?= htmlspecialchars($app_version) ?>">
+<?php if (!empty($pro_state['pro_active']) && !empty($pro_state['css'])): ?>
+<?php foreach ($pro_state['css'] as $proCss): ?>
+<link rel="stylesheet" href="/api/pro.php?asset=<?= urlencode((string)$proCss) ?>&amp;v=<?= htmlspecialchars((string)($pro_state['pro_version'] ?? $app_version)) ?>">
+<?php endforeach; ?>
+<?php endif; ?>
 </head>
 <body>
 
@@ -1515,6 +1530,21 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
               </button>
             </div>
           </div>
+          <button type="button" class="admin-tab-btn" data-atab="pro" data-kw="pro licence license edition modules pack ed25519 entreprise marque blanche">
+            <span class="adm-nav-ico">👑</span>
+            <span class="adm-nav-lbl" data-i18n="tab_pro">Édition Pro</span>
+            <?php if (!empty($pro_state['pro_active'])): ?>
+            <span class="adm-nav-badge" style="display:inline-flex;background:rgba(245,158,11,.22);color:#fbbf24">PRO</span>
+            <?php endif; ?>
+          </button>
+          <?php if (!empty($pro_state['pro_active']) && !empty($pro_state['admin_tabs'])): ?>
+          <?php foreach ($pro_state['admin_tabs'] as $pTab): ?>
+          <button type="button" class="admin-tab-btn" data-atab="<?= htmlspecialchars((string)$pTab['id']) ?>" data-kw="<?= htmlspecialchars((string)($pTab['keywords'] ?? $pTab['id'])) ?>">
+            <span class="adm-nav-ico"><?= htmlspecialchars((string)($pTab['icon'] ?? '👑')) ?></span>
+            <span class="adm-nav-lbl"><?= htmlspecialchars((string)($pTab['label'] ?? $pTab['id'])) ?></span>
+          </button>
+          <?php endforeach; ?>
+          <?php endif; ?>
         </div>
       </nav>
 
@@ -1711,6 +1741,71 @@ window.rescheduleTaskbarClock = rescheduleTaskbarClock;
 <script src="/js/store-app.js?v=<?= htmlspecialchars($app_version) ?>"></script>
 <?php if ($is_admin): ?>
 <script src="/js/admin-panel.js?v=<?= htmlspecialchars($app_version) ?>"></script>
+<?php endif; ?>
+<script>
+window.ISRBOX_PRO = <?= json_encode([
+    'edition' => $pro_state['edition'] ?? 'community',
+    'pro_active' => !empty($pro_state['pro_active']),
+    'pro_version' => (string)($pro_state['pro_version'] ?? ''),
+    'apps' => $pro_state['apps'] ?? [],
+    'admin_tabs' => $pro_state['admin_tabs'] ?? [],
+    'modules' => $pro_state['modules'] ?? [],
+], $jsonFlags) ?>;
+window.isrProCall = async function (cmd, payload = {}) {
+  const fd = new FormData();
+  if (typeof CSRF_TOKEN !== 'undefined' && CSRF_TOKEN) fd.append('csrf_token', CSRF_TOKEN);
+  fd.append('action', 'call');
+  fd.append('cmd', String(cmd || ''));
+  fd.append('payload', typeof payload === 'string' ? payload : JSON.stringify(payload || {}));
+  const r = await fetch('/api/pro.php', { method: 'POST', body: fd, credentials: 'same-origin' });
+  return await r.json();
+};
+(function mountProApps() {
+  if (!window.ISRBOX_PRO || !window.ISRBOX_PRO.pro_active || !Array.isArray(window.ISRBOX_PRO.apps)) return;
+  const desk = document.getElementById('desktop-area');
+  const startGrid = document.querySelector('#start-menu .start-apps-grid');
+  window.ISRBOX_PRO.apps.forEach((app) => {
+    if (!app || !app.id) return;
+    const invoke = () => {
+      if (app.launch_fn && typeof window[app.launch_fn] === 'function') window[app.launch_fn]();
+    };
+    if (desk && app.desktop) {
+      const d = document.createElement('div');
+      d.className = 'desktop-icon';
+      d.dataset.deskId = 'app:pro_' + app.id;
+      d.onclick = invoke;
+      const ico = document.createElement('span');
+      ico.className = 'd-ico';
+      ico.textContent = app.emoji || '👑';
+      const lbl = document.createElement('span');
+      lbl.className = 'd-lbl';
+      lbl.textContent = app.name || app.id;
+      d.appendChild(ico); d.appendChild(lbl);
+      desk.appendChild(d);
+    }
+    if (startGrid && app.start_menu) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'start-app-tile';
+      b.dataset.appId = 'pro_' + app.id;
+      b.dataset.kw = app.keywords || app.name || app.id;
+      b.onclick = () => { if (typeof toggleStartMenu === 'function') toggleStartMenu(false); invoke(); };
+      const ico = document.createElement('span');
+      ico.className = 'st-ico';
+      ico.textContent = app.emoji || '👑';
+      const lbl = document.createElement('span');
+      lbl.className = 'st-lbl';
+      lbl.textContent = app.name || app.id;
+      b.appendChild(ico); b.appendChild(lbl);
+      startGrid.appendChild(b);
+    }
+  });
+})();
+</script>
+<?php if (!empty($pro_state['pro_active']) && !empty($pro_state['js'])): ?>
+<?php foreach ($pro_state['js'] as $proJs): ?>
+<script src="/api/pro.php?asset=<?= urlencode((string)$proJs) ?>&amp;v=<?= htmlspecialchars((string)($pro_state['pro_version'] ?? $app_version)) ?>"></script>
+<?php endforeach; ?>
 <?php endif; ?>
 <script>
 applyTranslations(document);

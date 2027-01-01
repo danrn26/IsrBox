@@ -152,7 +152,7 @@ def api_do_update(conn):
         "webdav_manager.py", "webdav_server.py", "office_manager.py", "office_wopi_server.py",
         "quickconnect_manager.py", "archive_manager.py", "photos_manager.py", "network_manager.py",
         "app_store_manager.py", "ai_manager.py", "contacts_manager.py", "calendar_manager.py",
-        "mail_cache.py", "perf_manager.py", "backup_manager.py", "chat_manager.py", "notes_manager.py",
+        "mail_cache.py", "perf_manager.py", "backup_manager.py", "chat_manager.py", "notes_manager.py", "pro_manager.py",
     ):
         fp = os.path.join(BIN_DIR, pyf)
         if os.path.isfile(fp):
@@ -5697,6 +5697,42 @@ def dispatch_command(argv, conn):
             rel_saved = ((rel_dir.strip("/") + "/") if rel_dir.strip("/") else "") + exp["filename"]
             return json.dumps({"ok": True, "share": share_k, "rel_path": rel_saved, "filename": exp["filename"]})
         raise RuntimeError(f"Unknown notes command: {cmd}")
+    elif cmd.startswith("--api-pro-"):
+        if BIN_DIR not in sys.path:
+            sys.path.insert(0, BIN_DIR)
+        import pro_manager as pm
+        if cmd == "--api-pro-status":
+            return json.dumps(pm.get_pro_status(conn=conn))
+        elif cmd == "--api-pro-license-save":
+            res = pm.save_license_key(argv[2], conn=conn)
+            lic = res.get("license") or {}
+            log_audit(conn, "PRO_LICENSE_SAVE", lic.get("customer", ""), f"plan={lic.get('plan', '')} exp={lic.get('expires_at', 'perpetual')}")
+            return json.dumps(res)
+        elif cmd == "--api-pro-license-clear":
+            res = pm.clear_license_key(conn=conn)
+            log_audit(conn, "PRO_LICENSE_CLEAR", "admin", "Cleared Pro license key")
+            return json.dumps(res)
+        elif cmd == "--api-pro-pack-install":
+            res = pm.install_pro_pack(argv[2], conn=conn)
+            log_audit(conn, "PRO_PACK_INSTALL", f"v{res.get('pro_version', '')}", f"modules={len(res.get('modules') or [])}")
+            return json.dumps(res)
+        elif cmd == "--api-pro-pack-remove":
+            res = pm.uninstall_pro_pack(conn=conn)
+            log_audit(conn, "PRO_PACK_REMOVE", "admin", "Uninstalled Pro pack")
+            return json.dumps(res)
+        elif cmd == "--api-pro-update-cfg":
+            res = pm.save_update_config(argv[2])
+            log_audit(conn, "PRO_UPDATE_CFG", "admin", res["config"].get("update_url", ""))
+            return json.dumps(res)
+        elif cmd == "--api-pro-update-online":
+            res = pm.update_pro_online(conn=conn)
+            log_audit(conn, "PRO_UPDATE_ONLINE", f"v{res.get('pro_version', '')}", "Online Pro update")
+            return json.dumps(res)
+        elif cmd == "--api-pro-exec":
+            subcmd = argv[2] if len(argv) > 2 else ""
+            out = pm.exec_pro_handler(conn, subcmd, argv[3:])
+            return out if isinstance(out, str) else json.dumps(out)
+        raise RuntimeError(f"Unknown pro command: {cmd}")
     elif cmd.startswith("--api-firefox-"):
         if BIN_DIR not in sys.path:
             sys.path.insert(0, BIN_DIR)
