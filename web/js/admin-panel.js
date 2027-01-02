@@ -9,6 +9,431 @@ function smFmtNetBytes(b) {
 // Samba Manager — Module Administration Serveur (chargé si is_admin est actif)
 window.SAMBA_ADMIN_LOADED = true;
 
+// ── Global Plain-Language "?" Tutorial System (Core + Pro Admin) ─────────────
+window.__isrAdmCustomHelp = window.__isrAdmCustomHelp || {};
+window.__isrAdmHelpSeq = window.__isrAdmHelpSeq || 0;
+
+function admHelpGetDocs() {
+  const tr = (en, fr, es) => (typeof fwTri === 'function' ? fwTri(en, fr, es) : fr);
+  return {
+    users: {
+      title: tr('Users', 'Utilisateurs', 'Usuarios'),
+      what: tr('Create an account for each person in your home or team so everyone gets their own private folder and apps.', 'Créez un compte pour chaque membre de la famille ou de l’équipe. Chacun a son espace privé et ses propres fichiers.', 'Crea una cuenta para cada persona para que tenga su carpeta privada y sus apps.'),
+      steps: [
+        tr('Click “Add a new user” and pick a username and password.', 'Cliquez sur « Ajouter un nouvel utilisateur » puis choisissez un identifiant et un mot de passe.', 'Haz clic en « Añadir usuario » y elige nombre y contraseña.'),
+        tr('Optionally set a storage limit in GB (0 = unlimited).', 'Indiquez si besoin une limite d’espace en Go (0 = illimité).', 'Si quieres, pon un límite en GB (0 = ilimitado).'),
+        tr('Use the buttons on each row to change password, quota or delete.', 'Utilisez les boutons de chaque ligne pour changer le mot de passe ou la limite.', 'Usa los botones de cada fila para cambiar contraseña o límite.'),
+      ],
+    },
+    groups: {
+      title: tr('Shared Groups', 'Groupes partagés', 'Grupos compartidos'),
+      what: tr('A group creates a shared folder visible only to the people you invite (e.g. Family, Accounting, Photos).', 'Un groupe crée un dossier commun visible uniquement par les personnes que vous choisissez (ex : Famille, Travail, Photos).', 'Un grupo crea una carpeta compartida solo para las personas que invites.'),
+      steps: [
+        tr('Click “Create a new group share” and give it a short name.', 'Cliquez sur « Créer un nouveau groupe » et donnez-lui un nom simple.', 'Haz clic en « Crear grupo » y dale un nombre corto.'),
+        tr('Click “Members” on the row and toggle each user in or out.', 'Cliquez sur « Membres » puis cochez qui a accès à ce dossier.', 'Haz clic en « Miembros » y marca quién tiene acceso.'),
+      ],
+    },
+    backups: {
+      title: tr('Backups', 'Sauvegardes', 'Copias de seguridad'),
+      what: tr('Keeps safety copies of your files and settings so you can go back in time if something is deleted by mistake.', 'Garde des copies de secours de vos fichiers et réglages pour tout récupérer en cas d’erreur ou de panne.', 'Guarda copias de seguridad de tus archivos para recuperarlos ante cualquier fallo.'),
+      steps: [
+        tr('Click “Run backup now” to create an immediate safety copy.', 'Cliquez sur « Lancer une sauvegarde » pour créer une copie tout de suite.', 'Haz clic en « Hacer copia ahora » para crear una copia inmediata.'),
+        tr('Turn on automatic daily or weekly backups below so you never forget.', 'Activez la planification automatique pour ne plus avoir à y penser.', 'Activa la programación automática para olvidarte de hacerlo a mano.'),
+      ],
+    },
+    backup_schedule: {
+      title: tr('Automatic Schedule', 'Sauvegarde automatique', 'Programación automática'),
+      what: tr('Runs backups by itself every night or every week while you sleep, and cleans up old copies automatically.', 'Lance les sauvegardes tout seul la nuit ou chaque semaine, et supprime automatiquement les copies trop anciennes.', 'Hace copias solo cada noche o semana y limpia las copias antiguas.'),
+      steps: [
+        tr('Choose the frequency (e.g. every day at 03:00).', 'Choisissez la fréquence (ex : tous les jours à 3h du matin).', 'Elige la frecuencia (ej. cada día a las 03:00).'),
+        tr('Set how many copies to keep, then save.', 'Indiquez combien de copies garder, puis cliquez sur Enregistrer.', 'Indica cuántas copias conservar y guarda.'),
+      ],
+    },
+    backup_offsite: {
+      title: tr('Off-site Copy', 'Copie hors de la maison', 'Copia fuera de casa'),
+      what: tr('Sends a second copy of your backups to another machine or server so your data survives theft or fire.', 'Envoie une seconde copie de vos sauvegardes vers un autre serveur pour protéger vos fichiers même en cas de panne ou de vol.', 'Envía una segunda copia a otro servidor para protegerte ante robos o averías.'),
+      steps: [
+        tr('Enter the destination server address and folder.', 'Indiquez l’adresse du serveur de secours et son dossier.', 'Introduce la dirección del servidor de respaldo y su carpeta.'),
+        tr('Click Test, then enable automatic sync.', 'Cliquez sur Tester puis activez l’envoi automatique.', 'Haz clic en Probar y activa la sincronización.'),
+      ],
+    },
+    disk: {
+      title: tr('Disks & Storage', 'Disques & Espace', 'Discos y Espacio'),
+      what: tr('Choose which hard drive stores your files and which drive stores your backups.', 'Permet de voir l’espace libre sur vos disques durs et de choisir sur quel disque ranger vos fichiers et sauvegardes.', 'Permite ver el espacio libre y elegir en qué disco guardar archivos y copias.'),
+      steps: [
+        tr('Plug in an external or internal drive and click Refresh.', 'Branchez votre disque dur puis cliquez sur Actualiser.', 'Conecta tu disco y haz clic en Actualizar.'),
+        tr('Click “Use for Data” or “Use for Backups” next to the desired disk.', 'Cliquez sur « Utiliser pour les données » ou « Sauvegardes » à côté du disque choisi.', 'Elige « Usar para datos » o « Copias » junto al disco deseado.'),
+      ],
+    },
+    net_mode: {
+      title: tr('Home or Internet Mode', 'Mode Maison ou Internet', 'Modo Casa o Internet'),
+      what: tr('Choose whether IsrBox is only reachable on your home Wi-Fi (LAN) or also from outside over the Internet (WAN).', 'Choisissez si IsrBox est accessible uniquement sur le Wi-Fi de la maison, ou aussi depuis l’extérieur par Internet.', 'Elige si IsrBox solo se abre en el Wi-Fi de casa o también desde Internet.'),
+      steps: [
+        tr('Stay in “Home (LAN)” if you only use IsrBox at home or via IsrGo Connect.', 'Restez en mode « Maison (LAN) » si vous utilisez IsrBox chez vous ou via IsrGo Connect.', 'Quédate en « Casa (LAN) » si la usas en casa o con IsrGo Connect.'),
+        tr('Switch to “Internet (WAN)” only if you opened ports on your router with a domain name.', 'Passez en mode « Internet » uniquement si vous avez ouvert des ports sur votre box avec un nom de domaine.', 'Usa « Internet » solo si abriste puertos en tu router con dominio propio.'),
+      ],
+    },
+    firewall: {
+      title: tr('Firewall', 'Pare-feu', 'Cortafuegos'),
+      what: tr('Blocks unwanted connections from outside and keeps only the doors needed for your IsrBox apps open.', 'Bloque automatiquement les connexions indésirables et ne laisse ouvertes que les portes utiles à votre IsrBox.', 'Bloquea conexiones no deseadas y deja abiertas solo las puertas necesarias.'),
+      steps: [
+        tr('Keep “Standard” mode for normal home use, or “Strict” if exposed to the Internet.', 'Laissez le mode « Standard » à la maison, ou « Strict » si le serveur est ouvert sur Internet.', 'Deja « Estándar » en casa o « Estricto » si está abierto a Internet.'),
+        tr('Click Apply after changing a rule.', 'Cliquez sur Appliquer après toute modification.', 'Haz clic en Aplicar tras cualquier cambio.'),
+      ],
+    },
+    policy_2fa: {
+      title: tr('Login Protection & 2FA', 'Protection & Double validation (2FA)', 'Protección y Doble factor (2FA)'),
+      what: tr('Adds a 6-digit phone code at login and strengthens website security so strangers cannot guess passwords.', 'Ajoute un code temporaire sur téléphone à la connexion et renforce la sécurité contre les intrus.', 'Añade un código temporal en el móvil al entrar y refuerza la seguridad.'),
+      steps: [
+        tr('Enable the security options you want and click Save.', 'Cochez les protections souhaitées puis cliquez sur Enregistrer.', 'Marca las protecciones que quieras y guarda.'),
+        tr('Each user can activate 2FA from their own Settings → Security window.', 'Chaque utilisateur active ensuite son code 2FA dans Paramètres → Sécurité.', 'Cada usuario activa su 2FA en Ajustes → Seguridad.'),
+      ],
+    },
+    fail2ban: {
+      title: tr('Intruder Blocker', 'Blocage automatique des intrus', 'Bloqueo de intrusos'),
+      what: tr('Automatically bans any IP address that tries too many wrong passwords.', 'Bloque automatiquement toute personne qui essaie plusieurs mauvais mots de passe à la suite.', 'Bloquea automáticamente a cualquiera que falle varias contraseñas seguidas.'),
+      steps: [
+        tr('Keep it enabled at all times.', 'Laissez cette protection toujours activée.', 'Déjala siempre activada.'),
+        tr('If you accidentally banned your own phone, click “Unban” next to its IP.', 'Si vous avez bloqué votre propre appareil par erreur, cliquez simplement sur « Débannir ».', 'Si bloqueaste tu propio móvil por error, pulsa « Desbloquear ».'),
+      ],
+    },
+    ssl: {
+      title: tr('HTTPS Padlock (SSL)', 'Cadenas sécurisé HTTPS (SSL)', 'Candado seguro HTTPS (SSL)'),
+      what: tr('Encrypts everything sent between your browser and IsrBox so nobody can spy on your connection.', 'Chiffre tout ce qui passe entre votre navigateur et IsrBox (le petit cadenas dans la barre d’adresse).', 'Cifra todo lo que viaja entre tu navegador e IsrBox.'),
+      steps: [
+        tr('Enter your domain name and email, then click Generate Certificate.', 'Indiquez votre nom de domaine et votre e-mail, puis cliquez sur Générer.', 'Introduce tu dominio y correo y pulsa Generar.'),
+        tr('Renewal happens automatically before expiration.', 'Le renouvellement se fait ensuite tout seul.', 'La renovación es automática.'),
+      ],
+    },
+    local_ca: {
+      title: tr('Home Certificate (No Browser Warning)', 'Certificat maison (sans alerte rouge)', 'Certificado local (sin aviso)'),
+      what: tr('Removes the “Not secure” warning in Chrome/Safari when opening IsrBox by its local home IP.', 'Supprime l’écran d’avertissement du navigateur quand vous ouvrez IsrBox chez vous sur le Wi-Fi.', 'Quita el aviso de seguridad del navegador al abrir IsrBox en casa.'),
+      steps: [
+        tr('Download the certificate file on your computer or phone.', 'Téléchargez le petit fichier certificat sur votre PC ou téléphone.', 'Descarga el archivo de certificado en tu PC o móvil.'),
+        tr('Double-click it and trust it once — done forever.', 'Installez-le en « Autorité racine de confiance » une seule fois.', 'Instálalo como autoridad de confianza una sola vez.'),
+      ],
+    },
+    quickconnect: {
+      title: tr('QuickConnect (Phone Access)', 'QuickConnect (Accès téléphone)', 'QuickConnect (Acceso móvil)'),
+      what: tr('Gives you a simple web link and QR code to open your IsrBox from your phone without installing any VPN app.', 'Vous donne un lien simple et un QR code à scanner avec l’appareil photo du téléphone pour ouvrir votre IsrBox.', 'Te da un enlace y un QR para abrir IsrBox desde el móvil sin instalar VPN.'),
+      steps: [
+        tr('Activate QuickConnect with your relay server or code.', 'Activez QuickConnect avec votre code d’activation.', 'Activa QuickConnect con tu código.'),
+        tr('Scan the QR code with your phone camera to connect.', 'Scannez le QR code avec votre téléphone pour vous connecter.', 'Escanea el código QR con tu móvil.'),
+      ],
+    },
+    wireguard: {
+      title: tr('Private VPN (WireGuard)', 'VPN Privé (WireGuard)', 'VPN Privada (WireGuard)'),
+      what: tr('Creates a private encrypted tunnel between your phone/laptop and your home network when you are away.', 'Crée un tunnel privé chiffré pour vous connecter à votre maison comme si vous étiez sur votre Wi-Fi.', 'Crea un túnel cifrado privado hacia tu red doméstica cuando estás fuera.'),
+      steps: [
+        tr('Turn on WireGuard and click “QR / Config” next to a user.', 'Activez WireGuard puis cliquez sur « QR » à côté d’un utilisateur.', 'Activa WireGuard y pulsa « QR » junto a un usuario.'),
+        tr('Scan the QR code in the free WireGuard app on iPhone/Android.', 'Scannez ce QR code dans l’application gratuite WireGuard sur votre téléphone.', 'Escanea el QR con la app gratuita WireGuard en tu móvil.'),
+      ],
+    },
+    webdav: {
+      title: tr('Network Drive (WebDAV)', 'Lecteur réseau (WebDAV)', 'Unidad de red (WebDAV)'),
+      what: tr('Lets your IsrBox folders appear as a regular disk drive (Z:) inside Windows Explorer, Mac Finder or mobile apps.', 'Permet d’afficher vos dossiers IsrBox comme un vrai disque dur sur Windows, Mac ou téléphone.', 'Hace aparecer tus carpetas de IsrBox como un disco más en Windows o Mac.'),
+      steps: [
+        tr('Turn WebDAV on here.', 'Activez WebDAV ici en un clic.', 'Activa WebDAV aquí.'),
+        tr('Each user creates an app password in Settings → Access & Storage → WebDAV.', 'Chaque utilisateur récupère ensuite son lien dans Paramètres → Accès → WebDAV.', 'Cada usuario obtiene su enlace en Ajustes → Acceso → WebDAV.'),
+      ],
+    },
+    store: {
+      title: tr('App Store', 'Boutique d’applications', 'Tienda de aplicaciones'),
+      what: tr('Choose which apps appear on your users’ desktop (Mail, Photos, Calendar, Notes, Chat, Office, Games…).', 'Choisissez en un clic quelles applications sont visibles sur le bureau de vos utilisateurs.', 'Elige qué aplicaciones aparecen en el escritorio de tus usuarios.'),
+      steps: [
+        tr('Toggle any app on or off to show or hide it immediately.', 'Activez ou désactivez une application avec son interrupteur.', 'Activa o desactiva cualquier aplicación con su interruptor.'),
+        tr('Use Quick Presets to apply a Home or Office bundle in 1 click.', 'Utilisez les préréglages pour tout configurer en 1 clic (Famille, Bureau…).', 'Usa los perfiles rápidos para configurar todo en 1 clic.'),
+      ],
+    },
+    ai_engine: {
+      title: tr('Local AI', 'IA Locale (100 % privée)', 'IA Local (100% privada)'),
+      what: tr('Runs an AI assistant directly on your own IsrBox — your questions and documents never leave your house.', 'Fait tourner un assistant IA directement sur votre IsrBox : vos questions et documents ne partent jamais sur Internet.', 'Ejecuta un asistente de IA en tu propia IsrBox: nada sale de casa.'),
+      steps: [
+        tr('Click “Install Local AI” once (automatic).', 'Cliquez sur « Installer IA Locale » une seule fois.', 'Pulsa « Instalar IA Local » una sola vez.'),
+        tr('Download a recommended model, then open the IsrBox AI app from the desktop.', 'Téléchargez un modèle recommandé puis ouvrez l’application IsrBox AI.', 'Descarga un modelo recomendado y abre la app IsrBox AI.'),
+      ],
+    },
+    ai_tasks: {
+      title: tr('Automatic AI Tasks', 'Tâches automatiques de l’IA', 'Tareas automáticas de IA'),
+      what: tr('Lets your local AI check your server health, backups or security automatically and write you a simple summary.', 'Votre IA vérifie toute seule la santé du serveur ou vos sauvegardes et vous rédige un résumé facile à lire.', 'Tu IA revisa sola la salud o copias del servidor y te escribe un resumen sencillo.'),
+      steps: [
+        tr('Pick a ready-made template below in 1 click.', 'Ajoutez un modèle prêt à l’emploi en 1 clic ci-dessous.', 'Elige una plantilla lista en 1 clic abajo.'),
+        tr('Read generated summaries in the “Reports” tab.', 'Lisez ensuite les comptes-rendus dans l’onglet « Rapports ».', 'Lee los informes en la pestaña « Informes ».'),
+      ],
+    },
+    office: {
+      title: tr('IsrBox Office', 'Bureautique (Word / Excel / PowerPoint)', 'Ofimática (Word / Excel)'),
+      what: tr('Lets you open and edit Word, Excel and PowerPoint files directly inside your browser, without Microsoft Office.', 'Permet d’ouvrir et modifier vos fichiers Word, Excel et PowerPoint directement dans le navigateur.', 'Permite abrir y editar Word, Excel y PowerPoint desde el navegador.'),
+      steps: [
+        tr('Click Install / Start once and wait for the green “Ready” badge.', 'Cliquez sur Installer / Démarrer et attendez le voyant vert « Prêt ».', 'Pulsa Instalar / Iniciar y espera al estado verde.'),
+        tr('Double-click any document in Files to edit it.', 'Double-cliquez ensuite sur n’importe quel document dans Fichiers.', 'Haz doble clic en cualquier documento en Archivos.'),
+      ],
+    },
+    firefox: {
+      title: tr('Built-in Firefox', 'Navigateur Firefox intégré', 'Navegador Firefox integrado'),
+      what: tr('Opens a private Firefox browser running inside IsrBox, useful to browse safely or access your home devices remotely.', 'Lance un navigateur Firefox directement dans IsrBox pour surfer isolément ou ouvrir vos appareils locaux à distance.', 'Abre un Firefox privado dentro de IsrBox para navegar de forma aislada.'),
+      steps: [
+        tr('Turn Firefox on and pick which users can open it.', 'Activez Firefox et cochez les utilisateurs autorisés.', 'Activa Firefox y elige qué usuarios pueden abrirlo.'),
+        tr('Optionally set a daily time limit per user.', 'Vous pouvez fixer une limite de temps par jour pour chaque personne.', 'Opcionalmente fija un límite diario por persona.'),
+      ],
+    },
+    chat: {
+      title: tr('IsrBox Chat & Federation', 'Messagerie & Lien entre serveurs', 'Chat y Conexión entre servidores'),
+      what: tr('Chat instantly with users on this IsrBox, or securely link two IsrBox servers together (e.g. home and office).', 'Permet de discuter entre utilisateurs de cette IsrBox, et même de relier deux IsrBox entre elles (ex : maison et famille).', 'Permite chatear entre usuarios de esta IsrBox o enlazar dos servidores IsrBox.'),
+      steps: [
+        tr('Give your server a friendly name (e.g. “Home”).', 'Donnez un nom simple à votre serveur (ex : « Maison »).', 'Pon un nombre sencillo a tu servidor.'),
+        tr('To connect another IsrBox, share your pairing code and click Add Server.', 'Pour relier un autre IsrBox, échangez le code d’appairage et ajoutez-le.', 'Para enlazar otra IsrBox, comparte el código de emparejamiento.'),
+      ],
+    },
+    monitoring: {
+      title: tr('Server Health & Logs', 'Santé du serveur & Journaux', 'Salud del servidor y Registros'),
+      what: tr('Shows live processor, memory and disk usage, plus which services are running and recent admin actions.', 'Affiche en direct si votre serveur tourne bien (processeur, mémoire, disque) et l’historique des actions.', 'Muestra en directo el rendimiento del servidor y el historial de acciones.'),
+      steps: [
+        tr('Green = everything is healthy; Orange/Red = check disk space or restart a service.', 'Vert = tout va bien ; Orange/Rouge = vérifiez l’espace disque ou redémarrez un service.', 'Verde = todo bien; Naranja/Rojo = revisa espacio o reinicia el servicio.'),
+      ],
+    },
+    pro_license: {
+      title: tr('IsrBox Pro License & Updates', 'Licence IsrBox Pro & Mises à jour', 'Licencia Pro y Actualizaciones'),
+      what: tr('Unlocks up to 25–50 users, automatic updates, remote management and cloud services with your IsrGo key.', 'Active votre formule Pro (plus d’utilisateurs, mises à jour automatiques, accès à distance et services Cloud).', 'Activa tu plan Pro con actualizaciones automáticas, acceso remoto y servicios Cloud.'),
+      steps: [
+        tr('Paste your license key from isrgo.com/portal and click Activate.', 'Collez votre clé reçue sur isrgo.com/portal puis cliquez sur Activer.', 'Pega tu clave de isrgo.com/portal y pulsa Activar.'),
+        tr('Turn on Automatic Updates to always stay up to date without doing anything.', 'Activez les mises à jour automatiques pour rester à jour sans rien faire.', 'Activa las actualizaciones automáticas para olvidarte.'),
+      ],
+    },
+    pro_cloud_sub: {
+      title: tr('My Web Address (*.isrgo.com)', 'Mon adresse web personnelle', 'Mi dirección web personal'),
+      what: tr('Gives your IsrBox a short, easy-to-remember web address (like dupont.isrgo.com) with automatic HTTPS padlock.', 'Donne à votre IsrBox une adresse courte facile à retenir (ex : dupont.isrgo.com) avec le cadenas HTTPS automatique.', 'Da a tu IsrBox una dirección corta (ej. dupont.isrgo.com) con HTTPS automático.'),
+      steps: [
+        tr('Type a short name (3 to 6 letters or numbers).', 'Tapez un nom court de 3 à 6 caractères (lettres ou chiffres).', 'Escribe un nombre corto de 3 a 6 caracteres.'),
+        tr('Click Activate — everything is configured automatically in a few seconds.', 'Cliquez sur Activer : tout se configure tout seul en quelques secondes.', 'Pulsa Activar y todo se configura solo.'),
+        tr('Need to change it later? You can rename it once per year.', 'Besoin de changer plus tard ? Vous pouvez la renommer 1 fois par an.', 'Si cambias de idea, puedes renombrarla 1 vez al año.'),
+      ],
+    },
+    pro_cloud_alias: {
+      title: tr('My Own Domain Name (Pro+)', 'Mon propre nom de domaine', 'Mi propio dominio'),
+      what: tr('Lets you use your own domain name (like mycompany.com) for your IsrBox link and Pro emails, linked to your isrgo.com address.', 'Permet d’utiliser votre propre nom de domaine (ex : monentreprise.com) pour vos e-mails et votre accès, relié à votre adresse isrgo.com.', 'Permite usar tu propio dominio (ej. miempresa.com) vinculado a tu dirección isrgo.com.'),
+      steps: [
+        tr('First activate your short isrgo.com address above.', 'Activez d’abord votre adresse courte isrgo.com juste au-dessus.', 'Primero activa tu dirección isrgo.com arriba.'),
+        tr('At your domain provider (OVH, Cloudflare, GoDaddy…), add the A and MX records shown below.', 'Chez votre fournisseur de domaine (OVH, Cloudflare…), ajoutez les 2 lignes DNS ci-dessous.', 'En tu proveedor de dominio, añade los registros A y MX indicados abajo.'),
+        tr('Enter your domain name here and click Attach.', 'Saisissez votre domaine ici puis cliquez sur Attacher.', 'Escribe tu dominio aquí y pulsa Vincular.'),
+      ],
+    },
+    pro_cloud_tunnel: {
+      title: tr('Remote Access (Zero Router Setup)', 'Accès depuis l’extérieur (sans toucher à la box)', 'Acceso desde fuera (sin abrir puertos)'),
+      what: tr('Opens your IsrBox safely from your phone, office or vacation — without opening any port or touching your Internet router.', 'Permet d’ouvrir votre IsrBox depuis votre téléphone ou en voyage, sans aucun réglage compliqué sur votre box Internet.', 'Abre tu IsrBox desde el móvil o de viaje sin configurar tu router.'),
+      steps: [
+        tr('Select your web address in the dropdown list.', 'Choisissez votre adresse web dans la liste.', 'Elige tu dirección web en la lista.'),
+        tr('Click Activate and wait 5 seconds.', 'Cliquez sur Activer et patientez 5 secondes.', 'Pulsa Activar y espera 5 segundos.'),
+        tr('Click the green link to open your IsrBox from anywhere!', 'Cliquez sur le lien pour accéder à votre IsrBox depuis n’importe où !', '¡Abre el enlace desde cualquier lugar!'),
+      ],
+    },
+    pro_cloud_ddns: {
+      title: tr('Auto Home IP Update (DDNS)', 'Mise à jour automatique de l’IP maison', 'Actualización automática de IP'),
+      what: tr('Automatically updates your home.domain address whenever your Internet provider changes your home IP.', 'Met à jour tout seul votre adresse « home.domaine » dès que votre opérateur Internet change l’adresse IP de votre maison.', 'Actualiza sola tu dirección home.dominio cuando cambia tu IP de casa.'),
+      steps: [
+        tr('Check the box and click Save.', 'Cochez simplement la case puis cliquez sur Enregistrer.', 'Marca la casilla y pulsa Guardar.'),
+        tr('Useful if you connect with WireGuard VPN from outside.', 'Pratique si vous utilisez aussi le VPN WireGuard depuis l’extérieur.', 'Muy útil si usas VPN WireGuard desde fuera.'),
+      ],
+    },
+    pro_cloud_backup: {
+      title: tr('Encrypted Cloud Backup (50 GB)', 'Sauvegarde sécurisée dans le cloud', 'Copia cifrada en la nube'),
+      what: tr('Sends a locked copy of your IsrBox backups to a safe remote vault every night. Even isrgo.com cannot read your files.', 'Envoie chaque nuit une copie verrouillée de vos sauvegardes en sécurité hors de chez vous. Personne d’autre ne peut lire vos fichiers.', 'Envía cada noche una copia cifrada fuera de casa; nadie más puede leerla.'),
+      steps: [
+        tr('Choose a secret password (or leave empty to auto-generate one) and keep it safe.', 'Choisissez un mot de passe secret (ou laissez vide pour en créer un) et gardez-le précieusement.', 'Elige una contraseña secreta y guárdala bien.'),
+        tr('Click Activate — your backups will then upload automatically every night at 04:15.', 'Cliquez sur Activer : vos sauvegardes seront ensuite envoyées automatiquement chaque nuit.', 'Pulsa Activar: tus copias subirán solas cada noche.'),
+      ],
+    },
+    pro_cloud_alerts: {
+      title: tr('24/7 Email Alerts', 'Alertes automatiques 24h/24', 'Alertas 24/7 por correo'),
+      what: tr('Sends you an email right away if your IsrBox goes offline, runs low on disk space, or if a backup fails.', 'Vous prévient tout de suite par e-mail si votre IsrBox est coupée, si le disque est presque plein ou si une sauvegarde échoue.', 'Te avisa al instante por correo si tu IsrBox se desconecta o falta espacio.'),
+      steps: [
+        tr('Click Configure to choose your alert email and disk threshold on isrgo.com/portal.', 'Cliquez sur Régler pour choisir votre adresse e-mail d’alerte sur isrgo.com/portal.', 'Pulsa Configurar para elegir tu correo de alerta.'),
+      ],
+    },
+    pro_cloud_mail: {
+      title: tr('Pro Email Addresses', 'Mes adresses e-mail Pro', 'Mis correos Pro'),
+      what: tr('Create real email addresses with your own domain (like john@dupont.isrgo.com) that work automatically inside IsrBox Mail.', 'Créez de vraies adresses e-mail professionnelles qui se branchent toutes seules dans l’application Mail d’IsrBox.', 'Crea correos profesionales que se configuran solos en IsrBox Mail.'),
+      steps: [
+        tr('Click “New address”, enter the name before @, a password and disk size in GB.', 'Cliquez sur « Nouvelle adresse », tapez le nom avant @, un mot de passe et la taille en Go.', 'Pulsa « Nueva dirección », escribe el nombre, contraseña y tamaño en GB.'),
+        tr('Select an IsrBox user to auto-configure their Mail app in 1 click!', 'Choisissez un utilisateur IsrBox pour configurer sa boîte Mail automatiquement !', 'Elige un usuario IsrBox para configurar su correo en 1 clic.'),
+      ],
+    },
+    pro_remote_portal: {
+      title: tr('Remote Management Portal', 'Gérer cette IsrBox à distance', 'Gestión remota desde el portal'),
+      what: tr('Lets you check and manage your home IsrBox from your isrgo.com/portal account, without opening any port on your router.', 'Permet de surveiller et gérer votre IsrBox depuis votre compte isrgo.com/portal, sans ouvrir aucun port sur votre box.', 'Permite controlar tu IsrBox desde isrgo.com/portal sin abrir puertos.'),
+      steps: [
+        tr('Give this IsrBox a clear name (e.g. “Home”) and click Activate.', 'Donnez un nom simple à cette IsrBox (ex : « Maison ») puis cliquez sur Activer.', 'Pon un nombre a esta IsrBox y pulsa Activar.'),
+        tr('Open isrgo.com/portal to see it live.', 'Ouvrez ensuite isrgo.com/portal : votre machine apparaît en direct.', 'Abre isrgo.com/portal para verla en directo.'),
+      ],
+    },
+    pro_branding: {
+      title: tr('White-Label Branding', 'Personnaliser le nom et les couleurs', 'Marca blanca'),
+      what: tr('Replaces the “IsrBox” name and accent color with your own family or company name across every user’s desktop.', 'Remplace le nom « IsrBox » et la couleur principale par le nom de votre famille ou entreprise pour tous les utilisateurs.', 'Cambia el nombre « IsrBox » y el color por los de tu familia o empresa.'),
+      steps: [
+        tr('Type your custom name and pick a color.', 'Écrivez votre nom personnalisé et choisissez une couleur.', 'Escribe tu nombre y elige un color.'),
+        tr('Click Save — the change applies immediately.', 'Cliquez sur Enregistrer : le changement est immédiat.', 'Pulsa Guardar: el cambio se aplica al instante.'),
+      ],
+    },
+  };
+}
+
+function isrAdmHelpBtn(key, customObj = null) {
+  let k = String(key || '');
+  if (customObj && typeof customObj === 'object') {
+    window.__isrAdmHelpSeq += 1;
+    k = '__c_' + window.__isrAdmHelpSeq;
+    window.__isrAdmCustomHelp[k] = customObj;
+  }
+  return `<button type="button" class="adm-q-btn" data-adm-help="${escHtml(k)}" title="${escHtml(typeof fwTri === 'function' ? fwTri('Help & guide', 'Aide & petit tuto', 'Ayuda y guía') : 'Aide & petit tuto')}" aria-label="Aide">?</button>`;
+}
+window.isrAdmHelpBtn = isrAdmHelpBtn;
+
+(function initAdmHelpPopover() {
+  if (window.__isrAdmHelpBound) return;
+  window.__isrAdmHelpBound = true;
+  let activeBtn = null;
+
+  function getPop() {
+    let pop = document.getElementById('adm-help-popover');
+    if (!pop) {
+      pop = document.createElement('div');
+      pop.id = 'adm-help-popover';
+      pop.setAttribute('role', 'dialog');
+      document.body.appendChild(pop);
+    }
+    return pop;
+  }
+
+  function closePop() {
+    const pop = document.getElementById('adm-help-popover');
+    if (pop) pop.classList.remove('is-open');
+    if (activeBtn) { activeBtn.classList.remove('is-open'); activeBtn = null; }
+  }
+  window.isrAdmCloseHelp = closePop;
+
+  function openPop(btn) {
+    const key = btn.getAttribute('data-adm-help') || '';
+    const docs = admHelpGetDocs();
+    const doc = (window.__isrAdmCustomHelp && window.__isrAdmCustomHelp[key]) || docs[key];
+    if (!doc) return;
+    if (activeBtn === btn) { closePop(); return; }
+    closePop();
+    activeBtn = btn;
+    btn.classList.add('is-open');
+
+    const pop = getPop();
+    const steps = Array.isArray(doc.steps) ? doc.steps : [];
+    const stepsLbl = typeof fwTri === 'function' ? fwTri('Quick guide', 'Petit tuto', 'Guía rápida') : 'Petit tuto';
+    pop.innerHTML = `
+      <div class="adm-hp-head">
+        <div class="adm-hp-title"><span>💡</span><span>${escHtml(doc.title || 'Aide')}</span></div>
+        <button type="button" class="adm-hp-close" aria-label="Fermer">✕</button>
+      </div>
+      ${doc.what ? `<p class="adm-hp-what">${escHtml(doc.what)}</p>` : ''}
+      ${steps.length ? `
+        <div class="adm-hp-steps-lbl">📖 ${escHtml(stepsLbl)}</div>
+        <ol class="adm-hp-steps">${steps.map((s, i) => `<li><span class="adm-hp-step-n">${i + 1}</span><span>${escHtml(s)}</span></li>`).join('')}</ol>
+      ` : ''}
+      ${doc.tip ? `<div class="adm-hp-tip">${doc.tip}</div>` : ''}
+    `;
+    pop.querySelector('.adm-hp-close')?.addEventListener('click', closePop);
+    pop.classList.add('is-open');
+
+    const r = btn.getBoundingClientRect();
+    const pw = pop.offsetWidth || 340;
+    const ph = pop.offsetHeight || 220;
+    let left = r.left - 12;
+    let top = r.bottom + 8;
+    if (left + pw > window.innerWidth - 12) left = window.innerWidth - pw - 12;
+    if (left < 12) left = 12;
+    if (top + ph > window.innerHeight - 12) top = Math.max(12, r.top - ph - 8);
+    pop.style.left = Math.round(left) + 'px';
+    pop.style.top = Math.round(top) + 'px';
+  }
+
+  document.addEventListener('click', (ev) => {
+    const qBtn = ev.target.closest('.adm-q-btn[data-adm-help]');
+    if (qBtn) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      openPop(qBtn);
+      return;
+    }
+    const pop = document.getElementById('adm-help-popover');
+    if (pop && pop.classList.contains('is-open') && !ev.target.closest('#adm-help-popover')) {
+      closePop();
+    }
+  });
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') closePop();
+  });
+})();
+
+function admGuessHelpKey(tab, headingText) {
+  const h = String(headingText || '').toLowerCase();
+  if (/fail2ban|brute/.test(h)) return 'fail2ban';
+  if (/2fa|auth|totp|politique|policy/.test(h)) return 'policy_2fa';
+  if (/certificat.*local|root ca|autorit/.test(h)) return 'local_ca';
+  if (/ssl|let'?s encrypt|tls/.test(h)) return 'ssl';
+  if (/pare-feu|firewall|r[èe]gles|rules/.test(h)) return 'firewall';
+  if (/mode r[ée]seau|network mode|gateway|passerelle|dhcp/.test(h)) return 'net_mode';
+  if (/quickconnect/.test(h)) return 'quickconnect';
+  if (/wireguard|vpn|peer/.test(h)) return 'wireguard';
+  if (/webdav/.test(h)) return 'webdav';
+  if (/hors-site|off-site|3-2-1|rsync/.test(h)) return 'backup_offsite';
+  if (/planif|schedule|r[ée]tention|retention/.test(h)) return 'backup_schedule';
+  if (/sauvegarde|backup/.test(h)) return 'backups';
+  if (/disque|disk|stockage|mount|partition/.test(h)) return 'disk';
+  if (/groupe|group/.test(h)) return 'groups';
+  if (/utilisateur|user|admin/.test(h)) return 'users';
+  if (/store|catalogue|pr[ée]r[ée]glage|preset/.test(h)) return 'store';
+  if (/t[âa]che|task/.test(h) && tab === 'ai') return 'ai_tasks';
+  if (/rapport|report/.test(h) && tab === 'ai') return 'ai_tasks';
+  if (/ollama|mod[èe]le|model|ia |local ai/.test(h)) return 'ai_engine';
+  if (/office|collabora/.test(h)) return 'office';
+  if (/firefox/.test(h)) return 'firefox';
+  if (/chat|f[ée]d[ée]ration|identit/.test(h)) return 'chat';
+  if (/licence|license|pro/.test(h)) return 'pro_license';
+  const fallback = {
+    users: 'users', groups: 'groups', backups: 'backups', disk: 'disk',
+    security: 'net_mode', firewall: 'firewall', vpn: 'wireguard',
+    store: 'store', ai: 'ai_engine', office: 'office', firefox: 'firefox',
+    chat: 'chat', monitoring: 'monitoring', pro: 'pro_license',
+  };
+  return fallback[tab] || '';
+}
+
+function admDecorateAdminCards(box, tab) {
+  if (!box || tab === 'overview') return;
+  const docs = admHelpGetDocs();
+  // Attach plain-language "?" button to any card heading that doesn't have one yet
+  box.querySelectorAll('.card > .card-header h2, .sec-card > .sec-card-head h3, .adm-card > h3, .adm-card > .adm-card-top h3').forEach(h => {
+    if (h.querySelector('.adm-q-btn') || h.closest('.adm-card-top')?.querySelector('.adm-q-btn')) return;
+    const key = admGuessHelpKey(tab, h.textContent || '');
+    if (!key || !docs[key]) return;
+    const card = h.closest('.card, .sec-card, .adm-card');
+    // Look for any purely explanatory verbose muted paragraph right under header and tuck it into the "?" tip!
+    let extraTip = '';
+    if (card) {
+      card.querySelectorAll(':scope > p, :scope > .sec-sub, :scope > .adm-sub, :scope > div[style*="color:var(--win-muted)"]').forEach(el => {
+        if (el.querySelector('input, button, select, textarea, a, table, form, details')) return;
+        const txt = (el.textContent || '').trim();
+        if (txt.length >= 75 && !el.hasAttribute('data-adm-keep')) {
+          if (!extraTip) extraTip = txt;
+          el.style.display = 'none';
+        }
+      });
+    }
+    const base = docs[key];
+    const tmp = document.createElement('span');
+    tmp.innerHTML = extraTip
+      ? isrAdmHelpBtn('', { title: base.title, what: base.what, steps: base.steps, tip: escHtml(extraTip) })
+      : isrAdmHelpBtn(key);
+    const btn = tmp.firstElementChild;
+    if (btn) h.appendChild(btn);
+  });
+}
+
 
 
 async function openAdminPeerQr(username) {
@@ -188,13 +613,13 @@ function admGetSectionForTab(tab) {
 
 function admGetSectionMeta(sec) {
   const map = {
-    overview:    { ico: '🏠', title: fwTri('Administration', 'Accueil', 'Inicio'), sub: fwTri('Server overview & control center.', 'Choisissez une catégorie pour configurer votre IsrBox.', 'Elige una categoría para gestionar IsrBox.') },
-    accounts:    { ico: '👥', title: fwTri('Accounts', 'Comptes', 'Cuentas'), sub: fwTri('Users, passwords, disk quotas and shared groups.', 'Utilisateurs, mots de passe, quotas et dossiers de groupe.', 'Usuarios, contraseñas, cuotas y grupos compartidos.') },
-    storage:     { ico: '💾', title: fwTri('Storage & Backups', 'Stockage & Sauvegardes', 'Almacenamiento y Copias'), sub: fwTri('Backups, one-click restore and disk partitions.', 'Sauvegardes, restauration en 1 clic et gestion des disques.', 'Copias de seguridad, restauración y discos.') },
-    network_sec: { ico: '🛡️', title: fwTri('Network & Security', 'Réseau & Sécurité', 'Red y Seguridad'), sub: fwTri('LAN/Internet mode, firewall, SSL, 2FA, VPN and WebDAV.', 'Mode LAN/Internet, pare-feu, SSL, 2FA, VPN et WebDAV.', 'Modo LAN/Internet, firewall, SSL, 2FA, VPN y WebDAV.') },
-    apps:        { ico: '🧩', title: fwTri('Applications', 'Applications', 'Aplicaciones'), sub: fwTri('App Store, Local AI, Office, Firefox and Chat.', 'App Store, IA Locale, Office, Firefox et Chat.', 'App Store, IA Local, Office, Firefox y Chat.') },
-    monitoring:  { ico: '📈', title: fwTri('Health & Logs', 'Santé & Journaux', 'Salud y Registros'), sub: fwTri('Live CPU/RAM, services status, Fail2ban and audit trail.', 'Performances en direct, état des services, Fail2ban et audit.', 'Rendimiento en vivo, servicios, Fail2ban y auditoría.') },
-    pro:         { ico: '👑', title: 'IsrBox Pro', sub: fwTri('Pro license, automatic updates and Cloud/Remote modules.', 'Licence Pro, mises à jour automatiques et modules Cloud/Distant.', 'Licencia Pro, actualizaciones automáticas y módulos Cloud.') },
+    overview:    { ico: '🏠', title: fwTri('Home', 'Accueil', 'Inicio'), sub: fwTri('Choose a category to configure your IsrBox.', 'Choisissez une catégorie ci-dessous.', 'Elige una categoría abajo.') },
+    accounts:    { ico: '👥', title: fwTri('Accounts', 'Comptes', 'Cuentas'), sub: fwTri('Manage people and shared folders.', 'Gérez les personnes et les dossiers communs.', 'Gestiona personas y carpetas compartidas.') },
+    storage:     { ico: '💾', title: fwTri('Storage', 'Stockage', 'Almacenamiento'), sub: fwTri('Safety backups and hard drives.', 'Copies de secours et disques durs.', 'Copias de seguridad y discos duros.') },
+    network_sec: { ico: '🛡️', title: fwTri('Network & Security', 'Réseau & Sécurité', 'Red y Seguridad'), sub: fwTri('Access, protection and encryption.', 'Accès, protection et sécurité.', 'Acceso, protección y seguridad.') },
+    apps:        { ico: '🧩', title: fwTri('Applications', 'Applications', 'Aplicaciones'), sub: fwTri('Enable and configure your apps.', 'Activez et réglez vos applications.', 'Activa y ajusta tus aplicaciones.') },
+    monitoring:  { ico: '📈', title: fwTri('Health & Logs', 'Santé & Journaux', 'Salud y Registros'), sub: fwTri('Live server status and history.', 'État du serveur en direct et historique.', 'Estado del servidor en directo e historial.') },
+    pro:         { ico: '👑', title: 'IsrBox Pro', sub: fwTri('License, updates and cloud services.', 'Licence, mises à jour et services en ligne.', 'Licencia, actualizaciones y servicios.') },
   };
   return map[sec] || map.overview;
 }
@@ -1089,6 +1514,8 @@ function renderAdminHub(meta, opts = {}) {
       window[pt.render_fn](box, { meta, status: d });
     }
   }
+  if (!preservePoll && typeof window.isrAdmCloseHelp === 'function') window.isrAdmCloseHelp();
+  if (box && typeof admDecorateAdminCards === 'function') admDecorateAdminCards(box, tab);
 }
 
 function monGaugeColor(pct, warnAt = 65, critAt = 85) {
@@ -6585,97 +7012,91 @@ async function renderAdminProTab(box, meta) {
     : `<p style="margin:8px 0 0;font-size:.82rem;color:var(--win-muted);">${escHtml(fwTri('No Pro module pack installed in /opt/samba-manager/pro/.', 'Aucun pack de modules Pro installé dans /opt/samba-manager/pro/.', 'Sin módulos Pro instalados.'))}</p>`;
 
   box.innerHTML = `
-    <div style="display:flex;flex-direction:column;gap:14px;">
-      <div class="adm-card" style="padding:16px;">
-        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
-          <div>
-            <h3 style="margin:0 0 4px;">👑 ${escHtml(fwTri('Edition & Signed License (Ed25519)', 'Édition & Licence signée (Ed25519)', 'Edición y Licencia (Ed25519)'))}</h3>
-            <div style="font-size:.8rem;color:var(--win-muted);">${escHtml(fwTri('Offline cryptographic verification — Community updates never overwrite Pro modules.', 'Vérification cryptographique hors-ligne — les mises à jour Community préservent vos modules Pro.', 'Verificación criptográfica sin conexión.'))}</div>
+    <div style="display:flex;flex-direction:column;gap:12px;">
+      <div class="adm-card">
+        <div class="adm-card-top is-slim">
+          <div class="adm-card-title-row">
+            <h3>👑 ${escHtml(fwTri('My Pro License', 'Ma licence Pro', 'Mi licencia Pro'))}</h3>
+            ${isrAdmHelpBtn('pro_license')}
           </div>
           ${statusBadge}
         </div>
         ${licSummary}
-        <div style="margin-top:14px;display:flex;flex-direction:column;gap:8px;">
-          <label style="font-size:.78rem;font-weight:700;color:var(--win-muted);">${escHtml(fwTri('Paste IsrBox Pro License Key', 'Coller votre clé de licence IsrBox Pro', 'Pegar clave de licencia'))}</label>
-          <textarea id="adm-pro-key-inp" rows="2" placeholder="ISRBOX-PRO.eyJ..." style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--win-border);background:var(--win-bg);color:var(--win-text);font-family:monospace;font-size:.8rem;">${escHtml(st.license_masked || '')}</textarea>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button type="button" class="cmd-btn primary" id="adm-pro-key-save">🔑 ${escHtml(fwTri('Activate license', 'Activer la licence', 'Activar licencia'))}</button>
-            ${st.license_masked ? `<button type="button" class="cmd-btn" id="adm-pro-key-clear" style="color:#f87171;">🗑️ ${escHtml(fwTri('Remove license', 'Retirer la licence', 'Quitar licencia'))}</button>` : ''}
+        <details class="sec-details" ${!st.license_valid ? 'open' : ''} style="margin-top:12px;">
+          <summary><span>🔑 ${escHtml(st.license_valid ? fwTri('Change or remove license key', 'Modifier ou retirer ma clé de licence', 'Cambiar clave') : fwTri('Activate a Pro license key', 'Activer une clé de licence Pro', 'Activar clave Pro'))}</span><span style="font-size:.73rem;color:var(--win-muted)">▾</span></summary>
+          <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px;">
+            <textarea id="adm-pro-key-inp" rows="2" placeholder="ISRBOX-PRO.eyJ..." style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--win-border);background:var(--input-bg);color:var(--win-text);font-family:monospace;font-size:.8rem;">${escHtml(st.license_masked || '')}</textarea>
+            <div class="adm-row-bar">
+              <button type="button" class="cmd-btn primary" id="adm-pro-key-save">🔑 ${escHtml(fwTri('Activate', 'Activer', 'Activar'))}</button>
+              ${st.license_masked ? `<button type="button" class="cmd-btn" id="adm-pro-key-clear" style="color:#f87171;">🗑️ ${escHtml(fwTri('Remove', 'Retirer', 'Quitar'))}</button>` : ''}
+            </div>
           </div>
-        </div>
+        </details>
       </div>
 
-      <div class="adm-card" style="padding:16px;">
-        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
-          <div>
-            <h3 style="margin:0 0 4px;">📦 ${escHtml(fwTri('Pro Modules Pack (.tar.gz)', 'Pack de modules Pro (.tar.gz)', 'Paquete de módulos Pro'))}</h3>
-            <div style="font-size:.8rem;color:var(--win-muted);">${escHtml(st.pro_installed ? `Installé : v${st.pro_version} (${mods.length} module(s))` : fwTri('Install an official IsrBox Pro .tar.gz archive offline.', 'Installez un pack officiel IsrBox Pro (.tar.gz) directement depuis votre poste.', 'Instalar archivo .tar.gz.'))}</div>
-          </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-            <label class="cmd-btn primary" style="cursor:pointer;">
-              ⬆️ ${escHtml(fwTri('Install / Update .tar.gz', 'Installer / MAJ (.tar.gz)', 'Instalar .tar.gz'))}
-              <input type="file" id="adm-pro-pack-file" accept=".tar.gz,.tgz,application/gzip" style="display:none;">
-            </label>
-            ${st.pro_installed ? `<button type="button" class="cmd-btn" id="adm-pro-pack-del" style="color:#f87171;">🗑️ ${escHtml(fwTri('Uninstall Pro pack', 'Désinstaller le pack', 'Desinstalar'))}</button>` : ''}
-          </div>
-        </div>
-        ${modsHtml}
-      </div>
-
-      <div class="adm-card" style="padding:16px;">
-        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:6px;">
-          <div>
-            <h3 style="margin:0 0 4px;">☁️ ${escHtml(fwTri('Automatic & Online Updates (isrgo.com)', 'Mises à jour automatiques & en ligne (isrgo.com)', 'Actualizaciones automáticas y en línea'))}</h3>
-            <div style="font-size:.8rem;color:var(--win-muted);">${escHtml(fwTri('Pro updates are checked automatically in the Admin bar and can also install silently in the background.', 'Les mises à jour Pro sont détectées automatiquement comme IsrBox et peuvent s’installer en arrière-plan.', 'Actualizaciones automáticas de Pro e IsrBox Core.'))}</div>
+      <div class="adm-card">
+        <div class="adm-card-top is-slim">
+          <div class="adm-card-title-row">
+            <h3>🔄 ${escHtml(fwTri('Automatic Updates', 'Mises à jour automatiques', 'Actualizaciones automáticas'))}</h3>
+            ${isrAdmHelpBtn('', {
+              title: fwTri('Automatic Updates', 'Mises à jour automatiques', 'Actualizaciones automáticas'),
+              what: fwTri('Keeps your IsrBox and Pro modules up to date automatically in the background without manual action.', 'Garde votre IsrBox et vos modules Pro toujours à jour tout seul, sans aucune manipulation.', 'Mantiene tu IsrBox siempre al día automáticamente.'),
+              steps: [
+                fwTri('Check “Automatic updates” and pick how often to check.', 'Cochez « Mises à jour automatiques » et choisissez la fréquence.', 'Marca « Actualizaciones automáticas » y elige la frecuencia.'),
+                fwTri('Click Save — or click “Update now” to check immediately.', 'Cliquez sur Enregistrer — ou sur « Mettre à jour » pour vérifier tout de suite.', 'Pulsa Guardar o « Actualizar ahora ».'),
+              ],
+            })}
           </div>
           ${st.license_valid ? (
             st.autoupdate_timer_active
-              ? `<span class="tag" style="background:rgba(34,197,94,.16);color:#4ade80;border:1px solid rgba(34,197,94,.38);font-weight:700;">🟢 ${escHtml(fwTri('Auto-update timer active', 'Mise à jour auto active', 'Auto-actualización activa'))}</span>`
-              : `<span class="tag" style="background:rgba(148,163,184,.16);color:var(--win-muted);border:1px solid var(--win-border);">${escHtml(fwTri('Auto-update paused', 'Mise à jour auto en pause', 'En pausa'))}</span>`
+              ? `<span class="adm-pill-st ok">🟢 ${escHtml(fwTri('Active', 'Actif', 'Activo'))}</span>`
+              : `<span class="adm-pill-st">${escHtml(fwTri('Paused', 'En pause', 'En pausa'))}</span>`
           ) : ''}
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px;">
-          <input type="url" id="adm-pro-upd-url" value="${escHtml(ucfg.update_url || 'https://isrgo.com/api/pro/latest.tar.gz')}" placeholder="https://isrgo.com/api/pro/latest.tar.gz" style="flex:1;min-width:240px;padding:7px 10px;border-radius:8px;border:1px solid var(--win-border);background:var(--win-bg);color:var(--win-text);font-size:.83rem;">
-          <select id="adm-pro-upd-ch" style="padding:7px 10px;border-radius:8px;border:1px solid var(--win-border);background:var(--win-bg);color:var(--win-text);font-size:.83rem;">
-            <option value="stable" ${ucfg.channel === 'stable' ? 'selected' : ''}>Stable</option>
-            <option value="beta" ${ucfg.channel === 'beta' ? 'selected' : ''}>Beta</option>
+
+        <div class="adm-row-bar" style="margin-bottom:10px;">
+          <label style="display:inline-flex;align-items:center;gap:7px;font-size:.84rem;font-weight:600;cursor:pointer;">
+            <input type="checkbox" id="adm-pro-auto-en" ${ucfg.auto_update !== false ? 'checked' : ''} ${!st.license_valid ? 'disabled' : ''}>
+            <span>${escHtml(fwTri('Auto-update Pro pack', 'Mise à jour auto (Pro)', 'Auto-actualizar Pro'))}</span>
+          </label>
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:.82rem;color:var(--win-muted);cursor:pointer;">
+            <input type="checkbox" id="adm-pro-auto-core" ${ucfg.auto_update_core !== false ? 'checked' : ''} ${!st.license_valid ? 'disabled' : ''}>
+            <span>${escHtml(fwTri('+ IsrBox Core', '+ IsrBox Core', '+ IsrBox Core'))}</span>
+          </label>
+          <select id="adm-pro-auto-iv" ${!st.license_valid ? 'disabled' : ''}>
+            <option value="6h" ${(ucfg.auto_update_interval || '6h') === '6h' ? 'selected' : ''}>${escHtml(fwTri('Every 6h', 'Toutes les 6h', 'Cada 6h'))}</option>
+            <option value="12h" ${ucfg.auto_update_interval === '12h' ? 'selected' : ''}>${escHtml(fwTri('Every 12h', 'Toutes les 12h', 'Cada 12h'))}</option>
+            <option value="daily" ${ucfg.auto_update_interval === 'daily' ? 'selected' : ''}>${escHtml(fwTri('Daily (03:30)', 'Chaque nuit', 'Cada noche'))}</option>
           </select>
         </div>
 
-        <div style="margin-top:12px;padding:12px;border-radius:10px;border:1px solid var(--win-border);background:var(--win-layer);display:flex;flex-direction:column;gap:8px;">
-          <label style="display:flex;align-items:center;gap:8px;font-size:.84rem;font-weight:600;cursor:pointer;">
-            <input type="checkbox" id="adm-pro-auto-en" ${ucfg.auto_update !== false ? 'checked' : ''} ${!st.license_valid ? 'disabled' : ''}>
-            <span>🔄 ${escHtml(fwTri('Enable automatic background updates (Pro pack)', 'Activer les mises à jour automatiques en arrière-plan (Pack Pro)', 'Activar actualizaciones automáticas (Pack Pro)'))}</span>
-          </label>
-          <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;padding-left:22px;">
-            <label style="display:flex;align-items:center;gap:7px;font-size:.82rem;color:var(--win-muted);cursor:pointer;">
-              <input type="checkbox" id="adm-pro-auto-core" ${ucfg.auto_update_core !== false ? 'checked' : ''} ${!st.license_valid ? 'disabled' : ''}>
-              <span>${escHtml(fwTri('Also auto-update IsrBox Core', 'Inclure aussi les mises à jour IsrBox Core', 'Incluir IsrBox Core'))}</span>
-            </label>
-            <label style="display:flex;align-items:center;gap:6px;font-size:.82rem;color:var(--win-muted);">
-              <span>${escHtml(fwTri('Check every:', 'Fréquence :', 'Frecuencia:'))}</span>
-              <select id="adm-pro-auto-iv" ${!st.license_valid ? 'disabled' : ''} style="padding:4px 8px;border-radius:7px;border:1px solid var(--win-border);background:var(--win-bg);color:var(--win-text);font-size:.8rem;">
-                <option value="6h" ${(ucfg.auto_update_interval || '6h') === '6h' ? 'selected' : ''}>${escHtml(fwTri('Every 6 hours', 'Toutes les 6 heures', 'Cada 6 horas'))}</option>
-                <option value="12h" ${ucfg.auto_update_interval === '12h' ? 'selected' : ''}>${escHtml(fwTri('Every 12 hours', 'Toutes les 12 heures', 'Cada 12 horas'))}</option>
-                <option value="daily" ${ucfg.auto_update_interval === 'daily' ? 'selected' : ''}>${escHtml(fwTri('Daily (03:30)', 'Quotidienne (03h30)', 'Diaria (03:30)'))}</option>
-              </select>
-            </label>
-          </div>
-          ${st.autoupdate_status && st.autoupdate_status.checked_at ? `
-            <div style="font-size:.77rem;color:var(--win-muted);padding-left:22px;">
-              🕒 ${escHtml(fwTri('Last check:', 'Dernière vérification :', 'Última comprobación:'))} <strong>${escHtml(st.autoupdate_status.checked_at)}</strong> — ${escHtml(st.autoupdate_status.message || st.autoupdate_status.status || '')}
-              ${st.autoupdate_status.error ? `<span style="color:#f87171;"> (${escHtml(st.autoupdate_status.error)})</span>` : ''}
-            </div>
-          ` : ''}
+        <div class="adm-row-bar">
+          <button type="button" class="cmd-btn" id="adm-pro-upd-save">💾 ${escHtml(fwTri('Save', 'Enregistrer', 'Guardar'))}</button>
+          ${st.license_valid ? `<button type="button" class="cmd-btn" id="adm-pro-upd-chk">🔍 ${escHtml(fwTri('Check', 'Vérifier', 'Comprobar'))}</button>` : ''}
+          ${ucfg.update_url && st.license_valid ? `<button type="button" class="cmd-btn primary" id="adm-pro-upd-run">⬆️ ${escHtml(fwTri('Update now', 'Mettre à jour', 'Actualizar'))}</button>` : ''}
+          ${st.license_valid ? `<button type="button" class="cmd-btn" id="adm-pro-auto-now">⚡ ${escHtml(fwTri('Core + Pro', 'Tout MAJ (Core + Pro)', 'Todo'))}</button>` : ''}
         </div>
-
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px;">
-          <button type="button" class="cmd-btn" id="adm-pro-upd-save">💾 ${escHtml(fwTri('Save settings', 'Enregistrer', 'Guardar'))}</button>
-          ${st.license_valid ? `<button type="button" class="cmd-btn" id="adm-pro-upd-chk">🔍 ${escHtml(fwTri('Check for Pro update', 'Vérifier MAJ Pro', 'Comprobar'))}</button>` : ''}
-          ${ucfg.update_url && st.license_valid ? `<button type="button" class="cmd-btn primary" id="adm-pro-upd-run">🔄 ${escHtml(fwTri('Update Pro now', 'Mettre à jour Pro maintenant', 'Actualizar Pro'))}</button>` : ''}
-          ${st.license_valid ? `<button type="button" class="cmd-btn" id="adm-pro-auto-now">⚡ ${escHtml(fwTri('Run auto-update now', 'Lancer MAJ auto (Core + Pro)', 'Ejecutar ahora'))}</button>` : ''}
-        </div>
+        ${st.autoupdate_status && st.autoupdate_status.checked_at ? `
+          <div class="adm-meta-note">🕒 ${escHtml(st.autoupdate_status.checked_at)} — ${escHtml(st.autoupdate_status.message || st.autoupdate_status.status || '')}${st.autoupdate_status.error ? ` <span style="color:#f87171;">(${escHtml(st.autoupdate_status.error)})</span>` : ''}</div>
+        ` : ''}
         <div id="adm-pro-upd-check-msg" style="display:none;margin-top:10px;padding:9px 12px;border-radius:8px;font-size:.82rem;"></div>
+
+        <details class="sec-details" style="margin-top:12px;">
+          <summary><span>⚙️ ${escHtml(fwTri('Advanced (update URL & manual .tar.gz)', 'Options avancées (serveur MAJ & installation manuelle)', 'Avanzado'))}</span><span style="font-size:.73rem;color:var(--win-muted)">▾</span></summary>
+          <div class="adm-row-bar" style="margin-top:10px;">
+            <input type="url" id="adm-pro-upd-url" class="adm-grow" value="${escHtml(ucfg.update_url || 'https://isrgo.com/api/pro/latest.tar.gz')}" placeholder="https://isrgo.com/api/pro/latest.tar.gz">
+            <select id="adm-pro-upd-ch">
+              <option value="stable" ${ucfg.channel === 'stable' ? 'selected' : ''}>Stable</option>
+              <option value="beta" ${ucfg.channel === 'beta' ? 'selected' : ''}>Beta</option>
+            </select>
+            <label class="cmd-btn" style="cursor:pointer;">
+              📦 ${escHtml(fwTri('Install .tar.gz', 'Importer .tar.gz', 'Importar .tar.gz'))}
+              <input type="file" id="adm-pro-pack-file" accept=".tar.gz,.tgz,application/gzip" style="display:none;">
+            </label>
+            ${st.pro_installed ? `<button type="button" class="cmd-btn" id="adm-pro-pack-del" style="color:#f87171;">🗑️</button>` : ''}
+          </div>
+          ${modsHtml}
+        </details>
       </div>
     </div>
   `;
