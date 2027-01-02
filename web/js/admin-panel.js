@@ -176,217 +176,193 @@ function syncAdminSidebarBadges(b, d) {
   setDot('.adm-dot-firefox', ffEn === null ? '' : (ffEn ? 'on' : 'off'));
 }
 
-function admGetSubTabDefs(tab) {
-  if (tab === 'security') return [
-    { id: 'network',  ico: '🌍', key: 'sub_sec_network',  kw: 'mode reseau lan internet wan port https domaine exposition' },
-    { id: 'policy',   ico: '🔐', key: 'sub_sec_policy',   kw: 'politique 2fa totp auth fail2ban brute force hsts apache durcir' },
-    { id: 'ssl',      ico: '🔒', key: 'sub_sec_ssl',      kw: 'ssl tls certificat letsencrypt https domaine renouveler' },
-    { id: 'firewall', ico: '🔥', key: 'sub_sec_firewall', kw: 'firewall pare-feu iptables ports regles rules strict standard cartes reseau nic' },
+function admGetSectionForTab(tab) {
+  if (!tab || tab === 'overview') return 'overview';
+  if (tab === 'users' || tab === 'groups') return 'accounts';
+  if (tab === 'backups' || tab === 'disk') return 'storage';
+  if (tab === 'security' || tab === 'firewall' || tab === 'vpn') return 'network_sec';
+  if (tab === 'store' || tab === 'ai' || tab === 'office' || tab === 'firefox' || tab === 'chat') return 'apps';
+  if (tab === 'monitoring') return 'monitoring';
+  return 'pro'; // 'pro' + dynamic Pro module tabs
+}
+
+function admGetSectionMeta(sec) {
+  const map = {
+    overview:    { ico: '🏠', title: fwTri('Administration', 'Accueil', 'Inicio'), sub: fwTri('Server overview & control center.', 'Choisissez une catégorie pour configurer votre IsrBox.', 'Elige una categoría para gestionar IsrBox.') },
+    accounts:    { ico: '👥', title: fwTri('Accounts', 'Comptes', 'Cuentas'), sub: fwTri('Users, passwords, disk quotas and shared groups.', 'Utilisateurs, mots de passe, quotas et dossiers de groupe.', 'Usuarios, contraseñas, cuotas y grupos compartidos.') },
+    storage:     { ico: '💾', title: fwTri('Storage & Backups', 'Stockage & Sauvegardes', 'Almacenamiento y Copias'), sub: fwTri('Backups, one-click restore and disk partitions.', 'Sauvegardes, restauration en 1 clic et gestion des disques.', 'Copias de seguridad, restauración y discos.') },
+    network_sec: { ico: '🛡️', title: fwTri('Network & Security', 'Réseau & Sécurité', 'Red y Seguridad'), sub: fwTri('LAN/Internet mode, firewall, SSL, 2FA, VPN and WebDAV.', 'Mode LAN/Internet, pare-feu, SSL, 2FA, VPN et WebDAV.', 'Modo LAN/Internet, firewall, SSL, 2FA, VPN y WebDAV.') },
+    apps:        { ico: '🧩', title: fwTri('Applications', 'Applications', 'Aplicaciones'), sub: fwTri('App Store, Local AI, Office, Firefox and Chat.', 'App Store, IA Locale, Office, Firefox et Chat.', 'App Store, IA Local, Office, Firefox y Chat.') },
+    monitoring:  { ico: '📈', title: fwTri('Health & Logs', 'Santé & Journaux', 'Salud y Registros'), sub: fwTri('Live CPU/RAM, services status, Fail2ban and audit trail.', 'Performances en direct, état des services, Fail2ban et audit.', 'Rendimiento en vivo, servicios, Fail2ban y auditoría.') },
+    pro:         { ico: '👑', title: 'IsrBox Pro', sub: fwTri('Pro license, automatic updates and Cloud/Remote modules.', 'Licence Pro, mises à jour automatiques et modules Cloud/Distant.', 'Licencia Pro, actualizaciones automáticas y módulos Cloud.') },
+  };
+  return map[sec] || map.overview;
+}
+
+function admGetSectionPills(sec) {
+  if (sec === 'accounts') return [
+    { tab: 'users',  sub: null, ico: '👤', label: t('tab_users') || 'Utilisateurs', kw: 'users utilisateurs comptes quota password mot de passe admins' },
+    { tab: 'groups', sub: null, ico: '👥', label: t('tab_groups') || 'Groupes', kw: 'groups groupes partages shares samba membres' },
   ];
-  if (tab === 'vpn') return [
-    { id: 'quickconnect', ico: '⚡', key: 'sub_vpn_qc',     kw: 'quickconnect hub tunnel distant mobile qr code' },
-    { id: 'wg',           ico: '🔒', key: 'sub_vpn_wg',     kw: 'wireguard wg0 vpn peers clients qr conf' },
-    { id: 'webdav',       ico: '🌐', key: 'sub_vpn_webdav', kw: 'webdav lecteur reseau https windows drive macos linux' },
+  if (sec === 'storage') return [
+    { tab: 'backups', sub: null, ico: '💾', label: t('tab_backups') || 'Sauvegardes', kw: 'backups sauvegardes snapshots restauration schedule planification retention' },
+    { tab: 'disk',    sub: null, ico: '💿', label: t('tab_disk') || 'Disques', kw: 'disk disques stockage data partitions mount espace' },
   ];
-  if (tab === 'ai') return [
-    { id: 'engine',  ico: '⚙️', key: 'sub_ai_engine',  kw: 'ollama moteur modeles cpu ram threads telecharger' },
-    { id: 'tasks',   ico: '🤖', key: 'sub_ai_tasks',   kw: 'taches automatiques planifiees cron briefing audit sentinelle alertes' },
-    { id: 'reports', ico: '📋', key: 'sub_ai_reports', kw: 'rapports ai ia historique markdown briefing audit' },
+  if (sec === 'network_sec') return [
+    { tab: 'security', sub: 'network',      ico: '🌍', label: t('sub_sec_network') || 'Mode réseau', kw: 'mode reseau lan internet wan port https domaine exposition' },
+    { tab: 'security', sub: 'firewall',     ico: '🔥', label: t('sub_sec_firewall') || 'Pare-feu', kw: 'firewall pare-feu iptables ports regles rules strict standard cartes reseau' },
+    { tab: 'security', sub: 'policy',       ico: '🔐', label: t('sub_sec_policy') || '2FA & Politique', kw: 'politique 2fa totp auth fail2ban brute force hsts apache durcir' },
+    { tab: 'security', sub: 'ssl',          ico: '🔒', label: t('sub_sec_ssl') || 'SSL', kw: 'ssl tls certificat letsencrypt https domaine renouveler' },
+    { tab: 'vpn',      sub: 'quickconnect', ico: '⚡', label: 'QuickConnect', kw: 'quickconnect hub tunnel distant mobile qr code' },
+    { tab: 'vpn',      sub: 'wg',           ico: '🛡️', label: 'WireGuard VPN', kw: 'wireguard wg0 vpn peers clients qr conf' },
+    { tab: 'vpn',      sub: 'webdav',       ico: '🌐', label: 'WebDAV', kw: 'webdav lecteur reseau https windows drive macos linux' },
   ];
-  if (tab === 'monitoring') return [
-    { id: 'dashboard', ico: '🎛️', key: 'sub_mon_dashboard', kw: 'tableau bord compteurs jauges cpu ram disque swap charge temperature sante uptime' },
-    { id: 'services',  ico: '🔌', key: 'sub_mon_services',  kw: 'services led smbd apache mariadb api ssh fail2ban wireguard collabora wopi etat' },
-    { id: 'network',   ico: '📡', key: 'sub_mon_network',   kw: 'smb sessions partages reseau interfaces rx tx wireguard peers trafic' },
-    { id: 'fail2ban',  ico: '🛡️', key: 'sub_mon_fail2ban',  kw: 'fail2ban jails ip bannies ban unban brute force tentatives' },
-    { id: 'audit',     ico: '📜', key: 'sub_mon_audit',     kw: 'audit logs journaux historique actions admin' },
+  if (sec === 'apps') return [
+    { tab: 'store',   sub: null, ico: '🏪', label: t('tab_store') || 'App Store', kw: 'store magasin boutique apps applications permissions catalogue installer' },
+    { tab: 'ai',      sub: null, ico: '✨', label: t('tab_ai') || 'IA Locale', kw: 'ai ia intelligence artificielle ollama local llm modeles taches rapports' },
+    { tab: 'office',  sub: null, ico: '📊', label: 'Office', kw: 'office collabora libreoffice word excel powerpoint wopi documents' },
+    { tab: 'firefox', sub: null, ico: '🦊', label: 'Firefox', kw: 'firefox navigateur browser novnc limites quota sessions' },
+    { tab: 'chat',    sub: null, ico: '💬', label: 'Chat', kw: 'chat messagerie federation serveurs appairage peers salons' },
   ];
+  if (sec === 'monitoring') return [
+    { tab: 'monitoring', sub: 'dashboard', ico: '🎛️', label: t('sub_mon_dashboard') || 'Santé', kw: 'compteurs jauges cpu ram disque swap charge temperature sante uptime' },
+    { tab: 'monitoring', sub: 'services',  ico: '🔌', label: t('sub_mon_services') || 'Services', kw: 'services led smbd apache mariadb api ssh fail2ban wireguard collabora' },
+    { tab: 'monitoring', sub: 'network',   ico: '📡', label: t('sub_mon_network') || 'SMB & Réseau', kw: 'smb sessions partages reseau interfaces rx tx wireguard peers trafic' },
+    { tab: 'monitoring', sub: 'fail2ban',  ico: '🛡️', label: 'Fail2ban', kw: 'fail2ban jails ip bannies ban unban brute force tentatives' },
+    { tab: 'monitoring', sub: 'audit',     ico: '📜', label: t('sub_mon_audit') || 'Audit', kw: 'audit logs journaux historique actions admin' },
+  ];
+  if (sec === 'pro') {
+    const out = [
+      { tab: 'pro', sub: null, ico: '🔑', label: fwTri('License & Updates', 'Licence & MAJ', 'Licencia y MAJ'), kw: 'pro licence license edition pack ed25519 mise a jour auto', isPro: true },
+    ];
+    const proTabs = (window.ISRBOX_PRO && Array.isArray(window.ISRBOX_PRO.admin_tabs)) ? window.ISRBOX_PRO.admin_tabs : [];
+    proTabs.forEach(pt => {
+      out.push({
+        tab: pt.id, sub: null, ico: pt.icon || '👑',
+        label: pt.label || pt.id,
+        kw: (pt.keywords || pt.label || pt.id) + ' pro cloud portal tunnel ddns backup marque blanche',
+        isPro: true,
+      });
+    });
+    return out;
+  }
   return [];
 }
 
 function renderOverviewAdminTab(d) {
   const mon = d.monitoring || {};
-  const cpuPct = parseFloat(mon.cpu_pct || 0);
-  const ramPct = parseFloat(mon.ram_pct || 0);
+  const cpuPct = Math.round(parseFloat(mon.cpu_pct || 0));
+  const ramPct = Math.round(parseFloat(mon.ram_pct || 0));
   const diskPct = parseInt(d.disk?.used_pct || 0, 10);
   const users = d.users || [];
   const groups = d.groups || [];
   const backups = d.backups || [];
-  const logs = (d.logs || []).slice(0, 6);
   const smbOn = !!d.services?.smbd;
-  const smbSessions = (mon.sessions || []).length;
-  const wd = d.webdav || {};
-  const wdOn = !!(wd.active || wd.enabled);
-  const off = d.office || {};
-  const ai = d.ai || {};
-  const ff = d.firefox || {};
   const fwIn = d.firewall?.chains?.INPUT;
   const fwPolicy = String(fwIn?.policy || d.firewall?.policy || 'ACCEPT').toUpperCase();
   const fwOn = fwPolicy === 'DROP';
-  const fwCount = Array.isArray(fwIn?.rules) ? fwIn.rules.length : (d.firewall?.rules || []).length;
-  const wg = d.wireguard || {};
-  const wgOn = !!(wg.active || d.services?.wg);
-  const wgPeers = (wg.peers || []).length;
-  const sec = d.security || {};
-  const f2bOn = !!(sec.fail2ban?.active || sec.settings?.fail2ban_enabled);
-  const tfaCount = (sec.users_2fa || []).filter(u => u.enabled).length;
-  const lastBkp = backups[0]?.name || fwTri('None yet', 'Aucune', 'Ninguna');
   const net = d.network || {};
   const netMode = String(net.mode || 'lan').toLowerCase();
   const isWan = (netMode === 'internet' || netMode === 'gateway');
+  const proActive = !!(window.ISRBOX_PRO && window.ISRBOX_PRO.pro_active);
 
-  // Evaluate global server health for Hero strip
-  const warnings = [];
-  if (!smbOn) warnings.push(fwTri('Samba (SMB) stopped', 'Samba (SMB) arrêté', 'Samba detenido'));
-  if (diskPct >= 90) warnings.push(fwTri(`Disk ${diskPct}% full`, `Disque plein à ${diskPct}%`, `Disco al ${diskPct}%`));
-  if (isWan && !fwOn) warnings.push(fwTri('Firewall open in Internet mode', 'Pare-feu ouvert en mode Internet', 'Firewall abierto'));
-  const heroState = !smbOn || diskPct >= 95 ? 'is-crit' : (warnings.length ? 'is-warn' : '');
-  const heroIco = heroState === 'is-crit' ? '🔴' : (heroState === 'is-warn' ? '🟠' : '🟢');
-  const heroTitle = warnings.length
-    ? fwTri(`${warnings.length} item(s) need attention`, `${warnings.length} point(s) d’attention`, `${warnings.length} aviso(s)`)
-    : fwTri('All core services are healthy', 'Tous les services essentiels sont opérationnels', 'Todos los servicios funcionan bien');
-  const heroSub = warnings.length
-    ? warnings.join(' · ')
-    : `${d.hostname || 'IsrBox'} · ${d.ip || ''} ${mon.uptime ? '· Uptime ' + mon.uptime : ''} · ${isWan ? '🌍 Internet' : '🏠 LAN'}`;
+  const issues = [];
+  if (!smbOn) issues.push(fwTri('Samba stopped', 'Samba arrêté', 'Samba detenido'));
+  if (diskPct >= 90) issues.push(fwTri(`Disk ${diskPct}% full`, `Disque à ${diskPct}%`, `Disco al ${diskPct}%`));
+  if (isWan && !fwOn) issues.push(fwTri('Firewall open on Internet', 'Pare-feu ouvert sur Internet', 'Firewall abierto'));
 
-  const svcCard = (tab, ico, name, pillCls, pillTxt, desc, subTab = '') => `
-    <button type="button" class="adm-svc-card" onclick="admNavTo('${tab}'${subTab ? `,'${subTab}'` : ''})">
-      <div class="adm-svc-top">
-        <span class="adm-svc-name"><span>${ico}</span>${escHtml(name)}</span>
-        <span class="sec-pill ${pillCls}">${escHtml(pillTxt)}</span>
+  const hCls = !smbOn || diskPct >= 95 ? 'is-crit' : (issues.length ? 'is-warn' : '');
+  const hIco = hCls === 'is-crit' ? '🔴' : (hCls === 'is-warn' ? '🟠' : '🟢');
+  const hTitle = issues.length
+    ? fwTri('Attention needed', 'Point d’attention détecté', 'Atención requerida')
+    : fwTri('Your IsrBox is running smoothly', 'Votre IsrBox fonctionne parfaitement', 'Tu IsrBox funciona perfectamente');
+  const hSub = issues.length
+    ? issues.join(' · ')
+    : `${d.hostname || 'IsrBox'}${d.ip ? ' · ' + d.ip : ''}${mon.uptime ? ' · ' + mon.uptime : ''} · ${isWan ? '🌍 Internet' : '🏠 LAN'}`;
+
+  const tile = (tab, sub, ico, title, desc, stat, extraCls = '') => `
+    <button type="button" class="adm-zen-tile ${extraCls}" onclick="admNavTo('${tab}'${sub ? `,'${sub}'` : ''})">
+      <div class="adm-zen-tile-head">
+        <div class="adm-zen-tile-ico">${ico}</div>
+        <span style="font-size:.82rem;color:var(--win-muted)">→</span>
       </div>
-      <div class="adm-svc-desc">${escHtml(desc)}</div>
-      <div class="adm-svc-foot"><span>${escHtml(fwTri('Manage', 'Gérer', 'Gestionar'))}</span><span>→</span></div>
+      <div>
+        <div class="adm-zen-tile-title">${escHtml(title)}</div>
+        <div class="adm-zen-tile-desc">${escHtml(desc)}</div>
+      </div>
+      <div class="adm-zen-tile-stat"><span>${escHtml(stat)}</span></div>
     </button>`;
 
-  const logRows = logs.length
-    ? logs.map(l => `<tr>
-        <td style="white-space:nowrap;width:1%"><small style="color:var(--win-muted)">${escHtml(l.dt || '')}</small></td>
-        <td style="width:1%"><span class="tag">${escHtml(l.action || '')}</span></td>
-        <td><strong>${escHtml(l.target || '')}</strong>${l.details ? `<br><small style="color:var(--win-muted)">${escHtml(l.details)}</small>` : ''}</td>
-      </tr>`).join('')
-    : `<tr><td colspan="3" style="text-align:center;color:var(--win-muted);padding:16px">${escHtml(fwTri('No recent activity.', 'Aucune activité récente.', 'Sin actividad reciente.'))}</td></tr>`;
-
-  const mods = d.optional_modules || {};
-  const ffInst = mods.firefox ? !!mods.firefox.installed : (ff.installed !== false);
-  const calInst = !!(mods.calibre && mods.calibre.installed);
-  const offInst = mods.office ? !!mods.office.installed : !!off.installed;
-  const modRow = (key, ico, name, installed, desc, cfgTab) => `
-    <div class="adm-mod-row">
-      <div class="adm-mod-info">
-        <span style="font-size:1.15rem">${ico}</span>
-        <div>
-          <strong>${escHtml(name)}</strong>
-          <small>${escHtml(desc)}</small>
-        </div>
-      </div>
-      <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
-        <span class="sec-pill ${installed ? 'ok' : 'warn'}">${installed ? fwTri('Installed', 'Installé', 'Instalado') : fwTri('Optional', 'Optionnel', 'Opcional')}</span>
-        ${installed
-          ? (cfgTab ? `<button type="button" class="btn-win sec" style="padding:4px 9px;font-size:.74rem" onclick="admNavTo('${cfgTab}')">⚙️</button>` : '')
-          : `<button type="button" class="btn-win" style="padding:4px 9px;font-size:.74rem" onclick="admInstallOptionalModule('${key}')">📥 ${escHtml(fwTri('Install', 'Installer', 'Instalar'))}</button>`}
-      </div>
-    </div>`;
-
-  const qc = d.quickconnect || {};
-  const qcCl = qc.client || {};
-  const qcHub = qc.hub || {};
-  const vpnTag = qcHub.active
-    ? `Hub (${qcHub.online_count || 0})`
-    : (qcCl.enabled ? (qcCl.online ? `⚡ ${qcCl.slug}` : 'QuickConnect…') : (wgOn ? fwTri('Active', 'Actif', 'Activo') : 'OFF'));
-  const vpnAnyOn = wgOn || qcHub.active || qcCl.online;
-
   return `
-    <div class="adm-hero ${heroState}">
-      <div class="adm-hero-left">
-        <div class="adm-hero-dot">${heroIco}</div>
-        <div>
-          <div class="adm-hero-title">${escHtml(heroTitle)}</div>
-          <div class="adm-hero-sub">${escHtml(heroSub)}</div>
+    <div class="adm-zen-health ${hCls}">
+      <div class="adm-zen-health-top">
+        <div class="adm-zen-status">
+          <div class="adm-zen-badge-ico">${hIco}</div>
+          <div>
+            <h3>${escHtml(hTitle)}</h3>
+            <p>${escHtml(hSub)}</p>
+          </div>
+        </div>
+        <button type="button" class="adm-quick-btn" onclick="admNavTo('monitoring','dashboard')">📈 ${escHtml(fwTri('Live details', 'Détails en direct', 'Detalles'))}</button>
+      </div>
+      <div class="adm-zen-meters">
+        <div class="adm-zen-meter">
+          <div class="adm-zen-meter-top"><span>CPU</span><strong>${cpuPct}%</strong></div>
+          <div class="bar ${cpuPct >= 90 ? 'crit' : (cpuPct >= 75 ? 'warn' : '')}"><div style="width:${Math.min(100, cpuPct)}%"></div></div>
+        </div>
+        <div class="adm-zen-meter">
+          <div class="adm-zen-meter-top"><span>RAM</span><strong>${escHtml(mon.ram_used_gb ?? 0)} / ${escHtml(mon.ram_total_gb ?? 0)} Go (${ramPct}%)</strong></div>
+          <div class="bar ${ramPct >= 90 ? 'crit' : (ramPct >= 80 ? 'warn' : '')}"><div style="width:${Math.min(100, ramPct)}%"></div></div>
+        </div>
+        <div class="adm-zen-meter">
+          <div class="adm-zen-meter-top"><span>${escHtml(fwTri('Disk', 'Disque', 'Disco'))}</span><strong>${escHtml(d.disk?.used_gb ?? 0)} / ${escHtml(d.disk?.total_gb ?? 0)} Go (${diskPct}%)</strong></div>
+          <div class="bar ${diskPct >= 95 ? 'crit' : (diskPct >= 80 ? 'warn' : '')}"><div style="width:${diskPct}%"></div></div>
         </div>
       </div>
-      <div class="adm-hero-actions">
-        <button type="button" class="adm-quick-btn" onclick="admNavTo('users')">👤 ${escHtml(fwTri('Users', 'Utilisateurs', 'Usuarios'))}</button>
+    </div>
+
+    <div class="adm-zen-grid">
+      ${tile('users', null, '👥',
+        fwTri('Accounts & Groups', 'Comptes & Groupes', 'Cuentas y Grupos'),
+        fwTri('Create users, set passwords, quotas and shared folders.', 'Créer des utilisateurs, gérer mots de passe, quotas et dossiers partagés.', 'Crear usuarios, contraseñas, cuotas y carpetas.'),
+        `${users.length} ${fwTri('users', 'utilisateurs', 'usuarios')} · ${groups.length} ${fwTri('groups', 'groupes', 'grupos')}`)}
+
+      ${tile('backups', null, '💾',
+        fwTri('Storage & Backups', 'Stockage & Sauvegardes', 'Almacenamiento y Copias'),
+        fwTri('Configure disks, run backups and restore snapshots in 1 click.', 'Gérer vos disques, lancer des sauvegardes et restaurer en 1 clic.', 'Gestionar discos, copias de seguridad y restauración.'),
+        `${backups.length} ${fwTri('backup(s)', 'sauvegarde(s)', 'copias')} · ${diskPct}% ${fwTri('used', 'utilisé', 'usado')}`)}
+
+      ${tile('security', 'network', '🛡️',
+        fwTri('Network & Security', 'Réseau & Sécurité', 'Red y Seguridad'),
+        fwTri('LAN/Internet mode, firewall, SSL certificates, 2FA, VPN and WebDAV.', 'Mode LAN/Internet, pare-feu, SSL, 2FA, VPN et lecteur WebDAV.', 'Red LAN/Internet, firewall, SSL, 2FA, VPN y WebDAV.'),
+        `${isWan ? '🌍 Internet' : '🏠 LAN'} · ${fwOn ? fwTri('Firewall ON', 'Pare-feu actif', 'Firewall ON') : fwTri('Firewall open', 'Pare-feu ouvert', 'Firewall abierto')}`)}
+
+      ${tile('store', null, '🧩',
+        fwTri('Applications', 'Applications', 'Aplicaciones'),
+        fwTri('Enable or install apps, Local AI, Office, Firefox and Chat.', 'Activer ou installer vos apps, IA Locale, Office, Firefox et Chat.', 'Activar o instalar apps, IA Local, Office, Firefox y Chat.'),
+        (d.app_store && d.app_store.total_count) ? `${d.app_store.enabled_count}/${d.app_store.total_count} ${fwTri('active apps', 'apps actives', 'apps activas')}` : fwTri('App Store & Modules', 'App Store & Modules', 'App Store'))}
+
+      ${tile('monitoring', 'dashboard', '📈',
+        fwTri('Health & Logs', 'Santé & Journaux', 'Salud y Registros'),
+        fwTri('Watch live services, active SMB sessions, Fail2ban and audit log.', 'Surveiller les services, sessions SMB, Fail2ban et le journal d’audit.', 'Servicios en vivo, sesiones SMB, Fail2ban y auditoría.'),
+        `Samba ${smbOn ? 'OK' : 'OFF'} · ${(mon.sessions || []).length} SMB`)}
+
+      ${tile('pro', null, '👑',
+        'IsrBox Pro & Cloud',
+        fwTri('Manage Pro license, automatic updates, isrgo.com Cloud & Remote Portal.', 'Licence Pro, mises à jour automatiques, Cloud isrgo.com et Portail distant.', 'Licencia Pro, actualizaciones auto, Cloud y Portal remoto.'),
+        proActive ? fwTri('Pro active', 'Édition Pro active', 'Pro activo') : fwTri('Community Edition', 'Édition Community', 'Edición Community'),
+        'is-pro-tile')}
+    </div>
+
+    <div class="adm-zen-quick">
+      <span class="adm-zen-quick-lbl">⚡ ${escHtml(fwTri('Quick actions', 'Actions rapides', 'Acciones rápidas'))}</span>
+      <div class="adm-zen-quick-btns">
         <form onsubmit="handleAdminForm(event, this)" style="display:contents">
           <input type="hidden" name="sub_action" value="backup_manual">
           <button type="submit" class="adm-quick-btn">💾 ${escHtml(t('btn_bkp_now'))}</button>
         </form>
-        <button type="button" class="adm-quick-btn" onclick="admNavTo('security','firewall')">🔥 ${escHtml(t('tab_firewall'))}</button>
-        <button type="button" class="adm-quick-btn" onclick="admNavTo('security','network')">🌍 ${escHtml(fwTri('Network', 'Réseau', 'Red'))}</button>
-      </div>
-    </div>
-
-    <div class="kpi-grid">
-      <div class="kpi">
-        <span>CPU (${escHtml(mon.cores || 1)} vCPU)</span>
-        <strong>${cpuPct}%</strong>
-        <small style="color:var(--win-muted)">Load: ${escHtml(mon.load || '—')}</small>
-        <div class="bar ${cpuPct >= 90 ? 'crit' : (cpuPct >= 75 ? 'warn' : '')}"><div style="width:${Math.min(100, cpuPct)}%"></div></div>
-      </div>
-      <div class="kpi">
-        <span>RAM</span>
-        <strong>${escHtml(mon.ram_used_gb ?? 0)} / ${escHtml(mon.ram_total_gb ?? 0)} GB (${ramPct}%)</strong>
-        <small style="color:var(--win-muted)">Swap: ${escHtml(mon.swap_used_gb ?? 0)} / ${escHtml(mon.swap_total_gb ?? 0)} GB</small>
-        <div class="bar ${ramPct >= 90 ? 'crit' : (ramPct >= 80 ? 'warn' : '')}"><div style="width:${Math.min(100, ramPct)}%"></div></div>
-      </div>
-      <div class="kpi">
-        <span>${escHtml(t('kpi_disk'))} (${escHtml(d.disk?.path || '/data')})</span>
-        <strong>${escHtml((d.disk?.used_gb ?? 0) + ' / ' + (d.disk?.total_gb ?? 0) + ' GB (' + diskPct + '%)')}</strong>
-        <small style="color:var(--win-muted)">${escHtml(fwTri('Free', 'Libre', 'Libre'))}: ${escHtml(d.disk?.free_gb ?? 0)} GB</small>
-        <div class="bar ${diskPct >= 95 ? 'crit' : (diskPct >= 80 ? 'warn' : '')}"><div style="width:${diskPct}%"></div></div>
-      </div>
-      <div class="kpi">
-        <span>${escHtml(fwTri('Accounts & Snapshots', 'Comptes & Sauvegardes', 'Cuentas y Copias'))}</span>
-        <strong>${users.length} ${escHtml(fwTri('users', 'utilisateurs', 'usuarios'))} · ${groups.length} ${escHtml(fwTri('groups', 'groupes', 'grupos'))}</strong>
-        <small style="color:var(--win-muted)">${backups.length} ${escHtml(fwTri('backups', 'sauvegardes', 'copias'))} · ${tfaCount} 2FA</small>
-      </div>
-    </div>
-
-    <div class="sec-card">
-      <div class="sec-card-head">
-        <h3>🧩 ${escHtml(fwTri('Services & Protections', 'Services & Protections', 'Servicios y Protecciones'))}</h3>
-        <button type="button" class="btn-win sec" style="padding:4px 9px;font-size:.74rem" onclick="admNavTo('monitoring','services')">🔌 ${escHtml(fwTri('All LEDs →', 'Tous les voyants →', 'Todos →'))}</button>
-      </div>
-      <div class="adm-ov-services">
-        ${svcCard('monitoring', '📁', 'Samba (SMB)', smbOn ? 'ok' : 'err', smbOn ? fwTri('Active', 'Actif', 'Activo') : 'OFF',
-          `${smbSessions} ${fwTri('active session(s)', 'session(s) active(s)', 'sesión(es) activa(s)')}`, 'network')}
-        ${svcCard('security', '🔥', 'Pare-feu', fwOn ? 'ok' : 'err', fwOn ? fwTri('Protected', 'Protégé', 'Protegido') : fwTri('Open', 'Ouvert', 'Abierto'),
-          `${fwCount} ${fwTri('rule(s) · INPUT =', 'règle(s) · INPUT =', 'regla(s) · INPUT =')} ${fwPolicy}`, 'firewall')}
-        ${svcCard('security', '🛡️', 'Fail2ban & 2FA', f2bOn ? 'ok' : 'warn', f2bOn ? 'Fail2ban ON' : 'Fail2ban OFF',
-          `${tfaCount} ${fwTri('user(s) with 2FA', 'compte(s) protégé(s) 2FA', 'usuario(s) 2FA')}`, 'policy')}
-        ${svcCard('vpn', '⚡', 'VPN & QuickConnect', vpnAnyOn ? 'ok' : 'warn', vpnTag,
-          qcCl.public_url ? qcCl.public_url : `${wgPeers} WireGuard · QuickConnect`, 'quickconnect')}
-        ${svcCard('backups', '💾', t('tab_backups'), backups.length ? 'ok' : 'warn', `${backups.length} snap.`,
-          `${fwTri('Latest:', 'Dernière :', 'Última:')} ${lastBkp}`)}
-        ${svcCard('vpn', '🌐', 'WebDAV HTTPS', wdOn ? 'ok' : 'warn', wdOn ? fwTri('Active', 'Actif', 'Activo') : fwTri('Off', 'Inactif', 'Inactivo'),
-          fwTri('HTTPS network drive & App Passwords', 'Lecteur réseau HTTPS & mots de passe d’app', 'Unidad de red HTTPS'), 'webdav')}
-        ${svcCard('office', '📊', 'IsrBox Office', off.ready ? 'ok' : (off.installed ? 'warn' : ''), off.ready ? fwTri('Ready', 'Actif', 'Activo') : (off.installed ? fwTri('Stopped', 'Arrêté', 'Detenido') : fwTri('Not installed', 'Non installé', 'No instalado')),
-          'Collabora Online (DOCX, XLSX, PPTX)')}
-        ${svcCard('ai', '✨', fwTri('Local AI', 'IA Locale', 'IA Local'), ai.ready ? 'ok' : (ai.installed ? 'warn' : ''), ai.ready ? fwTri('Ready', 'Actif', 'Activo') : (ai.installed ? fwTri('Idle', 'En veille', 'Inactivo') : fwTri('Not installed', 'Non installé', 'No instalado')),
-          fwTri('100% local Ollama assistant & tasks', 'Assistant Ollama local & tâches auto', 'Asistente Ollama local'), 'engine')}
-      </div>
-    </div>
-
-    <div class="sec-grid-2">
-      <div class="sec-card">
-        <div class="sec-card-head">
-          <h3>📜 ${escHtml(fwTri('Recent Activity', 'Activité récente', 'Actividad reciente'))}</h3>
-          <button type="button" class="btn-win sec" style="padding:4px 9px;font-size:.74rem" onclick="admNavTo('monitoring','audit')">${escHtml(fwTri('Full log →', 'Journal complet →', 'Ver todo →'))}</button>
-        </div>
-        <table class="win-table" style="margin:0">
-          <tbody>${logRows}</tbody>
-        </table>
-      </div>
-
-      <div class="sec-card">
-        <div class="sec-card-head">
-          <h3>📦 ${escHtml(fwTri('Modules & Extensions', 'Modules & Extensions', 'Módulos y Extensiones'))}</h3>
-          <button type="button" class="btn-win sec" style="padding:4px 9px;font-size:.74rem" onclick="admNavTo('store')">🏪 ${escHtml(fwTri('App Store →', 'App Store →', 'App Store →'))}</button>
-        </div>
-        <div class="adm-mod-list">
-          ${modRow('firefox', '🦊', 'Firefox + noVNC', ffInst, fwTri('Isolated remote browser', 'Navigateur distant isolé'), 'firefox')}
-          ${modRow('calibre', '📖', 'Calibre (EPUB)', calInst, fwTri('EPUB / DOCX / PDF converter', 'Convertisseur EPUB ↔ DOCX / PDF'), null)}
-          ${modRow('office', '📊', 'IsrBox Office (Collabora)', offInst, fwTri('Full web office suite', 'Suite bureautique complète'), 'office')}
-        </div>
+        <button type="button" class="adm-quick-btn" onclick="admNavTo('users')">👤 ${escHtml(fwTri('Add user', 'Gérer les comptes', 'Usuarios'))}</button>
+        <button type="button" class="adm-quick-btn" onclick="admNavTo('monitoring','audit')">📜 ${escHtml(fwTri('Recent activity', 'Journal d’audit', 'Auditoría'))}</button>
       </div>
     </div>`;
 }
@@ -397,8 +373,8 @@ function openAdminWindow(initialTab = 'overview', subTab = null) {
   const meta = createOSWindow({
     title: t('desk_admin'),
     icon: '🛡️',
-    width: 1180,
-    height: 740,
+    width: 1120,
+    height: 720,
     type: 'admin',
     singletonKey: 'admin_hub'
   });
@@ -422,7 +398,6 @@ function openAdminWindow(initialTab = 'overview', subTab = null) {
     };
     if (Array.isArray(meta.cleanups)) meta.cleanups.push(meta._stopMonPoll);
 
-    // Sidebar collapse toggle (persisted)
     const sideEl = meta.bodyEl.querySelector('.adm-sidebar');
     const colBtn = meta.bodyEl.querySelector('.adm-collapse-btn');
     if (sideEl && localStorage.getItem('isrbox_adm_collapsed') === '1') {
@@ -435,7 +410,7 @@ function openAdminWindow(initialTab = 'overview', subTab = null) {
       };
     }
 
-    // Flat sidebar clicks
+    // 7-section sidebar navigation
     meta.bodyEl.querySelectorAll('.admin-tab-btn').forEach(btn => {
       btn.onclick = () => {
         meta.adminActiveTab = btn.dataset.atab;
@@ -443,19 +418,20 @@ function openAdminWindow(initialTab = 'overview', subTab = null) {
       };
     });
 
-    // Smart global search across ALL tabs & sub-tabs
+    // Global instant search across all 7 sections & every sub-tab
     const navSearch = meta.bodyEl.querySelector('.adm-nav-search');
     const srBox = meta.bodyEl.querySelector('.adm-search-results');
     const buildSearchIndex = () => {
-      const items = [];
-      meta.bodyEl.querySelectorAll('.adm-nav-list .admin-tab-btn').forEach(btn => {
-        const tabId = btn.dataset.atab;
-        const ico = btn.querySelector('.adm-nav-ico')?.textContent || '⚙️';
-        const lbl = btn.querySelector('.adm-nav-lbl')?.textContent?.trim() || tabId;
-        items.push({ tab: tabId, sub: null, ico, label: lbl, parent: '', hay: (lbl + ' ' + (btn.dataset.kw || '')).toLowerCase() });
-        admGetSubTabDefs(tabId).forEach(sd => {
-          const slbl = t(sd.key) || sd.id;
-          items.push({ tab: tabId, sub: sd.id, ico: sd.ico, label: slbl, parent: lbl, hay: (slbl + ' ' + lbl + ' ' + sd.kw).toLowerCase() });
+      const items = [
+        { tab: 'overview', sub: null, ico: '🏠', label: t('tab_overview') || 'Accueil', parent: '', hay: 'accueil overview dashboard sante home' },
+      ];
+      ['accounts', 'storage', 'network_sec', 'apps', 'monitoring', 'pro'].forEach(sec => {
+        const sm = admGetSectionMeta(sec);
+        admGetSectionPills(sec).forEach(p => {
+          items.push({
+            tab: p.tab, sub: p.sub, ico: p.ico, label: p.label, parent: sm.title,
+            hay: (p.label + ' ' + sm.title + ' ' + (p.kw || '')).toLowerCase(),
+          });
         });
       });
       return items;
@@ -464,14 +440,10 @@ function openAdminWindow(initialTab = 'overview', subTab = null) {
       const closeResults = () => { srBox.style.display = 'none'; srBox.innerHTML = ''; };
       navSearch.addEventListener('input', () => {
         const q = navSearch.value.trim().toLowerCase();
-        if (!q) {
-          closeResults();
-          meta.bodyEl.querySelectorAll('.adm-nav-group, .adm-nav-list .admin-tab-btn').forEach(el => el.style.display = '');
-          return;
-        }
+        if (!q) { closeResults(); return; }
         const hits = buildSearchIndex().filter(it => it.hay.includes(q)).slice(0, 10);
         if (!hits.length) {
-          srBox.innerHTML = `<div style="padding:8px 10px;font-size:.76rem;color:var(--win-muted)">${escHtml(fwTri('No matching setting', 'Aucun réglage trouvé', 'Sin resultados'))}</div>`;
+          srBox.innerHTML = `<div style="padding:8px 10px;font-size:.77rem;color:var(--win-muted)">${escHtml(fwTri('No matching setting', 'Aucun réglage trouvé', 'Sin resultados'))}</div>`;
           srBox.style.display = 'flex';
           return;
         }
@@ -526,27 +498,27 @@ function openAdminWindow(initialTab = 'overview', subTab = null) {
 
 function admGetSubMeta(tab, sub) {
   const secMap = {
-    network: { ico: '🌍', key: 'sub_sec_network', sub: fwTri('Switch between private LAN and public Internet exposure, HTTPS port and public domain.', 'Basculez entre Réseau Local (LAN) et exposition Internet, port HTTPS et domaine public.', 'Cambia entre red local (LAN) e Internet, puerto HTTPS y dominio público.') },
-    policy: { ico: '🔐', key: 'sub_sec_policy', sub: fwTri('Two-factor authentication (2FA), HSTS, idle session timeout, Apache hardening and Fail2ban rules.', 'Double authentification (2FA), HSTS, expiration de session, durcissement Apache et réglages Fail2ban.', 'Autenticación 2FA, HSTS, tiempo de sesión, endurecimiento Apache y reglas Fail2ban.') },
-    ssl: { ico: '🔒', key: 'sub_sec_ssl', sub: fwTri('Inspect current TLS certificate and issue or renew free Let\'s Encrypt SSL certificates.', 'Consultez le certificat TLS actif et générez ou renouvelez gratuitement un certificat Let\'s Encrypt.', 'Consulta el certificado TLS activo y emite o renueva certificados Let\'s Encrypt gratis.') },
-    firewall: { ico: '🔥', key: 'sub_sec_firewall', sub: fwTri('Manage iptables profiles, inbound/outbound/forward rules and server network interfaces.', 'Gérez les profils pare-feu, règles entrantes/sortantes/routage et cartes réseau du serveur.', 'Gestiona perfiles de cortafuegos, reglas iptables y tarjetas de red del servidor.') },
+    network: { ico: '🌍', key: 'sub_sec_network', sub: fwTri('Switch between private LAN and public Internet exposure, HTTPS port and public domain.', 'Mode LAN / Internet, port HTTPS et nom de domaine.', 'Cambia entre red local (LAN) e Internet.') },
+    policy: { ico: '🔐', key: 'sub_sec_policy', sub: fwTri('Two-factor authentication (2FA), HSTS, idle session timeout and Fail2ban policy.', 'Double authentification (2FA), expiration de session et Fail2ban.', 'Autenticación 2FA, sesión y reglas Fail2ban.') },
+    ssl: { ico: '🔒', key: 'sub_sec_ssl', sub: fwTri('Inspect TLS certificate and issue or renew free Let\'s Encrypt SSL certificates.', 'Certificat TLS actif et génération Let\'s Encrypt.', 'Certificado TLS y Let\'s Encrypt.') },
+    firewall: { ico: '🔥', key: 'sub_sec_firewall', sub: fwTri('Manage iptables profiles, rules and server network interfaces.', 'Profils pare-feu, règles iptables et cartes réseau.', 'Perfiles de cortafuegos y reglas iptables.') },
   };
   const vpnMap = {
-    quickconnect: { ico: '⚡', key: 'sub_vpn_qc', sub: fwTri('Zero-config HTTPS remote access and mobile QR code for LAN boxes via a QuickConnect Hub.', 'Accès distant HTTPS et QR mobile sans ouvrir de ports pour vos box LAN via QuickConnect.', 'Acceso remoto HTTPS y QR móvil sin abrir puertos para cajas LAN con QuickConnect.') },
-    wg: { ico: '🔒', key: 'sub_vpn_wg', sub: fwTri('Private WireGuard VPN server, client QR codes, split/full tunnel and live peer traffic.', 'Serveur VPN WireGuard privé, QR codes clients, tunnel partagé/complet et trafic en direct.', 'Servidor VPN WireGuard privado, códigos QR, túnel dividido/completo y tráfico en vivo.') },
-    webdav: { ico: '🌐', key: 'sub_vpn_webdav', sub: fwTri('Native HTTPS network drive (/webdav/) for Windows, macOS, Linux and IsrBox Drive.', 'Lecteur réseau HTTPS natif (/webdav/) pour Windows, macOS, Linux et IsrBox Drive.', 'Unidad de red HTTPS nativa (/webdav/) para Windows, macOS, Linux e IsrBox Drive.') },
+    quickconnect: { ico: '⚡', key: 'sub_vpn_qc', sub: fwTri('Zero-config HTTPS remote access and mobile QR code.', 'Accès distant HTTPS et QR mobile sans ouvrir de ports.', 'Acceso remoto HTTPS y QR móvil.') },
+    wg: { ico: '🔒', key: 'sub_vpn_wg', sub: fwTri('Private WireGuard VPN server and client QR codes.', 'Serveur VPN WireGuard privé et QR codes clients.', 'Servidor VPN WireGuard y códigos QR.') },
+    webdav: { ico: '🌐', key: 'sub_vpn_webdav', sub: fwTri('Native HTTPS network drive (/webdav/) for Windows, macOS and Linux.', 'Lecteur réseau HTTPS natif (/webdav/) pour Windows, macOS et Linux.', 'Unidad de red HTTPS nativa (/webdav/).') },
   };
   const aiMap = {
-    engine: { ico: '⚙️', key: 'sub_ai_engine', sub: fwTri('Local Ollama engine, CPU thread limits, LAN remote GPU mode and CPU-friendly model catalog.', 'Moteur Ollama local, limitation des threads CPU, mode serveur LAN et catalogue de modèles sans GPU.', 'Motor Ollama local, límites de CPU, modo servidor LAN y catálogo de modelos sin GPU.') },
-    tasks: { ico: '🤖', key: 'sub_ai_tasks', sub: fwTri('Schedule automatic server briefings, security audits, storage checks and 0% CPU alert watchdog.', 'Planifiez briefings santé, audits sécurité, contrôles stockage et sentinelle alertes (0 % CPU si RAS).', 'Programa resúmenes de salud, auditorías de seguridad, control de discos y vigilante de alertas.') },
-    reports: { ico: '📋', key: 'sub_ai_reports', sub: fwTri('Browse, read and export Markdown reports generated by your scheduled Admin AI tasks.', 'Consultez, lisez et exportez les rapports Markdown générés par vos tâches automatiques IA.', 'Consulta, lee y exporta los informes Markdown générés por las tareas automáticas IA.') },
+    engine: { ico: '⚙️', key: 'sub_ai_engine', sub: fwTri('Local Ollama engine, CPU limits and models.', 'Moteur Ollama local, limites CPU et modèles.', 'Motor Ollama local y modelos.') },
+    tasks: { ico: '🤖', key: 'sub_ai_tasks', sub: fwTri('Schedule automatic briefings, audits and alerts.', 'Tâches automatiques planifiées (briefing, audit, alertes).', 'Tareas automáticas IA.') },
+    reports: { ico: '📋', key: 'sub_ai_reports', sub: fwTri('Browse reports generated by your scheduled AI tasks.', 'Rapports générés par vos tâches IA.', 'Informes generados por IA.') },
   };
   const monMap = {
-    dashboard: { ico: '🎛️', key: 'sub_mon_dashboard', sub: fwTri('Real-time CPU, RAM, disk, load, swap gauges and live service status LEDs.', 'Compteurs temps réel CPU, RAM, disque, charge, swap et voyants LED des services.', 'Indicadores en tiempo real de CPU, RAM, disco, carga, swap y LEDs de servicios.') },
-    services: { ico: '🔌', key: 'sub_mon_services', sub: fwTri('Live LED health rack for every system, network and application service (green = OK, red = down, orange = other).', 'Tableau complet des voyants LED de tous les services système, réseau et applicatifs (vert = OK, rouge = arrêté, orange = autre).', 'Panel LED en vivo de todos los servicios del sistema, red y aplicaciones (verde = OK, rojo = detenido, naranja = otro).') },
-    network: { ico: '📡', key: 'sub_mon_network', sub: fwTri('Active SMB sessions, open shared folders, network interface counters and WireGuard peers.', 'Sessions SMB actives, partages ouverts, trafic des interfaces réseau et pairs WireGuard.', 'Sesiones SMB activas, carpetas compartidas abiertas, tráfico de red y pares WireGuard.') },
-    fail2ban: { ico: '🛡️', key: 'sub_mon_fail2ban', sub: fwTri('Active Fail2ban jails, currently banned IP addresses and recent authentication failures.', 'Jails Fail2ban actives, adresses IP bannies et échecs d\'authentification récents.', 'Jails Fail2ban activas, IPs bloqueadas e intentos de acceso fallidos recientes.') },
-    audit: { ico: '📜', key: 'sub_mon_audit', sub: fwTri('Chronological audit trail of administrative actions performed on IsrBox.', 'Historique chronologique des actions d\'administration effectuées sur IsrBox.', 'Registro cronológico de acciones administrativas realizadas en IsrBox.') },
+    dashboard: { ico: '🎛️', key: 'sub_mon_dashboard', sub: fwTri('Real-time CPU, RAM, disk and load gauges.', 'Compteurs temps réel CPU, RAM, disque et charge.', 'Indicadores en tiempo real CPU, RAM y disco.') },
+    services: { ico: '🔌', key: 'sub_mon_services', sub: fwTri('Live LED health status for every system service.', 'Voyants d’état en direct de tous les services.', 'Estado LED de todos los servicios.') },
+    network: { ico: '📡', key: 'sub_mon_network', sub: fwTri('Active SMB sessions, network traffic and WireGuard peers.', 'Sessions SMB actives, trafic réseau et pairs VPN.', 'Sesiones SMB activas y tráfico de red.') },
+    fail2ban: { ico: '🛡️', key: 'sub_mon_fail2ban', sub: fwTri('Active Fail2ban jails and banned IP addresses.', 'Jails Fail2ban actives et adresses IP bannies.', 'Jails Fail2ban e IPs bloqueadas.') },
+    audit: { ico: '📜', key: 'sub_mon_audit', sub: fwTri('Chronological audit trail of administrative actions.', 'Historique des actions d’administration.', 'Registro cronológico de auditoría.') },
   };
   if (tab === 'security') return secMap[sub] || secMap.network;
   if (tab === 'vpn') return vpnMap[sub] || vpnMap.quickconnect;
@@ -562,6 +534,7 @@ function renderAdminHub(meta, opts = {}) {
     if (!meta.secSubTab) meta.secSubTab = 'firewall';
   }
   const tab = meta.adminActiveTab || 'overview';
+  const activeSec = admGetSectionForTab(tab);
   const activeSecSub = ['network', 'policy', 'ssl', 'firewall'].includes(meta.secSubTab) ? meta.secSubTab : 'network';
   const activeVpnSub = ['quickconnect', 'wg', 'webdav'].includes(meta.vpnSubTab) ? meta.vpnSubTab : 'quickconnect';
   const activeAiSub = ['engine', 'tasks', 'reports'].includes(meta.aiSubTab) ? meta.aiSubTab : 'engine';
@@ -606,52 +579,38 @@ function renderAdminHub(meta, opts = {}) {
     }
   }
 
-  const tabMeta = admGetTabMeta(tab);
+  const secMeta = admGetSectionMeta(activeSec);
   const subMeta = activeSub ? admGetSubMeta(tab, activeSub) : null;
-  const tabTitle = tabMeta.customTitle || t('tab_' + tab);
-  const subTitle = subMeta ? t(subMeta.key) : '';
-  meta.titleEl.textContent = subTitle ? `${t('desk_admin')} — ${tabTitle} · ${subTitle}` : `${t('desk_admin')} — ${tabTitle}`;
+  const tabMeta = admGetTabMeta(tab);
+  meta.titleEl.textContent = `${t('desk_admin')} — ${secMeta.title}`;
   meta.taskLabelEl.textContent = t('desk_admin');
 
   const icoWrap = b.querySelector('.adm-page-ico-wrap');
-  if (icoWrap) icoWrap.textContent = subMeta ? subMeta.ico : (tabMeta.ico || '🛡️');
-  const bcWrap = b.querySelector('.adm-breadcrumb');
-  const bcCat = b.querySelector('.adm-bc-cat');
-  const bcSep2 = b.querySelector('.adm-bc-sep2');
-  const bcTab = b.querySelector('.adm-bc-tab');
+  if (icoWrap) icoWrap.textContent = secMeta.ico;
   const pgTitle = b.querySelector('.adm-page-title');
   const pgSub = b.querySelector('.adm-page-sub');
-  if (bcWrap && bcCat && bcSep2 && bcTab) {
-    if (tabMeta.catKey) {
-      bcWrap.style.display = 'inline-flex';
-      bcCat.textContent = t(tabMeta.catKey);
-      bcSep2.style.display = subTitle ? '' : 'none';
-      bcTab.textContent = subTitle ? tabTitle : '';
-      bcTab.style.display = subTitle ? '' : 'none';
-    } else {
-      bcWrap.style.display = 'none';
-    }
-  }
-  if (pgTitle) pgTitle.textContent = subMeta ? subTitle : tabTitle;
-  if (pgSub) pgSub.textContent = (subMeta && subMeta.sub) ? subMeta.sub : (tabMeta.sub || '');
+  if (pgTitle) pgTitle.textContent = secMeta.title;
+  if (pgSub) pgSub.textContent = (subMeta && subMeta.sub) ? subMeta.sub : (tab === 'overview' ? secMeta.sub : (tabMeta.sub || secMeta.sub));
 
-  // Render contextual horizontal sub-tab bar for multi-section tabs
+  // Render crisp horizontal tab bar for the active master section
   const subBar = b.querySelector('.adm-subnav-bar');
   if (subBar) {
-    const subDefs = admGetSubTabDefs(tab);
-    if (subDefs.length) {
+    const pills = admGetSectionPills(activeSec);
+    if (pills.length > 1) {
       subBar.style.display = 'flex';
-      subBar.innerHTML = subDefs.map(sd => `
-        <button type="button" class="adm-subtab-pill ${sd.id === activeSub ? 'active' : ''}" data-subpill="${sd.id}">
-          <span>${sd.ico}</span><span>${escHtml(t(sd.key) || sd.id)}</span>
-        </button>`).join('');
-      subBar.querySelectorAll('.adm-subtab-pill').forEach(pBtn => {
+      subBar.innerHTML = pills.map((p, idx) => {
+        const isAct = p.sub ? (tab === p.tab && activeSub === p.sub) : (tab === p.tab);
+        return `<button type="button" class="adm-subtab-pill ${isAct ? 'active' : ''} ${p.isPro ? 'is-pro-pill' : ''}" data-pidx="${idx}">
+          <span>${p.ico}</span><span>${escHtml(p.label)}</span>
+        </button>`;
+      }).join('');
+      subBar.querySelectorAll('.adm-subtab-pill').forEach((pBtn, idx) => {
         pBtn.onclick = () => {
-          const s = pBtn.dataset.subpill;
-          if (tab === 'security') meta.secSubTab = s;
-          else if (tab === 'vpn') meta.vpnSubTab = s;
-          else if (tab === 'ai') meta.aiSubTab = s;
-          else if (tab === 'monitoring') meta.monSubTab = s;
+          const p = pills[idx];
+          meta.adminActiveTab = p.tab;
+          if (p.tab === 'security' && p.sub) meta.secSubTab = p.sub;
+          else if (p.tab === 'vpn' && p.sub) meta.vpnSubTab = p.sub;
+          else if (p.tab === 'monitoring' && p.sub) meta.monSubTab = p.sub;
           renderAdminHub(meta);
         };
       });
@@ -661,28 +620,12 @@ function renderAdminHub(meta, opts = {}) {
     }
   }
 
+  // Highlight active master section in sidebar
   b.querySelectorAll('.admin-tab-btn').forEach(btn => {
-    btn.classList.toggle('active', btn.dataset.atab === tab);
+    btn.classList.toggle('active', btn.dataset.asec === activeSec);
   });
 
   const d = adminStatusData || {};
-  // Live compact health pills in topbar
-  const livePills = b.querySelector('.adm-live-pills');
-  if (livePills && d.services) {
-    const mon = d.monitoring || {};
-    const net = d.network || {};
-    const m = String(net.mode || 'lan').toLowerCase();
-    const isWan = (m === 'internet' || m === 'gateway');
-    const smbOk = !!d.services.smbd;
-    const cpu = Math.round(parseFloat(mon.cpu_pct || 0));
-    const ram = Math.round(parseFloat(mon.ram_pct || 0));
-    livePills.innerHTML = `
-      <button type="button" class="adm-live-pill ${isWan ? 'ok' : ''}" onclick="admNavTo('security','network')" title="Mode réseau">${isWan ? '🌍 WAN' : '🏠 LAN'}</button>
-      <button type="button" class="adm-live-pill ${smbOk ? 'ok' : 'err'}" onclick="admNavTo('monitoring','services')" title="Samba SMB">SMB ${smbOk ? 'OK' : 'OFF'}</button>
-      <button type="button" class="adm-live-pill ${cpu >= 85 ? 'warn' : ''}" onclick="admNavTo('monitoring','dashboard')" title="CPU / RAM">CPU ${cpu}% · RAM ${ram}%</button>
-    `;
-  }
-
   syncAdminSidebarBadges(b, d);
   const box = b.querySelector('.admin-tab-content');
   const prevScrollTop = preservePoll && box ? box.scrollTop : 0;
@@ -809,14 +752,14 @@ function renderAdminHub(meta, opts = {}) {
           <thead><tr><th>${escHtml(t('th_account'))}</th><th>${escHtml(t('th_qg'))}</th><th>${escHtml(t('th_mgmt'))}</th></tr></thead>
           <tbody>${rows}</tbody>
         </table>
-      </div>
-      <div class="card">
-        <div class="card-header"><h2>🛡️ ${escHtml(t('adm_adm_h'))}</h2></div>
-        <form onsubmit="handleAdminForm(event, this)" class="act-row">
-          <input type="hidden" name="sub_action" value="set_admins">
-          <input type="text" name="admin_users" value="${escHtml((d.admin_users || [CUR_USER]).join(', '))}" required style="flex:1">
-          <button type="submit" class="btn-win">${escHtml(t('btn_save'))}</button>
-        </form>
+        <details class="sec-details" style="margin:14px 0 0 0">
+          <summary><span>🛡️ ${escHtml(t('adm_adm_h'))} <span class="sec-pill">${(d.admin_users || [CUR_USER]).length}</span></span><span style="font-size:.73rem;color:var(--win-muted)">▾</span></summary>
+          <form onsubmit="handleAdminForm(event, this)" class="act-row" style="margin-top:10px">
+            <input type="hidden" name="sub_action" value="set_admins">
+            <input type="text" name="admin_users" value="${escHtml((d.admin_users || [CUR_USER]).join(', '))}" required style="flex:1">
+            <button type="submit" class="btn-win">${escHtml(t('btn_save'))}</button>
+          </form>
+        </details>
       </div>`;
   } else if (tab === 'groups') {
     const rows = groups.map(g => {
@@ -5048,7 +4991,12 @@ function renderAdminAiTab(d, meta) {
       <div class="adm-ai-pull-track"><div class="adm-ai-pull-fill" style="width:${Math.max(4, Number(pull.pct || 0))}%"></div></div>
     </div>` : (pull.error ? `<div class="adm-ai-pull-box is-err">⚠️ ${escHtml(pull.error)}</div>` : '');
 
-  const subTabsBar = '';
+  const subTabsBar = `
+    <div class="adm-mini-seg" role="tablist">
+      <button type="button" class="${sub === 'engine' ? 'active' : ''}" onclick="admAiSetSubTab('engine')">⚙️ ${escHtml(fwTri('Engine & Models', 'Moteur & Modèles', 'Motor y Modelos'))}</button>
+      <button type="button" class="${sub === 'tasks' ? 'active' : ''}" onclick="admAiSetSubTab('tasks')">🤖 ${escHtml(fwTri('Auto-tasks', 'Tâches auto', 'Tareas auto'))}${tasks.length ? ` (${tasks.length})` : ''}</button>
+      <button type="button" class="${sub === 'reports' ? 'active' : ''}" onclick="admAiSetSubTab('reports')">📋 ${escHtml(fwTri('Reports', 'Rapports', 'Informes'))}${runs.length ? ` (${runs.length})` : ''}</button>
+    </div>`;
 
   let bodyHtml = '';
 

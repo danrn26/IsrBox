@@ -1361,119 +1361,59 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
           <div class="adm-side-brand-ico isr-brand-ico" data-app-icon="admin" data-icon-size="md"></div>
           <div class="adm-side-brand-txt">
             <strong data-i18n="desk_admin">Administration</strong>
-            <small><?= htmlspecialchars($hostname) ?> · <?= htmlspecialchars($ip_addr) ?></small>
+            <small><?= htmlspecialchars($hostname) ?></small>
           </div>
-          <button type="button" class="adm-collapse-btn" title="Réduire / Étendre le menu" aria-label="Toggle sidebar">◀</button>
+          <button type="button" class="adm-collapse-btn" title="Réduire / Étendre" aria-label="Toggle sidebar">◀</button>
         </div>
         <div class="adm-search-wrap">
           <span class="adm-search-ico">🔍</span>
-          <input type="search" class="adm-nav-search" data-i18n-ph="adm_search_ph" placeholder="Rechercher un réglage...">
+          <input type="search" class="adm-nav-search" data-i18n-ph="adm_search_ph" placeholder="Rechercher...">
           <div class="adm-search-results" style="display:none"></div>
         </div>
       </div>
 
       <nav class="adm-nav-list">
-        <div class="adm-nav-group">
-          <button type="button" class="admin-tab-btn" data-atab="overview" data-kw="accueil overview dashboard sante resume services status" title="Vue d'ensemble">
-            <span class="adm-nav-ico">🏠</span>
-            <span class="adm-nav-lbl" data-i18n="tab_overview">Vue d'ensemble</span>
-          </button>
-        </div>
+        <button type="button" class="admin-tab-btn" data-asec="overview" data-atab="overview" title="Accueil">
+          <span class="adm-nav-ico">🏠</span>
+          <span class="adm-nav-lbl" data-i18n="tab_overview">Accueil</span>
+        </button>
 
-        <div class="adm-nav-group">
-          <div class="adm-nav-cat" data-i18n="adm_cat_accounts">Comptes &amp; Stockage</div>
-          <button type="button" class="admin-tab-btn" data-atab="users" data-kw="users utilisateurs comptes quota password mot de passe admins" title="Utilisateurs">
-            <span class="adm-nav-ico">👤</span>
-            <span class="adm-nav-lbl" data-i18n="tab_users">Utilisateurs</span>
-            <span class="adm-nav-meta adm-badge-users">—</span>
-          </button>
-          <button type="button" class="admin-tab-btn" data-atab="groups" data-kw="groups groupes partages shares samba membres" title="Groupes">
-            <span class="adm-nav-ico">👥</span>
-            <span class="adm-nav-lbl" data-i18n="tab_groups">Groupes</span>
-            <span class="adm-nav-meta adm-badge-groups">—</span>
-          </button>
-          <button type="button" class="admin-tab-btn" data-atab="disk" data-kw="disk disques stockage data partitions mount espace" title="Disques">
-            <span class="adm-nav-ico">💿</span>
-            <span class="adm-nav-lbl" data-i18n="tab_disk">Disques</span>
-            <span class="adm-nav-meta adm-badge-disk">—</span>
-          </button>
-          <button type="button" class="admin-tab-btn" data-atab="backups" data-kw="backups sauvegardes snapshots restauration schedule planification retention" title="Sauvegardes">
-            <span class="adm-nav-ico">💾</span>
-            <span class="adm-nav-lbl" data-i18n="tab_backups">Sauvegardes</span>
-            <span class="adm-nav-meta adm-badge-backups">—</span>
-          </button>
-        </div>
+        <button type="button" class="admin-tab-btn" data-asec="accounts" data-atab="users" title="Comptes">
+          <span class="adm-nav-ico">👥</span>
+          <span class="adm-nav-lbl">Comptes</span>
+          <span class="adm-nav-meta adm-badge-users"></span>
+        </button>
 
-        <div class="adm-nav-group">
-          <div class="adm-nav-cat" data-i18n="adm_cat_network">Réseau &amp; Sécurité</div>
-          <button type="button" class="admin-tab-btn" data-atab="security" data-kw="security securite firewall pare-feu iptables ports regles rules reseau interfaces 2fa totp fail2ban tls https hsts ssl letsencrypt lan internet" title="Sécurité &amp; Firewall">
-            <span class="adm-nav-ico">🛡️</span>
-            <span class="adm-nav-lbl" data-i18n="tab_security">Sécurité &amp; Firewall</span>
-            <span class="adm-nav-dot adm-dot-security"></span>
-          </button>
-          <button type="button" class="admin-tab-btn" data-atab="vpn" data-kw="vpn wireguard wg0 quickconnect webdav lecteur drive https tunnel peers qr distant remote" title="VPN &amp; WebDAV">
-            <span class="adm-nav-ico">🔒</span>
-            <span class="adm-nav-lbl" data-i18n="tab_vpn">VPN &amp; WebDAV</span>
-            <span class="adm-nav-dot adm-dot-vpn"></span>
-          </button>
-        </div>
+        <button type="button" class="admin-tab-btn" data-asec="storage" data-atab="backups" title="Stockage">
+          <span class="adm-nav-ico">💾</span>
+          <span class="adm-nav-lbl">Stockage</span>
+          <span class="adm-nav-meta adm-badge-disk"></span>
+        </button>
 
-        <div class="adm-nav-group">
-          <div class="adm-nav-cat" data-i18n="adm_cat_apps">Applications</div>
-          <button type="button" class="admin-tab-btn" data-atab="store" data-kw="store magasin boutique apps applications permissions groupes utilisateurs catalogue installer" title="App Store">
-            <span class="adm-nav-ico">🏪</span>
-            <span class="adm-nav-lbl" data-i18n="tab_store">App Store</span>
-            <span class="adm-nav-meta" data-abdg="store">—</span>
-          </button>
-          <button type="button" class="admin-tab-btn" data-atab="ai" data-kw="ai ia intelligence artificielle ollama local llm modeles cpu chat taches automatiques rapports" title="IA Locale">
-            <span class="adm-nav-ico">✨</span>
-            <span class="adm-nav-lbl" data-i18n="tab_ai">IA Locale</span>
-            <span class="adm-nav-dot adm-dot-ai"></span>
-          </button>
-          <button type="button" class="admin-tab-btn" data-atab="office" data-kw="office collabora libreoffice word excel powerpoint wopi documents" title="IsrBox Office">
-            <span class="adm-nav-ico">📊</span>
-            <span class="adm-nav-lbl" data-i18n="tab_office">IsrBox Office</span>
-            <span class="adm-nav-dot adm-dot-office"></span>
-          </button>
-          <button type="button" class="admin-tab-btn" data-atab="firefox" data-kw="firefox navigateur browser novnc limites quota sessions" title="Firefox">
-            <span class="adm-nav-ico">🦊</span>
-            <span class="adm-nav-lbl" data-i18n="tab_firefox">Firefox</span>
-            <span class="adm-nav-dot adm-dot-firefox"></span>
-          </button>
-          <button type="button" class="admin-tab-btn" data-atab="chat" data-kw="chat messagerie federation serveurs appairage peers salons" title="Chat &amp; Fédération">
-            <span class="adm-nav-ico">💬</span>
-            <span class="adm-nav-lbl" data-i18n="tab_chat">Chat &amp; Fédération</span>
-            <span class="adm-nav-meta adm-badge-chat"></span>
-          </button>
-        </div>
+        <button type="button" class="admin-tab-btn" data-asec="network_sec" data-atab="security" title="Réseau &amp; Sécurité">
+          <span class="adm-nav-ico">🛡️</span>
+          <span class="adm-nav-lbl" data-i18n="adm_cat_network">Réseau &amp; Sécurité</span>
+        </button>
 
-        <div class="adm-nav-group">
-          <div class="adm-nav-cat" data-i18n="adm_cat_system">Système</div>
-          <button type="button" class="admin-tab-btn" data-atab="monitoring" data-kw="monitoring cpu ram swap disque temperature charge load services led uptime smb sessions reseau logs journaux audit fail2ban jails ban ip auth" title="Monitoring &amp; Audit">
-            <span class="adm-nav-ico">📈</span>
-            <span class="adm-nav-lbl" data-i18n="tab_monitoring">Monitoring &amp; Audit</span>
-            <span class="adm-nav-dot adm-dot-monitoring on"></span>
-          </button>
-          <button type="button" class="admin-tab-btn" data-atab="pro" data-kw="pro licence license edition modules pack ed25519 entreprise marque blanche mise a jour auto" title="Édition Pro">
-            <span class="adm-nav-ico">👑</span>
-            <span class="adm-nav-lbl" data-i18n="tab_pro">Édition Pro</span>
-            <?php if (!empty($pro_state['pro_active'])): ?>
-            <span class="adm-nav-meta is-pro">PRO</span>
-            <?php endif; ?>
-          </button>
-        </div>
+        <button type="button" class="admin-tab-btn" data-asec="apps" data-atab="store" title="Applications">
+          <span class="adm-nav-ico">🧩</span>
+          <span class="adm-nav-lbl" data-i18n="adm_cat_apps">Applications</span>
+        </button>
 
-        <?php if (!empty($pro_state['pro_active']) && !empty($pro_state['admin_tabs'])): ?>
-        <div class="adm-nav-group adm-nav-group-pro">
-          <div class="adm-nav-cat is-pro-cat">✨ Modules Pro</div>
-          <?php foreach ($pro_state['admin_tabs'] as $pTab): ?>
-          <button type="button" class="admin-tab-btn is-pro-item" data-atab="<?= htmlspecialchars((string)$pTab['id']) ?>" data-kw="<?= htmlspecialchars((string)($pTab['keywords'] ?? $pTab['id'])) ?>" title="<?= htmlspecialchars((string)($pTab['label'] ?? $pTab['id'])) ?>">
-            <span class="adm-nav-ico"><?= htmlspecialchars((string)($pTab['icon'] ?? '👑')) ?></span>
-            <span class="adm-nav-lbl"><?= htmlspecialchars((string)($pTab['label'] ?? $pTab['id'])) ?></span>
-          </button>
-          <?php endforeach; ?>
-        </div>
-        <?php endif; ?>
+        <button type="button" class="admin-tab-btn" data-asec="monitoring" data-atab="monitoring" title="Santé &amp; Journaux">
+          <span class="adm-nav-ico">📈</span>
+          <span class="adm-nav-lbl">Santé &amp; Journaux</span>
+        </button>
+
+        <div class="adm-nav-sep"></div>
+
+        <button type="button" class="admin-tab-btn is-pro-item" data-asec="pro" data-atab="pro" title="IsrBox Pro">
+          <span class="adm-nav-ico">👑</span>
+          <span class="adm-nav-lbl" data-i18n="tab_pro">IsrBox Pro</span>
+          <?php if (!empty($pro_state['pro_active'])): ?>
+          <span class="adm-nav-meta is-pro">PRO</span>
+          <?php endif; ?>
+        </button>
       </nav>
 
       <div class="adm-sidebar-foot">
@@ -1487,19 +1427,11 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
         <div class="adm-topbar-left">
           <div class="adm-page-ico-wrap">🏠</div>
           <div class="adm-page-meta">
-            <div class="adm-title-row">
-              <h2 class="adm-page-title"></h2>
-              <span class="adm-breadcrumb">
-                <span class="adm-bc-cat"></span>
-                <span class="adm-bc-sep2">›</span>
-                <span class="adm-bc-tab"></span>
-              </span>
-            </div>
+            <h2 class="adm-page-title"></h2>
             <div class="adm-page-sub"></div>
           </div>
         </div>
         <div class="adm-topbar-actions">
-          <div class="adm-live-pills"></div>
           <button type="button" class="cmd-btn admin-refresh-btn" title="Actualiser">🔄 <span data-i18n="cmd_refresh">Actualiser</span></button>
         </div>
       </header>
