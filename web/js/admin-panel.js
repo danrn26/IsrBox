@@ -6585,10 +6585,10 @@ async function renderAdminProTab(box, meta) {
       </div>
 
       <div class="adm-card" style="padding:16px;">
-        <h3 style="margin:0 0 4px;">☁️ ${escHtml(fwTri('Pro Update Server (Optional)', 'Serveur de mises à jour Pro (optionnel)', 'Servidor de actualizaciones Pro'))}</h3>
-        <div style="font-size:.8rem;color:var(--win-muted);margin-bottom:10px;">${escHtml(fwTri('Configure your private Pro release endpoint to pull Pro updates in 1 click using your license key.', 'Configurez l’URL de votre serveur de releases Pro (ex: https://updates.isrbox.com/pro/latest.tar.gz) pour mettre à jour Pro en 1 clic.', 'Configura la URL del servidor de actualizaciones Pro.'))}</div>
+        <h3 style="margin:0 0 4px;">☁️ ${escHtml(fwTri('Pro Update Server (isrgo.com)', 'Serveur de mises à jour Pro (isrgo.com)', 'Servidor de actualizaciones Pro (isrgo.com)'))}</h3>
+        <div style="font-size:.8rem;color:var(--win-muted);margin-bottom:10px;">${escHtml(fwTri('Pull official IsrBox Pro modules & updates in 1 click using your active Pro license key.', 'Téléchargez et mettez à jour vos modules IsrBox Pro en 1 clic depuis isrgo.com avec votre clé de licence.', 'Descarga y actualiza los módulos IsrBox Pro en 1 clic desde isrgo.com.'))}</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-          <input type="url" id="adm-pro-upd-url" value="${escHtml(ucfg.update_url || '')}" placeholder="https://updates.isrbox.com/pro/latest.tar.gz" style="flex:1;min-width:240px;padding:7px 10px;border-radius:8px;border:1px solid var(--win-border);background:var(--win-bg);color:var(--win-text);font-size:.83rem;">
+          <input type="url" id="adm-pro-upd-url" value="${escHtml(ucfg.update_url || 'https://isrgo.com/api/pro/latest.tar.gz')}" placeholder="https://isrgo.com/api/pro/latest.tar.gz" style="flex:1;min-width:240px;padding:7px 10px;border-radius:8px;border:1px solid var(--win-border);background:var(--win-bg);color:var(--win-text);font-size:.83rem;">
           <select id="adm-pro-upd-ch" style="padding:7px 10px;border-radius:8px;border:1px solid var(--win-border);background:var(--win-bg);color:var(--win-text);font-size:.83rem;">
             <option value="stable" ${ucfg.channel === 'stable' ? 'selected' : ''}>Stable</option>
             <option value="beta" ${ucfg.channel === 'beta' ? 'selected' : ''}>Beta</option>

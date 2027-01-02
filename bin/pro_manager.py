@@ -289,13 +289,17 @@ def discover_pro_pack(pro_dir: str = PRO_DIR, license_payload: dict = None) -> d
     return out
 
 
+DEFAULT_PRO_UPDATE_URL = "https://isrgo.com/api/pro/latest.tar.gz"
+
+
 def read_update_config() -> dict:
-    cfg = {"update_url": "", "channel": "stable"}
+    cfg = {"update_url": DEFAULT_PRO_UPDATE_URL, "channel": "stable"}
     if os.path.isfile(UPDATE_CFG_FILE):
         try:
             d = json.loads(open(UPDATE_CFG_FILE, encoding="utf-8").read())
             if isinstance(d, dict):
-                cfg["update_url"] = str(d.get("update_url") or "").strip()[:300]
+                u = str(d.get("update_url") or "").strip()[:300]
+                cfg["update_url"] = u or DEFAULT_PRO_UPDATE_URL
                 cfg["channel"] = str(d.get("channel") or "stable").strip()[:32]
         except Exception:
             pass
