@@ -1612,6 +1612,16 @@ window.isrProCall = async function (cmd, payload = {}) {
   const r = await fetch('/api/pro.php', { method: 'POST', body: fd, credentials: 'same-origin' });
   return await r.json();
 };
+window.isrProUpload = async function (cmd, payload = {}, file = null) {
+  const fd = new FormData();
+  if (typeof CSRF_TOKEN !== 'undefined' && CSRF_TOKEN) fd.append('csrf_token', CSRF_TOKEN);
+  fd.append('action', 'call_upload');
+  fd.append('cmd', String(cmd || ''));
+  fd.append('payload', typeof payload === 'string' ? payload : JSON.stringify(payload || {}));
+  if (file) fd.append('file', file);
+  const r = await fetch('/api/pro.php', { method: 'POST', body: fd, credentials: 'same-origin' });
+  return await r.json();
+};
 (function mountProApps() {
   if (!window.ISRBOX_PRO || !window.ISRBOX_PRO.pro_active || !Array.isArray(window.ISRBOX_PRO.apps)) return;
   const desk = document.getElementById('desktop-area');

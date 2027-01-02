@@ -96,6 +96,8 @@ switch ($action) {
             'cloud_mailbox_delete' => 90,
             'cloud_backup_setup' => 120,
             'cloud_backup_push' => 600,
+            'cloud_backup_inspect' => 120,
+            'cloud_backup_restore' => 600,
             'cloud_tunnel_enable' => 120,
             'cloud_ddns_save' => 60,
         ];
@@ -111,6 +113,53 @@ switch ($action) {
         if ($rc !== 0) api_json(['ok' => false, 'error' => $out]);
         $dec = json_decode($out, true);
         api_json(is_array($dec) ? $dec : ['ok' => true, 'result' => $out]);
+    }
+
+    case 'call_upload': {
+        $ctx = api_require_admin();
+        if (session_status() === PHP_SESSION_ACTIVE) { @session_write_close(); }
+        $cmd = trim((string)($_POST['cmd'] ?? ''));
+        if (!in_array($cmd, ['cloud_backup_inspect', 'cloud_backup_restore'], true)) {
+            api_json(['ok' => false, 'error' => 'Upload command not allowed.'], 400);
+        }
+        if (empty($_FILES['file']) || !is_uploaded_file($_FILES['file']['tmp_name'])) {
+            api_json(['ok' => false, 'error' => 'Fichier snapshot manquant.'], 400);
+        }
+        $sz = (int)($_FILES['file']['size'] ?? 0);
+        if ($sz <= 0 || $sz > 2048 * 1024 * 1024) {
+            api_json(['ok' => false, 'error' => 'Taille de fichier invalide (max 2 Go via navigateur).'], 400);
+        }
+        if (!is_dir(TMP_UPLOAD_DIR)) {
+            @mkdir(TMP_UPLOAD_DIR, 0770, true);
+        }
+        $origName = basename((string)($_FILES['file']['name'] ?? 'snapshot.tar'));
+        $ext = preg_replace('/[^a-zA-Z0-9._-]/', '_', $origName);
+        $staged = TMP_UPLOAD_DIR . '/prosnap_' . bin2hex(random_bytes(8)) . '_' . substr($ext, -40);
+        if (!@move_uploaded_file($_FILES['file']['tmp_name'], $staged)) {
+            api_json(['ok' => false, 'error' => 'Échec réception du fichier snapshot.']);
+        }
+        @chmod($staged, 0640);
+        $rawPayload = json_decode((string)($_POST['payload'] ?? '{}'), true);
+        if (!is_array($rawPayload)) $rawPayload = [];
+        $rawPayload['staged_file'] = $staged;
+        $rawPayload['staged_name'] = $origName;
+        $payload = json_encode($rawPayload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $callTimeout = ($cmd === 'cloud_backup_restore') ? 600 : 120;
+        @set_time_limit($callTimeout + 30);
+        try {
+            [$rc, $out] = call_mgr([
+                '--api-pro-exec',
+                $cmd,
+                (string)$ctx['user'],
+                '1',
+                $payload,
+            ], $callTimeout);
+            if ($rc !== 0) api_json(['ok' => false, 'error' => $out]);
+            $dec = json_decode($out, true);
+            api_json(is_array($dec) ? $dec : ['ok' => true, 'result' => $out]);
+        } finally {
+            if (is_file($staged)) @unlink($staged);
+        }
     }
 
     case 'license_save': {

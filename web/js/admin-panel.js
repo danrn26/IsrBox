@@ -236,11 +236,12 @@ function admHelpGetDocs() {
       ],
     },
     pro_cloud_backup: {
-      title: tr('Encrypted Cloud Backup (50 GB)', 'Sauvegarde sécurisée dans le cloud', 'Copia cifrada en la nube'),
-      what: tr('Sends a locked copy of your IsrBox backups to a safe remote vault every night. Even isrgo.com cannot read your files.', 'Envoie chaque nuit une copie verrouillée de vos sauvegardes en sécurité hors de chez vous. Personne d’autre ne peut lire vos fichiers.', 'Envía cada noche una copia cifrada fuera de casa; nadie más puede leerla.'),
+      title: tr('Cloud Snapshots & Restore (7 kept)', 'Sauvegarde dans le cloud (Snapshots)', 'Snapshots en la nube (7 guardados)'),
+      what: tr('Your first backup is complete, then each new backup only sends changes as an encrypted snapshot. The last 7 snapshots are kept automatically.', 'La 1re sauvegarde est complète, puis les suivantes n’envoient que les nouveautés (snapshots chiffrés). Les 7 derniers snapshots sont gardés automatiquement.', 'La 1.ª copia es completa y las siguientes solo envían cambios (7 snapshots guardados).'),
       steps: [
-        tr('Choose a secret password (or leave empty to auto-generate one) and keep it safe.', 'Choisissez un mot de passe secret (ou laissez vide pour en créer un) et gardez-le précieusement.', 'Elige una contraseña secreta y guárdala bien.'),
-        tr('Click Activate — your backups will then upload automatically every night at 04:15.', 'Cliquez sur Activer : vos sauvegardes seront ensuite envoyées automatiquement chaque nuit.', 'Pulsa Activar: tus copias subirán solas cada noche.'),
+        tr('Open “What to back up?” to pick Files/Shares, Database, and/or System settings.', 'Ouvrez « Que sauvegarder ? » pour choisir vos fichiers/partages, la base de données et/ou les réglages.', 'Abre « ¿Qué guardar? » para elegir archivos, base de datos o ajustes.'),
+        tr('Choose a secret password (keep it safe!) and click Save / Backup.', 'Choisissez un mot de passe secret (à conserver !) puis lancez la sauvegarde.', 'Elige una contraseña secreta y lanza la copia.'),
+        tr('To restore, click ♻️ Restore on any snapshot (or import a file downloaded from isrgo.com/portal on a fresh IsrBox) and pick what to recover.', 'Pour restaurer, cliquez sur ♻️ Restaurer sur le snapshot voulu (ou importez un fichier téléchargé depuis isrgo.com/portal sur une nouvelle IsrBox) et cochez ce que vous voulez récupérer.', 'Para restaurar, pulsa ♻️ Restaurar en cualquier snapshot o importa un archivo descargado del portal.'),
       ],
     },
     pro_cloud_alerts: {
