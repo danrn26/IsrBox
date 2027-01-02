@@ -434,6 +434,61 @@ function admDecorateAdminCards(box, tab) {
   });
 }
 
+// Global loading spinner ("petite roue") for long-running Administration & Pro operations
+let _admBusyCount = 0;
+window.isrAdmSetBusy = function(active, label, sub) {
+  let pill = document.getElementById('adm-busy-pill');
+  if (!pill) {
+    pill = document.createElement('div');
+    pill.id = 'adm-busy-pill';
+    pill.setAttribute('role', 'status');
+    pill.setAttribute('aria-live', 'polite');
+    pill.innerHTML = `<span class="adm-spinner lg"></span><div><span class="adm-busy-lbl"></span><span class="adm-busy-sub"></span></div>`;
+    document.body.appendChild(pill);
+  }
+  if (active) {
+    _admBusyCount++;
+    const lblEl = pill.querySelector('.adm-busy-lbl');
+    const subEl = pill.querySelector('.adm-busy-sub');
+    if (lblEl) lblEl.textContent = label || (typeof fwTri === 'function' ? fwTri('Working…', 'Opération en cours…', 'Procesando…') : 'Opération en cours…');
+    if (subEl) {
+      subEl.textContent = sub || '';
+      subEl.style.display = sub ? 'block' : 'none';
+    }
+    pill.classList.add('is-open');
+  } else {
+    _admBusyCount = Math.max(0, _admBusyCount - 1);
+    if (_admBusyCount === 0) pill.classList.remove('is-open');
+  }
+};
+
+window.isrAdmBtnBusy = async function(btn, busyLabel, fn, bannerSub) {
+  const lbl = busyLabel || (typeof fwTri === 'function' ? fwTri('Working…', 'En cours…', 'Procesando…') : 'En cours…');
+  let origHtml = '';
+  let origDisabled = false;
+  if (btn) {
+    if (btn.dataset.admBusy === '1') return;
+    btn.dataset.admBusy = '1';
+    origHtml = btn.innerHTML;
+    origDisabled = !!btn.disabled;
+    btn.disabled = true;
+    btn.classList.add('adm-btn-loading');
+    btn.innerHTML = `<span class="adm-spinner"></span><span>${escHtml(lbl)}</span>`;
+  }
+  window.isrAdmSetBusy(true, lbl, bannerSub || '');
+  try {
+    return await fn();
+  } finally {
+    window.isrAdmSetBusy(false);
+    if (btn) {
+      delete btn.dataset.admBusy;
+      btn.classList.remove('adm-btn-loading');
+      btn.innerHTML = origHtml;
+      btn.disabled = origDisabled;
+    }
+  }
+};
+
 
 
 async function openAdminPeerQr(username) {
@@ -7101,79 +7156,89 @@ async function renderAdminProTab(box, meta) {
     </div>
   `;
 
-  box.querySelector('#adm-pro-key-save')?.addEventListener('click', async () => {
+  box.querySelector('#adm-pro-key-save')?.addEventListener('click', (e) => {
     const val = (box.querySelector('#adm-pro-key-inp')?.value || '').trim();
     if (!val || val.includes('…')) {
       showToast(fwTri('Please paste a full ISRBOX-PRO key.', 'Collez la clé complète ISRBOX-PRO.', 'Pega la clave completa.'), 'err');
       return;
     }
-    const r = await admProApi('license_save', { license_key: val });
-    if (r && r.ok) {
-      showToast(fwTri('Pro license activated! Reload page to load Pro UI modules.', 'Licence Pro activée ! Rechargez la page pour charger les modules Pro.', 'Licencia activada.'), 'ok');
-      renderAdminProTab(box, meta);
-    } else {
-      showToast((r && r.error) || 'Erreur', 'err');
-    }
+    window.isrAdmBtnBusy(e.currentTarget, fwTri('Activating…', 'Activation…', 'Activando…'), async () => {
+      const r = await admProApi('license_save', { license_key: val });
+      if (r && r.ok) {
+        showToast(fwTri('Pro license activated! Reload page to load Pro UI modules.', 'Licence Pro activée ! Rechargez la page pour charger les modules Pro.', 'Licencia activada.'), 'ok');
+        renderAdminProTab(box, meta);
+      } else {
+        showToast((r && r.error) || 'Erreur', 'err');
+      }
+    });
   });
 
-  box.querySelector('#adm-pro-key-clear')?.addEventListener('click', async () => {
+  box.querySelector('#adm-pro-key-clear')?.addEventListener('click', (e) => {
     if (!confirm(fwTri('Remove stored Pro license key?', 'Retirer la clé de licence Pro ?', '¿Eliminar licencia?'))) return;
-    const r = await admProApi('license_clear');
-    if (r && r.ok) {
-      showToast(fwTri('License removed.', 'Licence retirée.', 'Licencia eliminada.'), 'ok');
-      renderAdminProTab(box, meta);
-    }
+    window.isrAdmBtnBusy(e.currentTarget, fwTri('Removing…', 'Retrait…', 'Eliminando…'), async () => {
+      const r = await admProApi('license_clear');
+      if (r && r.ok) {
+        showToast(fwTri('License removed.', 'Licence retirée.', 'Licencia eliminada.'), 'ok');
+        renderAdminProTab(box, meta);
+      }
+    });
   });
 
   box.querySelector('#adm-pro-pack-file')?.addEventListener('change', async (e) => {
     const f = e.target.files && e.target.files[0];
     if (!f) return;
-    showToast(fwTri('Installing Pro pack…', 'Installation du pack Pro en cours…', 'Instalando…'), 'ok');
-    const r = await admProApi('pack_install', {}, f);
-    e.target.value = '';
-    if (r && r.ok) {
-      showToast(fwTri('Pro pack installed! Reloading UI recommended.', 'Pack Pro installé ! Rechargez la page (F5) pour activer les modules.', 'Pack Pro instalado.'), 'ok');
-      renderAdminProTab(box, meta);
-    } else {
-      showToast((r && r.error) || 'Erreur installation', 'err');
+    window.isrAdmSetBusy(true, fwTri('Installing Pro pack…', 'Installation du pack Pro…', 'Instalando…'), f.name);
+    try {
+      const r = await admProApi('pack_install', {}, f);
+      e.target.value = '';
+      if (r && r.ok) {
+        showToast(fwTri('Pro pack installed! Reloading UI recommended.', 'Pack Pro installé ! Rechargez la page (F5) pour activer les modules.', 'Pack Pro instalado.'), 'ok');
+        renderAdminProTab(box, meta);
+      } else {
+        showToast((r && r.error) || 'Erreur installation', 'err');
+      }
+    } finally {
+      window.isrAdmSetBusy(false);
     }
   });
 
-  box.querySelector('#adm-pro-pack-del')?.addEventListener('click', async () => {
+  box.querySelector('#adm-pro-pack-del')?.addEventListener('click', (e) => {
     if (!confirm(fwTri('Uninstall all Pro modules? Community features are untouched.', 'Désinstaller le pack Pro ? Les fonctions Community restent intactes.', '¿Desinstalar pack Pro?'))) return;
-    const r = await admProApi('pack_remove');
-    if (r && r.ok) {
-      showToast(fwTri('Pro pack removed.', 'Pack Pro désinstallé.', 'Pack eliminado.'), 'ok');
-      renderAdminProTab(box, meta);
-    }
+    window.isrAdmBtnBusy(e.currentTarget, fwTri('Removing…', 'Suppression…', 'Eliminando…'), async () => {
+      const r = await admProApi('pack_remove');
+      if (r && r.ok) {
+        showToast(fwTri('Pro pack removed.', 'Pack Pro désinstallé.', 'Pack eliminado.'), 'ok');
+        renderAdminProTab(box, meta);
+      }
+    });
   });
 
-  box.querySelector('#adm-pro-upd-save')?.addEventListener('click', async () => {
+  box.querySelector('#adm-pro-upd-save')?.addEventListener('click', (e) => {
     const url = (box.querySelector('#adm-pro-upd-url')?.value || '').trim();
     const ch = box.querySelector('#adm-pro-upd-ch')?.value || 'stable';
     const autoEn = box.querySelector('#adm-pro-auto-en')?.checked ? '1' : '0';
     const autoCore = box.querySelector('#adm-pro-auto-core')?.checked ? '1' : '0';
     const autoIv = box.querySelector('#adm-pro-auto-iv')?.value || '6h';
-    const r = await admProApi('update_cfg', {
-      update_url: url,
-      channel: ch,
-      auto_update: autoEn,
-      auto_update_core: autoCore,
-      auto_update_interval: autoIv,
+    window.isrAdmBtnBusy(e.currentTarget, fwTri('Saving…', 'Enregistrement…', 'Guardando…'), async () => {
+      const r = await admProApi('update_cfg', {
+        update_url: url,
+        channel: ch,
+        auto_update: autoEn,
+        auto_update_core: autoCore,
+        auto_update_interval: autoIv,
+      });
+      if (r && r.ok) {
+        showToast(fwTri('Pro update config & timer saved.', 'Configuration et planificateur enregistrés.', 'Guardado.'), 'ok');
+        renderAdminProTab(box, meta);
+      } else {
+        showToast((r && r.error) || 'Erreur', 'err');
+      }
     });
-    if (r && r.ok) {
-      showToast(fwTri('Pro update config & timer saved.', 'Configuration et planificateur enregistrés.', 'Guardado.'), 'ok');
-      renderAdminProTab(box, meta);
-    } else {
-      showToast((r && r.error) || 'Erreur', 'err');
-    }
   });
 
-  box.querySelector('#adm-pro-upd-chk')?.addEventListener('click', async (e) => {
-    const btn = e.currentTarget;
+  box.querySelector('#adm-pro-upd-chk')?.addEventListener('click', (e) => {
     const msgBox = box.querySelector('#adm-pro-upd-check-msg');
-    btn.disabled = true;
-    try {
+    window.isrAdmBtnBusy(e.currentTarget, fwTri('Checking…', 'Vérification…', 'Comprobando…'), async () => {
       const r = await admProApi('check_update');
       if (msgBox) {
         msgBox.style.display = 'block';
@@ -7192,46 +7257,46 @@ async function renderAdminProTab(box, meta) {
         }
       }
       if (meta) checkAppUpdate(meta, true);
-    } finally {
-      btn.disabled = false;
-    }
+    });
   });
 
-  box.querySelector('#adm-pro-upd-run')?.addEventListener('click', async (e) => {
-    const btn = e.currentTarget;
-    btn.disabled = true;
-    try {
-      const r = await admProApi('update_online');
-      if (r && r.ok) {
-        showToast(fwTri('Pro updated! Reload page to apply.', 'IsrBox Pro mis à jour ! Rechargez la page.', 'Actualizado.'), 'ok');
-        renderAdminProTab(box, meta);
-        if (meta) checkAppUpdate(meta, true);
-      } else {
-        showToast((r && r.error) || 'Erreur mise à jour Pro', 'err');
-      }
-    } finally {
-      btn.disabled = false;
-    }
-  });
-
-  box.querySelector('#adm-pro-auto-now')?.addEventListener('click', async (e) => {
-    const btn = e.currentTarget;
-    btn.disabled = true;
-    try {
-      const r = await admProApi('autoupdate_run');
-      if (r && r.ok) {
-        showToast(r.message || fwTri('Auto-update check complete.', 'Vérification terminée.', 'Listo.'), r.error ? 'err' : 'ok');
-        if (r.core_updated || r.pro_updated) {
-          setTimeout(() => window.location.reload(), 2500);
-        } else {
+  box.querySelector('#adm-pro-upd-run')?.addEventListener('click', (e) => {
+    window.isrAdmBtnBusy(
+      e.currentTarget,
+      fwTri('Updating Pro…', 'Mise à jour Pro…', 'Actualizando…'),
+      async () => {
+        const r = await admProApi('update_online');
+        if (r && r.ok) {
+          showToast(fwTri('Pro updated! Reload page to apply.', 'IsrBox Pro mis à jour ! Rechargez la page.', 'Actualizado.'), 'ok');
           renderAdminProTab(box, meta);
+          if (meta) checkAppUpdate(meta, true);
+        } else {
+          showToast((r && r.error) || 'Erreur mise à jour Pro', 'err');
         }
-      } else {
-        showToast((r && r.error) || 'Erreur', 'err');
-      }
-    } finally {
-      btn.disabled = false;
-    }
+      },
+      fwTri('Downloading & installing Pro pack…', 'Téléchargement et installation du pack Pro…', 'Descargando…')
+    );
+  });
+
+  box.querySelector('#adm-pro-auto-now')?.addEventListener('click', (e) => {
+    window.isrAdmBtnBusy(
+      e.currentTarget,
+      fwTri('Updating…', 'Mise à jour…', 'Actualizando…'),
+      async () => {
+        const r = await admProApi('autoupdate_run');
+        if (r && r.ok) {
+          showToast(r.message || fwTri('Auto-update check complete.', 'Vérification terminée.', 'Listo.'), r.error ? 'err' : 'ok');
+          if (r.core_updated || r.pro_updated) {
+            setTimeout(() => window.location.reload(), 2500);
+          } else {
+            renderAdminProTab(box, meta);
+          }
+        } else {
+          showToast((r && r.error) || 'Erreur', 'err');
+        }
+      },
+      fwTri('Checking Core & Pro updates…', 'Vérification et installation des mises à jour…', 'Comprobando…')
+    );
   });
 }
 

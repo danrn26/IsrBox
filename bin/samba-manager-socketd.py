@@ -247,7 +247,7 @@ _LAST_CHAT_ACTIVITY = 0.0
 
 
 class APIHandler(socketserver.StreamRequestHandler):
-    timeout = 180
+    timeout = 660
 
     def handle(self):
         global _LAST_CHAT_ACTIVITY

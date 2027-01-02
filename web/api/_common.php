@@ -27,7 +27,11 @@ if (!function_exists('call_mgr')) {
             return [1, 'Failed to send request to Samba Manager daemon.'];
         }
         $resp = stream_get_contents($sock);
+        $meta = stream_get_meta_data($sock);
         fclose($sock);
+        if (!empty($meta['timed_out'])) {
+            return [1, "Délai dépassé ({$timeout}s) : l'opération est peut-être encore en cours sur le serveur. Actualisez dans quelques secondes."];
+        }
         if (is_string($resp) && $resp !== '') {
             $data = json_decode($resp, true);
             if (is_array($data)) {

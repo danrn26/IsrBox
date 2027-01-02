@@ -2463,6 +2463,42 @@ button.submit-btn:active { transform:translateY(0); }
   padding:8px 13px; border-radius:11px; margin-bottom:12px;
   background:var(--win-layer); border:1px solid var(--win-border); font-size:.8rem; color:var(--win-muted);
 }
+@keyframes admSpin {
+  to { transform:rotate(360deg); }
+}
+.adm-spinner {
+  display:inline-block; width:14px; height:14px; flex:0 0 14px;
+  border-radius:50%;
+  border:2px solid currentColor;
+  border-right-color:transparent;
+  animation:admSpin .7s linear infinite;
+  vertical-align:-2px;
+}
+.adm-spinner.lg {
+  width:17px; height:17px; flex:0 0 17px;
+  border-width:2.3px;
+  border-color:var(--win-accent);
+  border-right-color:transparent;
+}
+.adm-btn-loading {
+  display:inline-flex !important; align-items:center; justify-content:center; gap:7px;
+  opacity:.86; cursor:progress !important; pointer-events:none;
+}
+#adm-busy-pill {
+  position:fixed; bottom:58px; right:20px; z-index:99997;
+  display:none; align-items:center; gap:10px;
+  max-width:380px; padding:10px 15px; border-radius:13px;
+  background:var(--win-bg); color:var(--win-text);
+  border:1px solid var(--win-border);
+  box-shadow:0 14px 36px rgba(0,0,0,.38);
+  backdrop-filter:blur(16px); -webkit-backdrop-filter:blur(16px);
+  font-size:.82rem; font-weight:600;
+  animation:admHelpIn .15s ease-out;
+}
+#adm-busy-pill.is-open { display:flex; }
+#adm-busy-pill .adm-busy-sub {
+  display:block; font-size:.73rem; font-weight:400; color:var(--win-muted); margin-top:1px;
+}
 
 /* Zen Home Control Center */
 .adm-zen-health {

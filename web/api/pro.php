@@ -88,13 +88,26 @@ switch ($action) {
             api_json(['ok' => false, 'error' => 'Invalid Pro command.'], 400);
         }
         $payload = (string)($_POST['payload'] ?? '{}');
+        $longCmds = [
+            'cloud_provision_domain' => 240,
+            'cloud_provision_custom_domain' => 240,
+            'cloud_mailbox_create' => 120,
+            'cloud_mailbox_quota' => 90,
+            'cloud_mailbox_delete' => 90,
+            'cloud_backup_setup' => 120,
+            'cloud_backup_push' => 600,
+            'cloud_tunnel_enable' => 120,
+            'cloud_ddns_save' => 60,
+        ];
+        $callTimeout = $longCmds[$cmd] ?? 90;
+        @set_time_limit($callTimeout + 30);
         [$rc, $out] = call_mgr([
             '--api-pro-exec',
             $cmd,
             (string)$ctx['user'],
             $ctx['is_admin'] ? '1' : '0',
             $payload,
-        ], 30);
+        ], $callTimeout);
         if ($rc !== 0) api_json(['ok' => false, 'error' => $out]);
         $dec = json_decode($out, true);
         api_json(is_array($dec) ? $dec : ['ok' => true, 'result' => $out]);
@@ -120,6 +133,7 @@ switch ($action) {
     case 'pack_install': {
         api_require_admin();
         if (session_status() === PHP_SESSION_ACTIVE) { @session_write_close(); }
+        @set_time_limit(180);
         if (empty($_FILES['pack']) || !is_uploaded_file($_FILES['pack']['tmp_name'])) {
             api_json(['ok' => false, 'error' => 'Archive Pro (.tar.gz) manquante.']);
         }
@@ -136,7 +150,7 @@ switch ($action) {
         }
         @chmod($staged, 0640);
         try {
-            [$rc, $out] = call_mgr(['--api-pro-pack-install', $staged], 60);
+            [$rc, $out] = call_mgr(['--api-pro-pack-install', $staged], 120);
             if ($rc !== 0) api_json(['ok' => false, 'error' => $out]);
             api_json(json_decode($out, true) ?: ['ok' => false, 'error' => 'Invalid response']);
         } finally {
@@ -177,7 +191,7 @@ switch ($action) {
     case 'check_update': {
         api_require_admin();
         if (session_status() === PHP_SESSION_ACTIVE) { @session_write_close(); }
-        [$rc, $out] = call_mgr(['--api-pro-check-update'], 15);
+        [$rc, $out] = call_mgr(['--api-pro-check-update'], 25);
         if ($rc !== 0) api_json(['ok' => false, 'error' => $out]);
         api_json(json_decode($out, true) ?: ['ok' => false, 'error' => 'Invalid response']);
     }
@@ -185,7 +199,8 @@ switch ($action) {
     case 'update_online': {
         api_require_admin();
         if (session_status() === PHP_SESSION_ACTIVE) { @session_write_close(); }
-        [$rc, $out] = call_mgr(['--api-pro-update-online'], 90);
+        @set_time_limit(180);
+        [$rc, $out] = call_mgr(['--api-pro-update-online'], 150);
         if ($rc !== 0) api_json(['ok' => false, 'error' => $out]);
         api_json(json_decode($out, true) ?: ['ok' => false, 'error' => 'Invalid response']);
     }
@@ -193,7 +208,8 @@ switch ($action) {
     case 'autoupdate_run': {
         api_require_admin();
         if (session_status() === PHP_SESSION_ACTIVE) { @session_write_close(); }
-        [$rc, $out] = call_mgr(['--api-pro-autoupdate-run'], 120);
+        @set_time_limit(240);
+        [$rc, $out] = call_mgr(['--api-pro-autoupdate-run'], 210);
         if ($rc !== 0) api_json(['ok' => false, 'error' => $out]);
         api_json(json_decode($out, true) ?: ['ok' => false, 'error' => 'Invalid response']);
     }

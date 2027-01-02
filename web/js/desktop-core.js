@@ -4025,10 +4025,23 @@ async function runAppUpdate(meta) {
 
 
 
-async function submitAdminAction(payloadObj) {
+async function submitAdminAction(payloadObj, triggerBtn) {
   const meta = Array.from(windowsRegistry.values()).find(m => m.type === 'admin');
   const busy = meta && meta.bodyEl.querySelector('.admin-busy-bar');
   if (busy) busy.style.display = 'block';
+  const busyLbl = (typeof CUR_LANG !== 'undefined' && CUR_LANG === 'en')
+    ? 'Working…'
+    : ((typeof CUR_LANG !== 'undefined' && CUR_LANG === 'es') ? 'Procesando…' : 'Opération en cours…');
+  let origHtml = '';
+  let origDis = false;
+  if (triggerBtn && triggerBtn.tagName === 'BUTTON') {
+    origHtml = triggerBtn.innerHTML;
+    origDis = !!triggerBtn.disabled;
+    triggerBtn.disabled = true;
+    triggerBtn.classList.add('adm-btn-loading');
+    triggerBtn.innerHTML = `<span class="adm-spinner"></span><span>${busyLbl}</span>`;
+  }
+  if (typeof window.isrAdmSetBusy === 'function') window.isrAdmSetBusy(true, busyLbl);
   try {
     const fd = new FormData();
     fd.append('csrf', CSRF_TOKEN);
@@ -4073,6 +4086,12 @@ async function submitAdminAction(payloadObj) {
     if (meta && typeof refreshAdminStatus === 'function') setTimeout(() => refreshAdminStatus(meta, { silent: true }), 2000);
   } finally {
     if (busy) busy.style.display = 'none';
+    if (typeof window.isrAdmSetBusy === 'function') window.isrAdmSetBusy(false);
+    if (triggerBtn && triggerBtn.tagName === 'BUTTON' && triggerBtn.isConnected) {
+      triggerBtn.classList.remove('adm-btn-loading');
+      triggerBtn.innerHTML = origHtml;
+      triggerBtn.disabled = origDis;
+    }
   }
 }
 
@@ -4089,7 +4108,8 @@ function handleAdminForm(e, formEl) {
       payload[k] = v;
     }
   }
-  submitAdminAction(payload);
+  const btn = (e && e.submitter) || (formEl && formEl.querySelector('button[type="submit"], button:not([type])')) || null;
+  submitAdminAction(payload, btn);
 }
 
 
