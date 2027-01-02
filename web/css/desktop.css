@@ -2467,6 +2467,18 @@ button.submit-btn:active { transform:translateY(0); }
 }
 .set-pane { display:none; }
 .set-pane.is-active { display:block; }
+.set-zen-grid { grid-template-columns:repeat(2, 1fr); }
+.set-zen-info-box { transition:border-color .14s, background .14s; }
+.set-zen-info-box:hover { border-color:var(--win-accent); background:var(--win-sel); }
+.set-shell.is-collapsed .adm-sidebar-foot a {
+  font-size:0 !important; padding:8px 0 !important;
+}
+.set-shell.is-collapsed .adm-sidebar-foot a::before {
+  content:'🚪'; font-size:.95rem;
+}
+@media (max-width: 720px) {
+  .set-zen-grid { grid-template-columns:1fr; }
+}
 
 /* ── Window Title Contextual Help (?) & Hover Tutorial Popover ─────────── */
 .os-win-help-btn {

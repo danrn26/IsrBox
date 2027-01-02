@@ -38,7 +38,7 @@ function extractWindowSessionState(m) {
     return { tab: m.adminActiveTab || 'overview' };
   }
   if (m.type === 'settings') {
-    return { tab: m.settingsActiveTab || 'appearance' };
+    return { tab: m.settingsActiveTab || 'overview' };
   }
   if (m.type === 'viewer' && m.viewerFile) {
     return {
@@ -135,7 +135,7 @@ function restoreOpenWindowsSession(initShare = 'home', initPath = '') {
             }
             break;
           case 'settings':
-            if (typeof openSettingsWindow === 'function') meta = openSettingsWindow(st.tab || 'appearance');
+            if (typeof openSettingsWindow === 'function') meta = openSettingsWindow(st.tab || 'overview');
             break;
           case 'calculator':
             if (typeof openCalculatorWindow === 'function') meta = openCalculatorWindow();
@@ -3152,43 +3152,161 @@ async function renderUserWireGuardBox(container) {
   if (qrBtn) qrBtn.onclick = () => showWgConfigModal(res);
 }
 
-function setGetTabMeta(tab) {
+function setGetSectionForTab(tab) {
+  if (!tab || tab === 'overview') return 'overview';
+  if (tab === 'appearance' || tab === 'wallpaper' || tab === 'desktop') return 'personalize';
+  if (tab === 'language' || tab === 'datetime') return 'regional';
+  if (tab === 'account' || tab === 'password') return 'security';
+  if (tab === 'quotas' || tab === 'webdav' || tab === 'vpn') return 'access';
+  return 'overview';
+}
+
+function setGetSectionMeta(sec) {
   const tri = (en, fr, es) => (typeof i18nTri === 'function' ? i18nTri(en, fr, es) : fr);
   const map = {
-    appearance: {
-      ico: '🎨', catKey: 'set_cat_personal', tabKey: 'set_tab_appearance',
-      sub: tri('Choose interface language, theme, accent color, font scale and density.', 'Choisissez la langue, le thème, la couleur d\'accentuation, la taille du texte et la densité.', 'Elige idioma, tema, color de acento, tamaño de texto y densidad.')
-    },
-    datetime: {
-      ico: '🕒', catKey: 'set_cat_personal', tabKey: 'set_tab_datetime',
-      sub: tri('Pick your preferred date & time format for your entire profile (Clock, Mail, Calendar, Files, Photos).', 'Choisissez votre format de date et d\'heure pour tout votre profil (Horloge, Mail, Calendrier, Fichiers, Photos).', 'Elige tu formato de fecha y hora para todo tu perfil (Reloj, Correo, Calendario, Archivos, Fotos).')
-    },
-    desktop: {
-      ico: '🖥️', catKey: 'set_cat_personal', tabKey: 'set_tab_desktop',
-      sub: tri('Customize desktop icons, file explorer defaults, window session, notifications and profile backup.', 'Personnalisez les icônes du bureau, l\'explorateur, la session, les notifications et la sauvegarde du profil.', 'Personaliza iconos del escritorio, explorador, sesión, notificaciones y copia de perfil.')
-    },
-    wallpaper: {
-      ico: '🖼️', catKey: 'set_cat_personal', tabKey: 'set_tab_wallpaper',
-      sub: tri('Personalize your desktop background from presets, your PC or IsrBox.', 'Personnalisez votre fond d\'écran depuis les modèles, votre PC ou IsrBox.', 'Personaliza el fondo de escritorio desde plantillas, tu PC o IsrBox.')
-    },
-    account: {
-      ico: '🔐', catKey: 'set_cat_security', tabKey: 'set_tab_account',
-      sub: tri('Protect your sign-in with 2FA Authenticator and update your Samba password.', 'Protégez votre connexion avec la 2FA Authenticator et modifiez votre mot de passe Samba.', 'Protege tu inicio de sesión con 2FA Authenticator y cambia tu contraseña Samba.')
-    },
-    webdav: {
-      ico: '🌐', catKey: 'set_cat_access', tabKey: 'set_tab_webdav',
-      sub: tri('Mount your files on Windows, Linux or macOS over HTTPS and manage app passwords.', 'Montez vos fichiers sur Windows, Linux ou macOS en HTTPS et gérez vos mots de passe d\'application.', 'Monta tus archivos en Windows, Linux o macOS por HTTPS y gestiona contraseñas de aplicación.')
-    },
-    vpn: {
-      ico: '🔒', catKey: 'set_cat_access', tabKey: 'set_tab_vpn',
-      sub: tri('Download your WireGuard VPN configuration or scan the QR code on mobile.', 'Téléchargez votre configuration VPN WireGuard ou scannez le QR code sur mobile.', 'Descarga tu configuración VPN WireGuard o escanea el código QR en el móvil.')
-    },
-    quotas: {
-      ico: '📊', catKey: 'set_cat_access', tabKey: 'set_tab_quotas',
-      sub: tri('View disk usage and storage quotas for your personal and shared folders.', 'Consultez l\'espace utilisé et les quotas disque de vos dossiers personnels et partagés.', 'Consulta el espacio usado y las cuotas de disco de tus carpetas personales y compartidas.')
-    },
+    overview:    { ico: '🏠', title: t('desk_settings') || 'Paramètres', sub: tri('Choose a category to personalize your IsrBox space.', 'Choisissez une catégorie pour personnaliser votre espace IsrBox.', 'Elige una categoría para personalizar tu espacio IsrBox.') },
+    personalize: { ico: '🎨', title: tri('Appearance & Desktop', 'Apparence & Bureau', 'Apariencia y Escritorio'), sub: tri('Theme, accent color, wallpaper, icons and notifications.', 'Thème, couleurs, fond d\'écran, bureau et notifications.', 'Tema, colores, fondo de pantalla, escritorio y notificaciones.') },
+    regional:    { ico: '🌍', title: tri('Language & Time', 'Langue & Heure', 'Idioma y Hora'), sub: tri('Interface language, regional presets, clock and timezone.', 'Langue de l\'interface, formats régionaux, horloge et fuseau.', 'Idioma de la interfaz, formatos regionales, reloj y zona horaria.') },
+    security:    { ico: '🔐', title: tri('Account & Security', 'Compte & Sécurité', 'Cuenta y Seguridad'), sub: tri('Two-factor authentication (2FA) and Samba password.', 'Double authentification (2FA) et mot de passe Samba.', 'Autenticación en dos pasos (2FA) y contraseña Samba.') },
+    access:      { ico: '🌐', title: tri('Access & Storage', 'Accès & Stockage', 'Acceso y Almacenamiento'), sub: tri('Your disk quotas, HTTPS WebDAV drive and personal VPN.', 'Vos quotas disque, lecteur réseau WebDAV et VPN personnel.', 'Tus cuotas de disco, unidad WebDAV y VPN personal.') },
   };
-  return map[tab] || map.appearance;
+  return map[sec] || map.overview;
+}
+
+function setGetSectionPills(sec) {
+  const tri = (en, fr, es) => (typeof i18nTri === 'function' ? i18nTri(en, fr, es) : fr);
+  if (sec === 'personalize') return [
+    { tab: 'appearance', ico: '🎨', label: tri('Theme & Display', 'Thème & Affichage', 'Tema y Pantalla'), kw: 'theme clair gris sombre dark light accent couleur police font compact lisibilite animations' },
+    { tab: 'wallpaper',  ico: '🖼️', label: t('set_tab_wallpaper') || 'Fond d\'écran', kw: 'wallpaper fond ecran bureau image photo prisme aurore fluide background' },
+    { tab: 'desktop',    ico: '🖥️', label: tri('Desktop & Notifs', 'Bureau & Notifs', 'Escritorio y Notifs'), kw: 'bureau desktop icones icons taille explorateur session fenetres mosaique notifications sons export import reset' },
+  ];
+  if (sec === 'regional') return [
+    { tab: 'language', ico: '🌐', label: tri('Language', 'Langue', 'Idioma'), kw: 'langue language francais english espanol traduction interface' },
+    { tab: 'datetime', ico: '🕒', label: tri('Date, Time & Timezone', 'Date, Heure & Fuseau', 'Fecha, Hora y Zona'), kw: 'date heure time horloge clock format 24h 12h region fuseau timezone calendrier semaine week secondes' },
+  ];
+  if (sec === 'security') return [
+    { tab: 'account',  ico: '🛡️', label: tri('Two-Factor (2FA)', 'Double auth (2FA)', 'Doble factor (2FA)'), kw: '2fa totp authenticator securite security double authentification qr code' },
+    { tab: 'password', ico: '🔑', label: tri('Password', 'Mot de passe', 'Contraseña'), kw: 'password mot de passe compte account samba changer modifier' },
+  ];
+  if (sec === 'access') return [
+    { tab: 'quotas', ico: '📊', label: tri('My Quotas', 'Mes quotas', 'Mis cuotas'), kw: 'quotas stockage disque espace storage shares partages home' },
+    { tab: 'webdav', ico: '🌐', label: 'WebDAV', kw: 'webdav lecteur reseau network drive windows raidrive app password https davs' },
+    { tab: 'vpn',    ico: '🔒', label: t('set_tab_vpn') || 'Mon VPN', kw: 'vpn wireguard tunnel distant remote qr conf' },
+  ];
+  return [];
+}
+
+function setNavTo(tab) {
+  for (const m of windowsRegistry.values()) {
+    if (m.type === 'settings') {
+      m.settingsActiveTab = tab || 'overview';
+      renderSettingsHub(m);
+      return;
+    }
+  }
+  if (typeof openSettingsWindow === 'function') openSettingsWindow(tab || 'overview');
+}
+window.setNavTo = setNavTo;
+
+function renderSettingsOverview(box) {
+  if (!box) return;
+  const tri = (en, fr, es) => (typeof i18nTri === 'function' ? i18nTri(en, fr, es) : fr);
+  const lang = typeof currentLang !== 'undefined' ? currentLang : 'fr';
+  const langLbl = lang === 'en' ? '🇬🇧 English' : (lang === 'es' ? '🇪🇸 Español' : '🇫🇷 Français');
+  const theme = typeof getSavedTheme === 'function' ? getSavedTheme() : 'dark';
+  const themeLbl = theme === 'light'
+    ? tri('Light', 'Clair', 'Claro')
+    : (theme === 'mid' ? tri('Gray', 'Gris', 'Gris') : tri('Dark', 'Sombre', 'Oscuro'));
+  const P = window.IsrPrefs;
+  const now = new Date();
+  const clk = P ? P.formatClock(now) : { time: now.toLocaleTimeString(), date: now.toLocaleDateString() };
+  const fdata = (typeof INITIAL_FDATA !== 'undefined' && INITIAL_FDATA) ? INITIAL_FDATA : {};
+  const uq = fdata.user_quota || { used_kb: 0, hard_kb: 0 };
+  const uUsed = ((uq.used_kb || 0) / 1048576).toFixed(2);
+  const hasQuota = (uq.hard_kb || 0) > 0;
+  const uHard = hasQuota ? Math.round(uq.hard_kb / 1048576) : 0;
+  const qPct = hasQuota ? Math.min(100, Math.round((uq.used_kb / uq.hard_kb) * 100)) : 0;
+  const qBarCls = qPct >= 90 ? 'crit' : (qPct >= 75 ? 'warn' : '');
+  const roleLbl = (typeof IS_ADMIN !== 'undefined' && IS_ADMIN)
+    ? tri('Administrator', 'Administrateur', 'Administrador')
+    : tri('Standard user', 'Utilisateur', 'Usuario');
+
+  box.innerHTML = `
+    <div class="adm-zen-health">
+      <div class="adm-zen-health-head">
+        <div class="adm-zen-status">
+          <div class="adm-side-brand-ico set-user-avatar" style="width:40px;height:40px;font-size:1.05rem">${escHtml(String(CUR_USER || 'U').slice(0, 1).toUpperCase())}</div>
+          <div>
+            <h3>${escHtml(CUR_USER || '')}</h3>
+            <small>${escHtml(HOSTNAME || '')} · ${escHtml(roleLbl)}</small>
+          </div>
+        </div>
+        <button type="button" class="btn-win sec" onclick="setNavTo('account')">🔐 ${escHtml(tri('Security & 2FA', 'Sécurité & 2FA', 'Seguridad y 2FA'))}</button>
+      </div>
+      <div class="adm-zen-meters">
+        <div class="adm-zen-meter set-zen-info-box" onclick="setNavTo('appearance')" style="cursor:pointer">
+          <div class="adm-zen-meter-top"><span>🎨 ${escHtml(tri('Appearance', 'Apparence', 'Apariencia'))}</span><strong>${escHtml(themeLbl)}</strong></div>
+          <small style="color:var(--win-muted);font-size:.74rem">${escHtml(langLbl)}</small>
+        </div>
+        <div class="adm-zen-meter set-zen-info-box" onclick="setNavTo('datetime')" style="cursor:pointer">
+          <div class="adm-zen-meter-top"><span>🕒 ${escHtml(tri('Clock', 'Horloge', 'Reloj'))}</span><strong>${escHtml(clk.time)}</strong></div>
+          <small style="color:var(--win-muted);font-size:.74rem">${escHtml(clk.date)}</small>
+        </div>
+        <div class="adm-zen-meter" onclick="setNavTo('quotas')" style="cursor:pointer">
+          <div class="adm-zen-meter-top">
+            <span>📊 ${escHtml(tri('My storage', 'Mon espace', 'Mi espacio'))}</span>
+            <strong>${hasQuota ? `${uUsed} / ${uHard} GB` : `${uUsed} GB`}</strong>
+          </div>
+          ${hasQuota
+            ? `<div class="adm-zen-bar ${qBarCls}"><span style="width:${qPct}%"></span></div>`
+            : `<small style="color:var(--win-muted);font-size:.74rem">${escHtml(t('unlimited') || 'Illimité')}</small>`}
+        </div>
+      </div>
+    </div>
+
+    <div class="adm-zen-grid set-zen-grid">
+      <button type="button" class="adm-zen-tile" onclick="setNavTo('appearance')">
+        <div class="adm-zen-tile-top">
+          <span class="adm-zen-tile-ico">🎨</span>
+          <span class="adm-zen-tile-stat">${escHtml(themeLbl)}</span>
+        </div>
+        <strong>${escHtml(tri('Appearance & Desktop', 'Apparence & Bureau', 'Apariencia y Escritorio'))}</strong>
+        <span>${escHtml(tri('Theme, accent color, wallpaper, icons and notifications.', 'Thème, couleurs, fond d\'écran, bureau et notifications.', 'Tema, colores, fondo de pantalla, escritorio y notificaciones.'))}</span>
+      </button>
+
+      <button type="button" class="adm-zen-tile" onclick="setNavTo('language')">
+        <div class="adm-zen-tile-top">
+          <span class="adm-zen-tile-ico">🌍</span>
+          <span class="adm-zen-tile-stat">${escHtml(lang.toUpperCase())}</span>
+        </div>
+        <strong>${escHtml(tri('Language & Time', 'Langue & Heure', 'Idioma y Hora'))}</strong>
+        <span>${escHtml(tri('Interface language, date/time format and timezone.', 'Langue de l\'interface, format date/heure et fuseau.', 'Idioma de interfaz, formato de fecha/hora y zona horaria.'))}</span>
+      </button>
+
+      <button type="button" class="adm-zen-tile" onclick="setNavTo('account')">
+        <div class="adm-zen-tile-top">
+          <span class="adm-zen-tile-ico">🔐</span>
+          <span class="adm-zen-tile-stat">2FA</span>
+        </div>
+        <strong>${escHtml(tri('Account & Security', 'Compte & Sécurité', 'Cuenta y Seguridad'))}</strong>
+        <span>${escHtml(tri('Protect sign-in with 2FA Authenticator and change password.', 'Protéger la connexion par 2FA et changer le mot de passe.', 'Proteger acceso con 2FA y cambiar contraseña.'))}</span>
+      </button>
+
+      <button type="button" class="adm-zen-tile" onclick="setNavTo('quotas')">
+        <div class="adm-zen-tile-top">
+          <span class="adm-zen-tile-ico">🌐</span>
+          <span class="adm-zen-tile-stat">${hasQuota ? `${qPct}%` : `${uUsed} GB`}</span>
+        </div>
+        <strong>${escHtml(tri('Access & Storage', 'Accès & Stockage', 'Acceso y Almacenamiento'))}</strong>
+        <span>${escHtml(tri('Disk quotas, HTTPS WebDAV drive and personal WireGuard VPN.', 'Quotas disque, lecteur réseau WebDAV et VPN WireGuard.', 'Cuotas de disco, unidad WebDAV y VPN WireGuard.'))}</span>
+      </button>
+    </div>
+
+    <div class="adm-zen-quick">
+      <button type="button" class="adm-quick-btn" onclick="setNavTo('wallpaper')">🖼️ ${escHtml(tri('Change wallpaper', 'Changer le fond d\'écran', 'Cambiar fondo'))}</button>
+      <button type="button" class="adm-quick-btn" onclick="setNavTo('password')">🔑 ${escHtml(tri('Change password', 'Changer le mot de passe', 'Cambiar contraseña'))}</button>
+      <button type="button" class="adm-quick-btn" onclick="setNavTo('webdav')">🌐 ${escHtml(tri('WebDAV drive', 'Lecteur WebDAV', 'Unidad WebDAV'))}</button>
+    </div>`;
 }
 
 function renderUserDisplayExtra(box) {
@@ -3317,11 +3435,9 @@ function renderUserDateTimeBox(box) {
       <div class="set-preset-cards">${presetCards}</div>
     </div>
 
-    <div class="sec-card" style="margin-bottom:14px">
-      <div class="sec-card-head">
-        <h3>🛠️ ${escHtml(tri('Custom Date & Time Format', 'Format personnalisé de la date et de l\'heure', 'Formato personalizado de fecha y hora'))}</h3>
-      </div>
-      <div class="set-form-grid" style="margin-bottom:12px">
+    <details class="sec-details" id="set-dt-custom-det" ${box.querySelector('#set-dt-custom-det')?.open ? 'open' : ''} style="margin-bottom:14px">
+      <summary><span>🛠️ ${escHtml(tri('Advanced customization (format, timezone, clock)', 'Personnalisation avancée (formats, fuseau, horloge)', 'Personalización avanzada (formatos, zona, reloj)'))}</span><span style="font-size:.73rem;color:var(--win-muted)">▾</span></summary>
+      <div class="set-form-grid" style="margin:12px 0">
         <label class="ep-fld" style="font-size:.82rem">
           📆 ${escHtml(tri('Date format', 'Format de la date', 'Formato de fecha'))}
           <select id="set-dt-datefmt" style="margin-top:4px">${dateOpts}</select>
@@ -3354,7 +3470,7 @@ function renderUserDateTimeBox(box) {
           <label><input type="checkbox" id="set-dt-sec" ${p.clockShowSeconds ? 'checked' : ''}> ⏱️ ${escHtml(tri('Show live seconds in taskbar clock', 'Afficher les secondes en direct dans l\'horloge', 'Mostrar segundos en vivo en el reloj'))}</label>
         </div>
       </div>
-    </div>`;
+    </details>`;
 
   const applyAndRedraw = (patch, msg) => {
     P.set(patch);
@@ -3423,6 +3539,7 @@ function renderUserDesktopBox(box) {
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button type="button" class="btn-win sec" id="set-desk-align">📐 ${escHtml(tri('Realign desktop icons', 'Réaligner les icônes du bureau', 'Realignar iconos del escritorio'))}</button>
         <button type="button" class="btn-win sec" id="set-desk-resetwin">🪟 ${escHtml(tri('Reset saved window positions', 'Réinitialiser la position des fenêtres', 'Restablecer posiciones de ventanas'))}</button>
+        <button type="button" class="btn-win sec" onclick="if(typeof tileOpenWindows==='function') tileOpenWindows()">⊞ ${escHtml(t('btn_tile') || 'Mosaïque automatique')}</button>
       </div>
     </div>
 
@@ -3448,11 +3565,9 @@ function renderUserDesktopBox(box) {
       </div>
     </div>
 
-    <div class="sec-card">
-      <div class="sec-card-head">
-        <h3>💾 ${escHtml(tri('Profile Preferences Backup', 'Sauvegarde des préférences du profil', 'Copia de preferencias del perfil'))}</h3>
-      </div>
-      <div style="font-size:.78rem;color:var(--win-muted);margin-bottom:10px">
+    <details class="sec-details">
+      <summary><span>💾 ${escHtml(tri('Profile Preferences Backup (Export / Import / Reset)', 'Sauvegarde des préférences du profil (Export / Import / Reset)', 'Copia de preferencias del perfil (Exportar / Importar)'))}</span><span style="font-size:.73rem;color:var(--win-muted)">▾</span></summary>
+      <div style="font-size:.78rem;color:var(--win-muted);margin:10px 0">
         ${escHtml(tri('Your profile preferences are automatically synced across all your devices on IsrBox.', 'Vos préférences sont synchronisées automatiquement sur tous vos appareils IsrBox (PC & Mobile).', 'Tus preferencias se sincronizan automáticamente en todos tus dispositivos IsrBox.'))}
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
@@ -3461,7 +3576,7 @@ function renderUserDesktopBox(box) {
         <button type="button" class="btn-win sec" id="set-prefs-reset" style="color:#ef4444">♻️ ${escHtml(tri('Reset to defaults', 'Réinitialiser par défaut', 'Restablecer valores'))}</button>
         <input type="file" id="set-prefs-file" accept=".json,application/json" style="display:none">
       </div>
-    </div>`;
+    </details>`;
 
   box.querySelector('#set-desk-iconsz').onchange = (e) => {
     P.set({ desktopIconSize: e.target.value });
@@ -3531,31 +3646,61 @@ function renderUserDesktopBox(box) {
 function renderSettingsHub(meta) {
   if (!meta || !meta.bodyEl) return;
   const b = meta.bodyEl;
-  const tab = meta.settingsActiveTab || 'appearance';
-  const info = setGetTabMeta(tab);
-  const tabTitle = t(info.tabKey);
+  const tab = meta.settingsActiveTab || 'overview';
+  const activeSec = setGetSectionForTab(tab);
+  const secMeta = setGetSectionMeta(activeSec);
+  const pills = setGetSectionPills(activeSec);
+  const curPill = pills.find(p => p.tab === tab);
+  const winSuffix = curPill ? curPill.label : secMeta.title;
 
-  if (meta.titleEl) meta.titleEl.textContent = `${t('desk_settings')} — ${tabTitle}`;
+  if (meta.titleEl) meta.titleEl.textContent = (activeSec === 'overview') ? (t('desk_settings') || 'Paramètres') : `${t('desk_settings') || 'Paramètres'} — ${winSuffix}`;
   if (meta.taskLabelEl) meta.taskLabelEl.textContent = t('desk_settings');
 
-  const bcCat = b.querySelector('.set-bc-cat');
-  const bcTab = b.querySelector('.set-bc-tab');
+  const pgIco = b.querySelector('.set-page-ico');
   const pgTitle = b.querySelector('.set-page-title');
   const pgSub = b.querySelector('.set-page-sub');
-  if (bcCat) bcCat.textContent = t(info.catKey);
-  if (bcTab) bcTab.textContent = tabTitle;
-  if (pgTitle) pgTitle.innerHTML = `<span>${info.ico}</span><span>${escHtml(tabTitle)}</span>`;
-  if (pgSub) pgSub.textContent = info.sub;
+  if (pgIco) pgIco.textContent = secMeta.ico;
+  if (pgTitle) pgTitle.textContent = secMeta.title;
+  if (pgSub) pgSub.textContent = secMeta.sub;
 
-  b.querySelectorAll('.set-tab-btn').forEach(btn => {
-    btn.classList.toggle('active', btn.dataset.stab === tab);
+  // Highlight active section in 5-item sidebar & sync trilingual label
+  const regLbl = b.querySelector('.set-sec-btn[data-ssec="regional"] .adm-nav-lbl');
+  if (regLbl) regLbl.textContent = setGetSectionMeta('regional').title;
+  b.querySelectorAll('.set-sec-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.ssec === activeSec);
   });
+
+  // Render horizontal section tabs when section has multiple views
+  const subBar = b.querySelector('.set-subnav-bar');
+  if (subBar) {
+    if (pills.length > 1) {
+      subBar.style.display = 'flex';
+      subBar.innerHTML = pills.map(p => `
+        <button type="button" class="adm-subtab-pill ${p.tab === tab ? 'active' : ''}" data-stab="${escHtml(p.tab)}">
+          <span>${p.ico}</span><span>${escHtml(p.label)}</span>
+        </button>`).join('');
+      subBar.querySelectorAll('.adm-subtab-pill').forEach(btn => {
+        btn.onclick = () => {
+          meta.settingsActiveTab = btn.dataset.stab;
+          renderSettingsHub(meta);
+        };
+      });
+    } else {
+      subBar.style.display = 'none';
+      subBar.innerHTML = '';
+    }
+  }
+
+  // Show active pane
   b.querySelectorAll('.set-pane').forEach(pane => {
     pane.classList.toggle('is-active', pane.dataset.spane === tab);
   });
-  if (tab === 'appearance') renderUserDisplayExtra(b.querySelector('.settings-display-extra'));
+
+  if (tab === 'overview') renderSettingsOverview(b.querySelector('.settings-overview-box'));
+  else if (tab === 'appearance') renderUserDisplayExtra(b.querySelector('.settings-display-extra'));
   else if (tab === 'datetime') renderUserDateTimeBox(b.querySelector('.settings-datetime-box'));
   else if (tab === 'desktop') renderUserDesktopBox(b.querySelector('.settings-desktop-box'));
+  if (typeof syncAppearanceUI === 'function') syncAppearanceUI();
   if (typeof saveOpenWindowsSession === 'function') saveOpenWindowsSession();
 }
 window.renderSettingsHub = renderSettingsHub;
@@ -3564,44 +3709,92 @@ function openSettingsWindow(initialTab = null) {
   const meta = createOSWindow({
     title: `${t('desk_settings')} — ${CUR_USER}`,
     icon: '⚙️',
-    width: 980,
-    height: 650,
+    width: 1000,
+    height: 660,
     type: 'settings',
     singletonKey: 'app_settings'
   });
   if (!meta.bodyEl.hasChildNodes()) {
     const tpl = document.getElementById('tpl-settings-body');
     meta.bodyEl.appendChild(tpl.content.cloneNode(true));
-    meta.settingsActiveTab = initialTab || 'appearance';
-    meta.bodyEl.querySelectorAll('.set-tab-btn').forEach(btn => {
+    meta.settingsActiveTab = initialTab || 'overview';
+
+    // Sidebar 5 sections navigation
+    meta.bodyEl.querySelectorAll('.set-sec-btn').forEach(btn => {
       btn.onclick = () => {
-        meta.settingsActiveTab = btn.dataset.stab;
+        meta.settingsActiveTab = btn.dataset.stab || 'overview';
         renderSettingsHub(meta);
       };
     });
+
+    // Collapsible sidebar toggle
+    const shell = meta.bodyEl.querySelector('.set-shell');
+    const colBtn = meta.bodyEl.querySelector('.set-collapse-btn');
+    if (shell && colBtn) {
+      colBtn.onclick = () => {
+        const collapsed = shell.classList.toggle('is-collapsed');
+        colBtn.textContent = collapsed ? '▶' : '◀';
+      };
+    }
+
+    // Global instant search across all sections & sub-tabs
     const navSearch = meta.bodyEl.querySelector('.set-nav-search');
-    if (navSearch) {
-      navSearch.addEventListener('input', () => {
-        const q = navSearch.value.trim().toLowerCase();
-        meta.bodyEl.querySelectorAll('.adm-nav-group').forEach(grp => {
-          let vis = 0;
-          grp.querySelectorAll('.set-tab-btn').forEach(btn => {
-            const hay = ((btn.textContent || '') + ' ' + (btn.dataset.kw || '')).toLowerCase();
-            const show = !q || hay.includes(q);
-            btn.style.display = show ? '' : 'none';
-            if (show) vis++;
+    const searchRes = meta.bodyEl.querySelector('.set-search-results');
+    if (navSearch && searchRes) {
+      const buildSearchItems = () => {
+        const secs = ['personalize', 'regional', 'security', 'access'];
+        const items = [];
+        secs.forEach(s => {
+          const sm = setGetSectionMeta(s);
+          setGetSectionPills(s).forEach(p => {
+            items.push({
+              tab: p.tab,
+              ico: p.ico,
+              label: p.label,
+              cat: sm.title,
+              hay: `${p.label} ${sm.title} ${p.kw || ''}`.toLowerCase(),
+            });
           });
-          grp.style.display = vis > 0 ? '' : 'none';
         });
-      });
+        return items;
+      };
+      const renderSearchDrop = () => {
+        const q = navSearch.value.trim().toLowerCase();
+        if (!q) { searchRes.style.display = 'none'; searchRes.innerHTML = ''; return; }
+        const matches = buildSearchItems().filter(it => it.hay.includes(q)).slice(0, 8);
+        if (!matches.length) {
+          searchRes.innerHTML = `<div class="adm-search-empty">—</div>`;
+        } else {
+          searchRes.innerHTML = matches.map(m => `
+            <button type="button" class="adm-search-item" data-stab="${escHtml(m.tab)}">
+              <span>${m.ico}</span>
+              <span>${escHtml(m.label)}</span>
+              <small>${escHtml(m.cat)}</small>
+            </button>`).join('');
+          searchRes.querySelectorAll('.adm-search-item').forEach(btn => {
+            btn.onclick = () => {
+              meta.settingsActiveTab = btn.dataset.stab;
+              navSearch.value = '';
+              searchRes.style.display = 'none';
+              renderSettingsHub(meta);
+            };
+          });
+        }
+        searchRes.style.display = 'block';
+      };
+      navSearch.addEventListener('input', renderSearchDrop);
+      navSearch.addEventListener('focus', renderSearchDrop);
       navSearch.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
-          const firstVis = Array.from(meta.bodyEl.querySelectorAll('.set-tab-btn')).find(b => b.style.display !== 'none');
-          if (firstVis) firstVis.click();
+          const first = searchRes.querySelector('.adm-search-item');
+          if (first) first.click();
         } else if (e.key === 'Escape') {
           navSearch.value = '';
-          navSearch.dispatchEvent(new Event('input'));
+          searchRes.style.display = 'none';
         }
+      });
+      meta.bodyEl.addEventListener('click', (ev) => {
+        if (!ev.target.closest('.adm-search-wrap')) searchRes.style.display = 'none';
       });
     }
   } else if (initialTab) {
@@ -3628,6 +3821,16 @@ window.addEventListener('isrbox:prefs-changed', () => {
         try { renderExplorerWindow(m); } catch (_) {}
       } else if (m.type === 'settings' && m.bodyEl) {
         try { renderSettingsHub(m); } catch (_) {}
+      }
+    });
+  }
+});
+
+window.addEventListener('isrbox:themechange', () => {
+  if (typeof windowsRegistry !== 'undefined') {
+    windowsRegistry.forEach(m => {
+      if (m.type === 'settings' && m.bodyEl && (m.settingsActiveTab || 'overview') === 'overview') {
+        try { renderSettingsOverview(m.bodyEl.querySelector('.settings-overview-box')); } catch (_) {}
       }
     });
   }

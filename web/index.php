@@ -1111,54 +1111,40 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
             <strong><?= htmlspecialchars($cur_user) ?></strong>
             <small><?= htmlspecialchars($hostname) ?> · <?= $is_admin ? 'Admin' : 'User' ?></small>
           </div>
+          <button type="button" class="adm-collapse-btn set-collapse-btn" title="Réduire / Étendre" aria-label="Toggle sidebar">◀</button>
         </div>
-        <input type="search" class="adm-nav-search set-nav-search" data-i18n-ph="adm_search_ph" placeholder="Rechercher un réglage...">
+        <div class="adm-search-wrap">
+          <span class="adm-search-ico">🔍</span>
+          <input type="search" class="adm-nav-search set-nav-search" data-i18n-ph="adm_search_ph" placeholder="Rechercher...">
+          <div class="adm-search-results set-search-results" style="display:none"></div>
+        </div>
       </div>
 
       <nav class="adm-nav-list">
-        <div class="adm-nav-group">
-          <div class="adm-nav-cat" data-i18n="set_cat_personal">Personnalisation</div>
-          <button type="button" class="admin-tab-btn set-tab-btn" data-stab="appearance" data-kw="appearance apparence langue language theme clair gris sombre dark light accent couleur police font compact">
-            <span class="adm-nav-ico">🎨</span>
-            <span class="adm-nav-lbl" data-i18n="set_tab_appearance">Apparence &amp; Langue</span>
-          </button>
-          <button type="button" class="admin-tab-btn set-tab-btn" data-stab="datetime" data-kw="date heure time horloge clock format 24h 12h region fuseau timezone calendrier semaine week">
-            <span class="adm-nav-ico">🕒</span>
-            <span class="adm-nav-lbl" data-i18n="set_tab_datetime">Date, Heure &amp; Région</span>
-          </button>
-          <button type="button" class="admin-tab-btn set-tab-btn" data-stab="desktop" data-kw="bureau desktop comportement behavior icones icons taille explorateur session fenetres notifications sons export import">
-            <span class="adm-nav-ico">🖥️</span>
-            <span class="adm-nav-lbl" data-i18n="set_tab_desktop">Bureau &amp; Comportement</span>
-          </button>
-          <button type="button" class="admin-tab-btn set-tab-btn" data-stab="wallpaper" data-kw="wallpaper fond ecran bureau image photo prisme aurore fluide background">
-            <span class="adm-nav-ico">🖼️</span>
-            <span class="adm-nav-lbl" data-i18n="set_tab_wallpaper">Fond d'écran</span>
-          </button>
-        </div>
+        <button type="button" class="admin-tab-btn set-sec-btn" data-ssec="overview" data-stab="overview" title="Accueil">
+          <span class="adm-nav-ico">🏠</span>
+          <span class="adm-nav-lbl" data-i18n="tab_overview">Accueil</span>
+        </button>
 
-        <div class="adm-nav-group">
-          <div class="adm-nav-cat" data-i18n="set_cat_security">Compte &amp; Sécurité</div>
-          <button type="button" class="admin-tab-btn set-tab-btn" data-stab="account" data-kw="password mot de passe compte account 2fa totp authenticator securite security">
-            <span class="adm-nav-ico">🔐</span>
-            <span class="adm-nav-lbl" data-i18n="set_tab_account">Mot de passe &amp; 2FA</span>
-          </button>
-        </div>
+        <button type="button" class="admin-tab-btn set-sec-btn" data-ssec="personalize" data-stab="appearance" title="Apparence &amp; Bureau">
+          <span class="adm-nav-ico">🎨</span>
+          <span class="adm-nav-lbl" data-i18n="set_cat_personal">Apparence</span>
+        </button>
 
-        <div class="adm-nav-group">
-          <div class="adm-nav-cat" data-i18n="set_cat_access">Accès distant &amp; Stockage</div>
-          <button type="button" class="admin-tab-btn set-tab-btn" data-stab="webdav" data-kw="webdav lecteur reseau network drive windows raidrive app password https davs">
-            <span class="adm-nav-ico">🌐</span>
-            <span class="adm-nav-lbl" data-i18n="set_tab_webdav">WebDAV &amp; Lecteur</span>
-          </button>
-          <button type="button" class="admin-tab-btn set-tab-btn" data-stab="vpn" data-kw="vpn wireguard tunnel distant remote qr conf">
-            <span class="adm-nav-ico">🔒</span>
-            <span class="adm-nav-lbl" data-i18n="set_tab_vpn">Mon VPN</span>
-          </button>
-          <button type="button" class="admin-tab-btn set-tab-btn" data-stab="quotas" data-kw="quotas stockage disque espace storage shares partages">
-            <span class="adm-nav-ico">📊</span>
-            <span class="adm-nav-lbl" data-i18n="set_tab_quotas">Quotas &amp; Espaces</span>
-          </button>
-        </div>
+        <button type="button" class="admin-tab-btn set-sec-btn" data-ssec="regional" data-stab="language" title="Langue &amp; Heure">
+          <span class="adm-nav-ico">🌍</span>
+          <span class="adm-nav-lbl">Langue &amp; Heure</span>
+        </button>
+
+        <button type="button" class="admin-tab-btn set-sec-btn" data-ssec="security" data-stab="account" title="Compte &amp; Sécurité">
+          <span class="adm-nav-ico">🔐</span>
+          <span class="adm-nav-lbl" data-i18n="set_cat_security">Sécurité</span>
+        </button>
+
+        <button type="button" class="admin-tab-btn set-sec-btn" data-ssec="access" data-stab="quotas" title="Accès &amp; Stockage">
+          <span class="adm-nav-ico">🌐</span>
+          <span class="adm-nav-lbl" data-i18n="set_cat_access">Accès &amp; Stockage</span>
+        </button>
       </nav>
 
       <div class="adm-sidebar-foot">
@@ -1169,38 +1155,24 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
     <section class="adm-main">
       <header class="adm-topbar">
         <div class="adm-topbar-left">
-          <div class="adm-breadcrumb">
-            <span data-i18n="desk_settings">Paramètres</span>
-            <span>›</span>
-            <span class="set-bc-cat"></span>
-            <span>›</span>
-            <span class="set-bc-tab"></span>
+          <div class="adm-page-ico-wrap set-page-ico">🏠</div>
+          <div class="adm-page-meta">
+            <h2 class="adm-page-title set-page-title"></h2>
+            <div class="adm-page-sub set-page-sub"></div>
           </div>
-          <h2 class="adm-page-title set-page-title"></h2>
-          <div class="adm-page-sub set-page-sub"></div>
         </div>
       </header>
 
-      <div class="admin-pad">
-        <!-- Pane: Appearance & Language -->
-        <div class="set-pane" data-spane="appearance">
-          <div class="sec-card" style="margin-bottom:14px">
-            <div class="sec-card-head">
-              <h3>🌐 <span data-i18n="set_lang_title">Langue de l'interface</span></h3>
-            </div>
-            <div class="theme-cards" style="grid-template-columns:repeat(3, 1fr)">
-              <button type="button" class="theme-card-btn" data-set-lang="fr" onclick="setUILanguage('fr')">
-                <span>🇫🇷 Français</span>
-              </button>
-              <button type="button" class="theme-card-btn" data-set-lang="en" onclick="setUILanguage('en')">
-                <span>🇬🇧 English</span>
-              </button>
-              <button type="button" class="theme-card-btn" data-set-lang="es" onclick="setUILanguage('es')">
-                <span>🇪🇸 Español</span>
-              </button>
-            </div>
-          </div>
+      <div class="adm-subnav-bar set-subnav-bar" style="display:none"></div>
 
+      <div class="admin-pad">
+        <!-- Pane: Zen Overview -->
+        <div class="set-pane" data-spane="overview">
+          <div class="settings-overview-box"></div>
+        </div>
+
+        <!-- Pane: Theme & Display -->
+        <div class="set-pane" data-spane="appearance">
           <div class="sec-card" style="margin-bottom:14px">
             <div class="sec-card-head">
               <h3>🎨 <span data-i18n="set_theme_title">Thème d'affichage</span></h3>
@@ -1222,26 +1194,6 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
           </div>
 
           <div class="settings-display-extra"></div>
-
-          <div class="sec-card">
-            <div class="sec-card-head">
-              <h3>🪟 <span data-i18n="set_win_title">Fenêtres</span></h3>
-            </div>
-            <div class="preset-grid">
-              <button type="button" class="preset-btn" onclick="tileOpenWindows()" data-i18n="btn_tile">Mosaïque automatique</button>
-              <button type="button" class="preset-btn" onclick="openExplorerWindow('home', '', null)" data-i18n="btn_new_exp">+ Nouvelle fenêtre Explorateur</button>
-            </div>
-          </div>
-        </div>
-
-        <!-- Pane: Date, Time & Region -->
-        <div class="set-pane" data-spane="datetime">
-          <div class="settings-datetime-box"></div>
-        </div>
-
-        <!-- Pane: Desktop & Behavior -->
-        <div class="set-pane" data-spane="desktop">
-          <div class="settings-desktop-box"></div>
         </div>
 
         <!-- Pane: Wallpaper -->
@@ -1284,15 +1236,48 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
           </div>
         </div>
 
-        <!-- Pane: Account Password & 2FA -->
+        <!-- Pane: Desktop & Behavior -->
+        <div class="set-pane" data-spane="desktop">
+          <div class="settings-desktop-box"></div>
+        </div>
+
+        <!-- Pane: Interface Language -->
+        <div class="set-pane" data-spane="language">
+          <div class="sec-card">
+            <div class="sec-card-head">
+              <h3>🌐 <span data-i18n="set_lang_title">Langue de l'interface</span></h3>
+            </div>
+            <div class="theme-cards" style="grid-template-columns:repeat(3, 1fr)">
+              <button type="button" class="theme-card-btn" data-set-lang="fr" onclick="setUILanguage('fr')">
+                <span>🇫🇷 Français</span>
+              </button>
+              <button type="button" class="theme-card-btn" data-set-lang="en" onclick="setUILanguage('en')">
+                <span>🇬🇧 English</span>
+              </button>
+              <button type="button" class="theme-card-btn" data-set-lang="es" onclick="setUILanguage('es')">
+                <span>🇪🇸 Español</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Pane: Date, Time & Region -->
+        <div class="set-pane" data-spane="datetime">
+          <div class="settings-datetime-box"></div>
+        </div>
+
+        <!-- Pane: Account 2FA -->
         <div class="set-pane" data-spane="account">
-          <div class="sec-card" style="margin-bottom:14px">
+          <div class="sec-card">
             <div class="sec-card-head">
               <h3>🔐 <span data-i18n="set_2fa_title">Double authentification (2FA / Authenticator)</span></h3>
             </div>
             <div class="settings-2fa-box"><small style="color:var(--win-muted)">...</small></div>
           </div>
+        </div>
 
+        <!-- Pane: Account Password -->
+        <div class="set-pane" data-spane="password">
           <div class="sec-card">
             <div class="sec-card-head">
               <h3>🔑 <span data-i18n="set_pass_title">Changer mon mot de passe Samba</span></h3>
@@ -1318,6 +1303,16 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
           </div>
         </div>
 
+        <!-- Pane: Quotas & Storage -->
+        <div class="set-pane" data-spane="quotas">
+          <div class="sec-card">
+            <div class="sec-card-head">
+              <h3>📊 <span data-i18n="set_quota_title">Détail de mes quotas &amp; espaces réseau</span></h3>
+            </div>
+            <div class="settings-quota-details"></div>
+          </div>
+        </div>
+
         <!-- Pane: WebDAV & Network Drive -->
         <div class="set-pane" data-spane="webdav">
           <div class="sec-card">
@@ -1335,16 +1330,6 @@ $quota_presets = [0 => '∞', 5 => '5 GB', 10 => '10 GB', 25 => '25 GB', 50 => '
               <h3>🔒 <span data-i18n="set_wg_title">Mon VPN WireGuard (Accès distant sécurisé)</span></h3>
             </div>
             <div class="settings-wg-box"><small style="color:var(--win-muted)">...</small></div>
-          </div>
-        </div>
-
-        <!-- Pane: Quotas & Storage -->
-        <div class="set-pane" data-spane="quotas">
-          <div class="sec-card">
-            <div class="sec-card-head">
-              <h3>📊 <span data-i18n="set_quota_title">Détail de mes quotas &amp; espaces réseau</span></h3>
-            </div>
-            <div class="settings-quota-details"></div>
           </div>
         </div>
       </div>
