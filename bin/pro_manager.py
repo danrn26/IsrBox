@@ -548,6 +548,11 @@ def install_pro_pack(tgz_path: str, pro_dir: str = PRO_DIR, conn=None) -> dict:
         os.rename(new_dir, pro_dir)
         if os.path.exists(backup_dir):
             shutil.rmtree(backup_dir, ignore_errors=True)
+        # Restart running Pro background agent(s) so updated code loads into memory immediately
+        try:
+            subprocess.run(["systemctl", "try-restart", "isrbox-remote-agent.service"], capture_output=True, timeout=15)
+        except Exception:
+            pass
     finally:
         shutil.rmtree(stage_root, ignore_errors=True)
 
