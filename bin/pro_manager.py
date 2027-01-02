@@ -13,6 +13,7 @@ Design principles:
 """
 import base64
 import datetime
+import hashlib
 import importlib.util
 import json
 import os
@@ -30,6 +31,9 @@ PRO_DIR = os.path.join(APP_DIR, "pro")
 PRO_STATE_DIR = "/var/lib/isrbox-pro"
 LICENSE_FILE = os.path.join(PRO_STATE_DIR, "license.key")
 UPDATE_CFG_FILE = os.path.join(PRO_STATE_DIR, "update.json")
+AUTOUPDATE_STATUS_FILE = os.path.join(PRO_STATE_DIR, "autoupdate_status.json")
+AUTOUPDATE_SERVICE_FILE = "/etc/systemd/system/isrbox-auto-update.service"
+AUTOUPDATE_TIMER_FILE = "/etc/systemd/system/isrbox-auto-update.timer"
 CUSTOM_PUBKEY_FILE = os.path.join(PRO_STATE_DIR, "pro_public.pem")
 EMBEDDED_PUBKEY_FILE = os.path.join(APP_DIR, "bin", "pro_public.pem")
 LOCAL_PUBKEY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pro_public.pem")
@@ -39,6 +43,7 @@ FREE_MAX_USERS = 10
 UPGRADE_URL = "https://isrgo.com/#pricing"
 MAX_PACK_BYTES = 120 * 1024 * 1024  # 120 MB safety cap
 SAFE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,48}\Z")
+ALLOWED_AUTOUPDATE_INTERVALS = ("6h", "12h", "daily")
 
 
 def _b64u_decode(s: str) -> bytes:
@@ -292,35 +297,175 @@ def discover_pro_pack(pro_dir: str = PRO_DIR, license_payload: dict = None) -> d
 DEFAULT_PRO_UPDATE_URL = "https://isrgo.com/api/pro/latest.tar.gz"
 
 
+def _parse_ver_tuple(v) -> tuple:
+    nums = re.findall(r"\d+", str(v or "0"))
+    return tuple(int(x) for x in nums) if nums else (0,)
+
+
+def _to_bool(val, default: bool = False) -> bool:
+    if isinstance(val, bool):
+        return val
+    if val is None:
+        return default
+    s = str(val).strip().lower()
+    if s in ("1", "true", "yes", "on"):
+        return True
+    if s in ("0", "false", "no", "off"):
+        return False
+    return default
+
+
 def read_update_config() -> dict:
-    cfg = {"update_url": DEFAULT_PRO_UPDATE_URL, "channel": "stable"}
+    cfg = {
+        "update_url": DEFAULT_PRO_UPDATE_URL,
+        "channel": "stable",
+        "auto_update": True,
+        "auto_update_core": True,
+        "auto_update_interval": "6h",
+    }
     if os.path.isfile(UPDATE_CFG_FILE):
         try:
             d = json.loads(open(UPDATE_CFG_FILE, encoding="utf-8").read())
             if isinstance(d, dict):
                 u = str(d.get("update_url") or "").strip()[:300]
                 cfg["update_url"] = u or DEFAULT_PRO_UPDATE_URL
-                cfg["channel"] = str(d.get("channel") or "stable").strip()[:32]
+                ch = str(d.get("channel") or "stable").strip().lower()[:32]
+                cfg["channel"] = ch if ch in ("stable", "beta") else "stable"
+                cfg["auto_update"] = _to_bool(d.get("auto_update"), True)
+                cfg["auto_update_core"] = _to_bool(d.get("auto_update_core"), True)
+                iv = str(d.get("auto_update_interval") or "6h").strip().lower()
+                cfg["auto_update_interval"] = iv if iv in ALLOWED_AUTOUPDATE_INTERVALS else "6h"
         except Exception:
             pass
     return cfg
 
 
+def get_autoupdate_status() -> dict:
+    st = {
+        "checked_at": "",
+        "status": "never",
+        "pro_updated": False,
+        "pro_version": "",
+        "core_updated": False,
+        "core_version": "",
+        "message": "",
+        "error": "",
+    }
+    if os.path.isfile(AUTOUPDATE_STATUS_FILE):
+        try:
+            d = json.loads(open(AUTOUPDATE_STATUS_FILE, encoding="utf-8").read())
+            if isinstance(d, dict):
+                st.update(d)
+        except Exception:
+            pass
+    return st
+
+
+def write_autoupdate_status(data: dict) -> dict:
+    st = get_autoupdate_status()
+    st.update(data or {})
+    st["checked_at"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    try:
+        os.makedirs(PRO_STATE_DIR, exist_ok=True)
+        os.chmod(PRO_STATE_DIR, 0o750)
+        with open(AUTOUPDATE_STATUS_FILE, "w", encoding="utf-8") as f:
+            json.dump(st, f, ensure_ascii=False, indent=2)
+        os.chmod(AUTOUPDATE_STATUS_FILE, 0o640)
+    except OSError:
+        pass
+    return st
+
+
+def is_autoupdate_timer_active() -> bool:
+    try:
+        res = subprocess.run(
+            ["systemctl", "is-active", "isrbox-auto-update.timer"],
+            capture_output=True, text=True, timeout=5,
+        )
+        return res.returncode == 0 and res.stdout.strip() == "active"
+    except Exception:
+        return False
+
+
+def apply_pro_autoupdate_timer() -> dict:
+    """Enable/configure or disable isrbox-auto-update.timer based on valid Pro license & config."""
+    cfg = read_update_config()
+    lic = verify_license_key(read_stored_license())
+    should_enable = bool(lic.get("valid") and cfg.get("auto_update"))
+    iv = cfg.get("auto_update_interval") or "6h"
+    cal_map = {
+        "6h": "00/6:15:00",
+        "12h": "00/12:15:00",
+        "daily": "*-*-* 03:30:00",
+    }
+    on_cal = cal_map.get(iv, "00/6:15:00")
+
+    try:
+        if should_enable:
+            svc_txt = (
+                "[Unit]\n"
+                "Description=IsrBox Pro Automatic Updater\n"
+                "After=network-online.target mariadb.service\n"
+                "Wants=network-online.target\n\n"
+                "[Service]\n"
+                "Type=oneshot\n"
+                "Nice=15\n"
+                f"ExecStart={APP_DIR}/bin/samba-manager --cron-auto-update\n"
+            )
+            tmr_txt = (
+                "[Unit]\n"
+                "Description=Timer for IsrBox Pro Automatic Updates\n\n"
+                "[Timer]\n"
+                f"OnCalendar={on_cal}\n"
+                "RandomizedDelaySec=15m\n"
+                "Persistent=true\n\n"
+                "[Install]\n"
+                "WantedBy=timers.target\n"
+            )
+            with open(AUTOUPDATE_SERVICE_FILE, "w", encoding="utf-8") as f:
+                f.write(svc_txt)
+            with open(AUTOUPDATE_TIMER_FILE, "w", encoding="utf-8") as f:
+                f.write(tmr_txt)
+            subprocess.run(["systemctl", "daemon-reload"], capture_output=True, timeout=15)
+            subprocess.run(["systemctl", "enable", "--now", "isrbox-auto-update.timer"], capture_output=True, timeout=15)
+            subprocess.run(["systemctl", "restart", "isrbox-auto-update.timer"], capture_output=True, timeout=15)
+        else:
+            if os.path.exists(AUTOUPDATE_TIMER_FILE):
+                subprocess.run(["systemctl", "disable", "--now", "isrbox-auto-update.timer"], capture_output=True, timeout=15)
+    except Exception as e:
+        return {"ok": False, "enabled": should_enable, "error": str(e)}
+    return {"ok": True, "enabled": should_enable, "active": is_autoupdate_timer_active(), "interval": iv}
+
+
 def save_update_config(payload) -> dict:
     d = payload if isinstance(payload, dict) else json.loads(payload or "{}")
-    url = str(d.get("update_url") or "").strip()[:300]
+    cur = read_update_config()
+    url = str(d.get("update_url") if "update_url" in d else cur["update_url"]).strip()[:300]
     if url and not re.match(r"^https?://[^\s]+\Z", url):
         raise RuntimeError("URL de mise à jour Pro invalide (https:// requis).")
-    ch = str(d.get("channel") or "stable").strip().lower()
+    ch = str(d.get("channel") if "channel" in d else cur["channel"]).strip().lower()
     if ch not in ("stable", "beta"):
         ch = "stable"
+    auto_upd = _to_bool(d.get("auto_update"), cur["auto_update"]) if "auto_update" in d else cur["auto_update"]
+    auto_core = _to_bool(d.get("auto_update_core"), cur["auto_update_core"]) if "auto_update_core" in d else cur["auto_update_core"]
+    iv = str(d.get("auto_update_interval") if "auto_update_interval" in d else cur["auto_update_interval"]).strip().lower()
+    if iv not in ALLOWED_AUTOUPDATE_INTERVALS:
+        iv = "6h"
+
     os.makedirs(PRO_STATE_DIR, exist_ok=True)
     os.chmod(PRO_STATE_DIR, 0o750)
-    cfg = {"update_url": url, "channel": ch}
+    cfg = {
+        "update_url": url or DEFAULT_PRO_UPDATE_URL,
+        "channel": ch,
+        "auto_update": auto_upd,
+        "auto_update_core": auto_core,
+        "auto_update_interval": iv,
+    }
     with open(UPDATE_CFG_FILE, "w", encoding="utf-8") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
     os.chmod(UPDATE_CFG_FILE, 0o640)
-    return {"ok": True, "config": cfg}
+    timer_info = apply_pro_autoupdate_timer()
+    return {"ok": True, "config": cfg, "timer": timer_info}
 
 
 def get_user_limit_info(conn=None, current_users=None, lic=None) -> dict:
@@ -429,6 +574,8 @@ def get_pro_status(conn=None, pro_dir: str = PRO_DIR) -> dict:
         "mobile_js": pack["mobile_js"] if active else [],
         "mobile_css": pack["mobile_css"] if active else [],
         "update_config": read_update_config(),
+        "autoupdate_timer_active": is_autoupdate_timer_active(),
+        "autoupdate_status": get_autoupdate_status(),
     }
 
 
@@ -452,6 +599,7 @@ def save_license_key(raw_key: str, conn=None) -> dict:
     with open(LICENSE_FILE, "w", encoding="utf-8") as f:
         f.write(key + "\n")
     os.chmod(LICENSE_FILE, 0o600)
+    apply_pro_autoupdate_timer()
     return get_pro_status(conn=conn)
 
 
@@ -461,6 +609,7 @@ def clear_license_key(conn=None) -> dict:
             os.unlink(LICENSE_FILE)
         except OSError:
             pass
+    apply_pro_autoupdate_timer()
     return get_pro_status(conn=conn)
 
 
@@ -556,6 +705,7 @@ def install_pro_pack(tgz_path: str, pro_dir: str = PRO_DIR, conn=None) -> dict:
     finally:
         shutil.rmtree(stage_root, ignore_errors=True)
 
+    apply_pro_autoupdate_timer()
     return get_pro_status(conn=conn, pro_dir=pro_dir)
 
 
@@ -565,8 +715,117 @@ def uninstall_pro_pack(pro_dir: str = PRO_DIR, conn=None) -> dict:
     return get_pro_status(conn=conn, pro_dir=pro_dir)
 
 
+def _derive_pro_meta_url(download_url: str) -> str:
+    u = str(download_url or "").strip()
+    if u.endswith(".tar.gz"):
+        return u[:-7]
+    if u.endswith(".tgz"):
+        return u[:-4]
+    return u
+
+
+def check_pro_update(conn=None, pro_dir: str = PRO_DIR) -> dict:
+    """Query configured Pro update server metadata endpoint to see if a newer pack is available."""
+    cfg = read_update_config()
+    raw_key = read_stored_license()
+    lic = verify_license_key(raw_key)
+    pack = discover_pro_pack(pro_dir=pro_dir, license_payload=lic.get("payload") if lic["valid"] else None)
+    cur_v = str(pack.get("version") or "")
+    installed = bool(pack.get("installed"))
+
+    if not lic["valid"]:
+        return {
+            "ok": True,
+            "pro_licensed": False,
+            "installed": installed,
+            "current_version": cur_v,
+            "remote_version": "",
+            "update_available": False,
+            "channel": cfg.get("channel") or "stable",
+            "notes": "",
+            "sha256": "",
+            "error": "",
+        }
+
+    meta_url = _derive_pro_meta_url(cfg.get("update_url") or DEFAULT_PRO_UPDATE_URL)
+    if not meta_url:
+        return {
+            "ok": True,
+            "pro_licensed": True,
+            "installed": installed,
+            "current_version": cur_v,
+            "remote_version": "",
+            "update_available": False,
+            "channel": cfg.get("channel") or "stable",
+            "notes": "",
+            "sha256": "",
+            "error": "URL de mise à jour Pro non configurée.",
+        }
+
+    req = urllib.request.Request(
+        meta_url,
+        headers={
+            "User-Agent": "IsrBox-Pro-Updater/1.1",
+            "X-IsrBox-License": raw_key,
+            "X-IsrBox-Channel": cfg.get("channel") or "stable",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = json.loads(resp.read(65536).decode("utf-8", errors="replace"))
+        if not isinstance(data, dict):
+            raise RuntimeError("Réponse métadonnées Pro invalide.")
+        rem_v = str(data.get("version") or "").strip()
+        avail = bool(data.get("available", bool(rem_v)))
+        upd = False
+        if avail and rem_v:
+            if not installed or not cur_v:
+                upd = True
+            else:
+                upd = _parse_ver_tuple(rem_v) > _parse_ver_tuple(cur_v)
+        return {
+            "ok": True,
+            "pro_licensed": True,
+            "installed": installed,
+            "current_version": cur_v,
+            "remote_version": rem_v,
+            "update_available": upd,
+            "channel": str(data.get("channel") or cfg.get("channel") or "stable"),
+            "notes": str(data.get("notes") or ""),
+            "sha256": str(data.get("sha256") or ""),
+            "error": "",
+        }
+    except urllib.error.HTTPError as e:
+        err_msg = f"HTTP {e.code} : {e.reason}"
+        return {
+            "ok": True,
+            "pro_licensed": True,
+            "installed": installed,
+            "current_version": cur_v,
+            "remote_version": "",
+            "update_available": False,
+            "channel": cfg.get("channel") or "stable",
+            "notes": "",
+            "sha256": "",
+            "error": err_msg,
+        }
+    except Exception as e:
+        return {
+            "ok": True,
+            "pro_licensed": True,
+            "installed": installed,
+            "current_version": cur_v,
+            "remote_version": "",
+            "update_available": False,
+            "channel": cfg.get("channel") or "stable",
+            "notes": "",
+            "sha256": "",
+            "error": str(e),
+        }
+
+
 def update_pro_online(conn=None, pro_dir: str = PRO_DIR) -> dict:
-    """Download and install latest Pro pack from configured release server using stored license."""
+    """Download, verify SHA-256, and install latest Pro pack from configured release server."""
     cfg = read_update_config()
     url = cfg.get("update_url") or ""
     if not url:
@@ -579,7 +838,7 @@ def update_pro_online(conn=None, pro_dir: str = PRO_DIR) -> dict:
     req = urllib.request.Request(
         url,
         headers={
-            "User-Agent": "IsrBox-Pro-Updater/1.0",
+            "User-Agent": "IsrBox-Pro-Updater/1.1",
             "X-IsrBox-License": raw_key,
             "X-IsrBox-Channel": cfg.get("channel") or "stable",
         },
@@ -587,7 +846,10 @@ def update_pro_online(conn=None, pro_dir: str = PRO_DIR) -> dict:
     tmp_f = tempfile.NamedTemporaryFile(prefix="isrpro_dl_", suffix=".tar.gz", delete=False)
     tmp_path = tmp_f.name
     try:
+        hasher = hashlib.sha256()
+        expected_sha = ""
         with urllib.request.urlopen(req, timeout=60) as resp:
+            expected_sha = str(resp.headers.get("X-IsrBox-Pro-SHA256") or "").strip().lower()
             total = 0
             while True:
                 chunk = resp.read(65536)
@@ -596,8 +858,13 @@ def update_pro_online(conn=None, pro_dir: str = PRO_DIR) -> dict:
                 total += len(chunk)
                 if total > MAX_PACK_BYTES:
                     raise RuntimeError("Téléchargement Pro trop volumineux (> 120 Mo).")
+                hasher.update(chunk)
                 tmp_f.write(chunk)
         tmp_f.close()
+        if expected_sha and re.match(r"^[0-9a-f]{64}\Z", expected_sha):
+            got_sha = hasher.hexdigest().lower()
+            if got_sha != expected_sha:
+                raise RuntimeError(f"Intégrité SHA-256 invalide pour le pack Pro (attendu {expected_sha[:12]}…, reçu {got_sha[:12]}…).")
         return install_pro_pack(tmp_path, pro_dir=pro_dir, conn=conn)
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"Serveur Pro a répondu HTTP {e.code} : {e.reason}")

@@ -32,6 +32,14 @@ def find_git_repo(conn):
             return p
     return ""
 
+def _get_pro_mod():
+    bdir = os.path.dirname(os.path.abspath(__file__))
+    if bdir not in sys.path:
+        sys.path.insert(0, bdir)
+    import pro_manager as pm
+    return pm
+
+
 def api_check_update(conn):
     cur_v = get_local_version()
     repo = find_git_repo(conn)
@@ -54,127 +62,274 @@ def api_check_update(conn):
         except Exception as e:
             if not err:
                 err = str(e)
-    upd = bool(rem_v and parse_ver_tuple(rem_v) > parse_ver_tuple(cur_v))
+    core_upd = bool(rem_v and parse_ver_tuple(rem_v) > parse_ver_tuple(cur_v))
+
+    pro_info = {
+        "pro_licensed": False,
+        "installed": False,
+        "current_version": "",
+        "remote_version": "",
+        "update_available": False,
+        "notes": "",
+        "error": "",
+    }
+    try:
+        pm = _get_pro_mod()
+        pro_info = pm.check_pro_update(conn=conn)
+    except Exception as e:
+        pro_info["error"] = str(e)
+
+    pro_upd = bool(pro_info.get("pro_licensed") and pro_info.get("update_available"))
     return {
         "current_version": cur_v,
         "remote_version": rem_v,
-        "update_available": upd,
+        "core_update_available": core_upd,
+        "update_available": bool(core_upd or pro_upd),
         "repo_dir": repo,
-        "error": err if not rem_v else ""
+        "error": err if not rem_v else "",
+        "pro_licensed": bool(pro_info.get("pro_licensed")),
+        "pro_installed": bool(pro_info.get("installed")),
+        "pro_current_version": str(pro_info.get("current_version") or ""),
+        "pro_remote_version": str(pro_info.get("remote_version") or ""),
+        "pro_update_available": pro_upd,
+        "pro_notes": str(pro_info.get("notes") or ""),
+        "pro_error": str(pro_info.get("error") or ""),
     }
 
-def api_do_update(conn):
-    repo = find_git_repo(conn)
-    if not repo:
-        # Auto-bootstrap local Git mirror so 1-click updates always succeed even on installs without .git
-        repo = "/root/samba-manager"
-        if os.path.exists(repo) and not os.path.isdir(os.path.join(repo, ".git")):
-            shutil.rmtree(repo, ignore_errors=True)
-        c_res = run(["git", "clone", "--depth", "1", "https://github.com/danrn26/IsrBox.git", repo])
-        if c_res.returncode != 0:
-            raise RuntimeError(f"Impossible d'initialiser le dépôt Git ({repo}) : {(c_res.stderr or c_res.stdout).strip()}")
 
-    # Preserve mariadb.cnf and configured DEFAULT_UI_LANG before syncing with origin/main
-    saved_cfg = None
-    if os.path.isfile(CFG_FILE):
-        with open(CFG_FILE, "rb") as f:
-            saved_cfg = f.read()
-    saved_lang = None
-    idx_php = os.path.join(APP_DIR, "web", "index.php")
-    if os.path.isfile(idx_php):
-        try:
-            m_lang = re.search(r"const DEFAULT_UI_LANG\s*=\s*'([^']+)'", open(idx_php, encoding="utf-8", errors="ignore").read())
-            if m_lang:
-                saved_lang = m_lang.group(1)
-        except Exception:
-            pass
+def api_do_update(conn, include_pro: bool = True, force_core: bool = False):
+    chk = api_check_update(conn)
+    core_needed = bool(force_core or chk.get("core_update_available") or not chk.get("pro_update_available"))
+    pro_needed = bool(include_pro and chk.get("pro_licensed") and (chk.get("pro_update_available") or not chk.get("pro_installed")))
 
-    f_res = run(["git", "-c", "safe.directory=*", "-C", repo, "fetch", "origin", "main"])
-    if f_res.returncode != 0:
-        raise RuntimeError(f"Erreur git fetch : {(f_res.stderr or f_res.stdout).strip()}")
-    r_res = run(["git", "-c", "safe.directory=*", "-C", repo, "reset", "--hard", "origin/main"])
-    if r_res.returncode != 0:
-        raise RuntimeError(f"Erreur git reset : {(r_res.stderr or r_res.stdout).strip()}")
-
-    same_dir = os.path.realpath(repo) == os.path.realpath(APP_DIR)
-    if not same_dir:
-        src_ver = os.path.join(repo, "VERSION")
-        if os.path.isfile(src_ver):
-            shutil.copy2(src_ver, VERSION_FILE)
-        src_bin = os.path.join(repo, "bin")
-        if os.path.isdir(src_bin):
-            for fn in os.listdir(src_bin):
-                s = os.path.join(src_bin, fn)
-                if os.path.isfile(s):
-                    shutil.copy2(s, os.path.join(BIN_DIR, fn))
-        src_web = os.path.join(repo, "web")
-        if os.path.isdir(src_web):
-            shutil.copytree(src_web, f"{APP_DIR}/web", dirs_exist_ok=True)
-            old_np = os.path.join(APP_DIR, "web", "notepad-pro.js")
-            if not os.path.exists(os.path.join(src_web, "notepad-pro.js")) and os.path.exists(old_np):
-                try:
-                    os.unlink(old_np)
-                except OSError:
-                    pass
-        src_clients = os.path.join(repo, "clients")
-        if os.path.isdir(src_clients):
-            shutil.copytree(src_clients, f"{APP_DIR}/clients", dirs_exist_ok=True)
-            run(["chmod", "-R", "u=rwX,go=rX", f"{APP_DIR}/clients"])
-
-    if saved_cfg is not None:
-        os.makedirs(os.path.dirname(CFG_FILE), exist_ok=True)
-        fd = os.open(CFG_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "wb") as f:
-            f.write(saved_cfg)
-        try:
-            os.chown(CFG_FILE, 0, 0)
-            os.chmod(CFG_FILE, 0o600)
-        except OSError:
-            pass
-
-    if saved_lang in ("fr", "en", "es") and os.path.isfile(idx_php):
-        try:
-            txt = open(idx_php, encoding="utf-8").read()
-            new_txt = re.sub(r"const DEFAULT_UI_LANG\s*=\s*'[^']*';", f"const DEFAULT_UI_LANG = '{saved_lang}';", txt, count=1)
-            if new_txt != txt:
-                with open(idx_php, "w", encoding="utf-8") as f:
-                    f.write(new_txt)
-        except Exception:
-            pass
-
-    run(["chown", "-R", "www-data:www-data", f"{APP_DIR}/web"])
-    if os.path.isdir(UPLOAD_TMP_DIR):
-        run(["chown", "root:www-data", UPLOAD_TMP_DIR])
-        os.chmod(UPLOAD_TMP_DIR, 0o770)
-    for pyf in (
-        "samba-manager-db.py", "samba-manager-socketd.py", "firefox_manager.py",
-        "pdf_manager.py", "security_manager.py", "mail_helper.py", "epub_helper.py",
-        "webdav_manager.py", "webdav_server.py", "office_manager.py", "office_wopi_server.py",
-        "quickconnect_manager.py", "archive_manager.py", "photos_manager.py", "network_manager.py",
-        "app_store_manager.py", "ai_manager.py", "contacts_manager.py", "calendar_manager.py",
-        "mail_cache.py", "perf_manager.py", "backup_manager.py", "chat_manager.py", "notes_manager.py", "pro_manager.py",
-    ):
-        fp = os.path.join(BIN_DIR, pyf)
-        if os.path.isfile(fp):
-            os.chmod(fp, 0o750)
-    for shf in ("smb-dfree.sh", "samba-manager", "publish-release.sh", "firefox_portal.py"):
-        fp = os.path.join(BIN_DIR, shf)
-        if os.path.isfile(fp):
-            os.chmod(fp, 0o755)
-    for svc in ("isrbox-webdav.service", "isrbox-wopi.service"):
-        try:
-            if run(["systemctl", "is-active", svc]).stdout.strip() == "active":
-                run(["systemctl", "restart", svc])
-        except Exception:
-            pass
-
+    core_updated = False
     new_v = get_local_version()
-    log_audit(conn, "UPDATE", f"v{new_v}", f"Updated from {repo}")
-    subprocess.Popen(
-        ["/bin/bash", "-c", "sleep 1.5 && systemctl restart samba-manager-api.service"],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True
-    )
-    return {"new_version": new_v}
+
+    if core_needed:
+        repo = find_git_repo(conn)
+        if not repo:
+            # Auto-bootstrap local Git mirror so 1-click updates always succeed even on installs without .git
+            repo = "/root/samba-manager"
+            if os.path.exists(repo) and not os.path.isdir(os.path.join(repo, ".git")):
+                shutil.rmtree(repo, ignore_errors=True)
+            c_res = run(["git", "clone", "--depth", "1", "https://github.com/danrn26/IsrBox.git", repo])
+            if c_res.returncode != 0:
+                raise RuntimeError(f"Impossible d'initialiser le dépôt Git ({repo}) : {(c_res.stderr or c_res.stdout).strip()}")
+
+        # Preserve mariadb.cnf and configured DEFAULT_UI_LANG before syncing with origin/main
+        saved_cfg = None
+        if os.path.isfile(CFG_FILE):
+            with open(CFG_FILE, "rb") as f:
+                saved_cfg = f.read()
+        saved_lang = None
+        idx_php = os.path.join(APP_DIR, "web", "index.php")
+        if os.path.isfile(idx_php):
+            try:
+                m_lang = re.search(r"const DEFAULT_UI_LANG\s*=\s*'([^']+)'", open(idx_php, encoding="utf-8", errors="ignore").read())
+                if m_lang:
+                    saved_lang = m_lang.group(1)
+            except Exception:
+                pass
+
+        f_res = run(["git", "-c", "safe.directory=*", "-C", repo, "fetch", "origin", "main"])
+        if f_res.returncode != 0:
+            raise RuntimeError(f"Erreur git fetch : {(f_res.stderr or f_res.stdout).strip()}")
+        r_res = run(["git", "-c", "safe.directory=*", "-C", repo, "reset", "--hard", "origin/main"])
+        if r_res.returncode != 0:
+            raise RuntimeError(f"Erreur git reset : {(r_res.stderr or r_res.stdout).strip()}")
+
+        same_dir = os.path.realpath(repo) == os.path.realpath(APP_DIR)
+        if not same_dir:
+            src_ver = os.path.join(repo, "VERSION")
+            if os.path.isfile(src_ver):
+                shutil.copy2(src_ver, VERSION_FILE)
+            src_bin = os.path.join(repo, "bin")
+            if os.path.isdir(src_bin):
+                for fn in os.listdir(src_bin):
+                    s = os.path.join(src_bin, fn)
+                    if os.path.isfile(s):
+                        shutil.copy2(s, os.path.join(BIN_DIR, fn))
+            src_web = os.path.join(repo, "web")
+            if os.path.isdir(src_web):
+                shutil.copytree(src_web, f"{APP_DIR}/web", dirs_exist_ok=True)
+                old_np = os.path.join(APP_DIR, "web", "notepad-pro.js")
+                if not os.path.exists(os.path.join(src_web, "notepad-pro.js")) and os.path.exists(old_np):
+                    try:
+                        os.unlink(old_np)
+                    except OSError:
+                        pass
+            src_clients = os.path.join(repo, "clients")
+            if os.path.isdir(src_clients):
+                shutil.copytree(src_clients, f"{APP_DIR}/clients", dirs_exist_ok=True)
+                run(["chmod", "-R", "u=rwX,go=rX", f"{APP_DIR}/clients"])
+
+        if saved_cfg is not None:
+            os.makedirs(os.path.dirname(CFG_FILE), exist_ok=True)
+            fd = os.open(CFG_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "wb") as f:
+                f.write(saved_cfg)
+            try:
+                os.chown(CFG_FILE, 0, 0)
+                os.chmod(CFG_FILE, 0o600)
+            except OSError:
+                pass
+
+        if saved_lang in ("fr", "en", "es") and os.path.isfile(idx_php):
+            try:
+                txt = open(idx_php, encoding="utf-8").read()
+                new_txt = re.sub(r"const DEFAULT_UI_LANG\s*=\s*'[^']*';", f"const DEFAULT_UI_LANG = '{saved_lang}';", txt, count=1)
+                if new_txt != txt:
+                    with open(idx_php, "w", encoding="utf-8") as f:
+                        f.write(new_txt)
+            except Exception:
+                pass
+
+        run(["chown", "-R", "www-data:www-data", f"{APP_DIR}/web"])
+        if os.path.isdir(UPLOAD_TMP_DIR):
+            run(["chown", "root:www-data", UPLOAD_TMP_DIR])
+            os.chmod(UPLOAD_TMP_DIR, 0o770)
+        for pyf in (
+            "samba-manager-db.py", "samba-manager-socketd.py", "firefox_manager.py",
+            "pdf_manager.py", "security_manager.py", "mail_helper.py", "epub_helper.py",
+            "webdav_manager.py", "webdav_server.py", "office_manager.py", "office_wopi_server.py",
+            "quickconnect_manager.py", "archive_manager.py", "photos_manager.py", "network_manager.py",
+            "app_store_manager.py", "ai_manager.py", "contacts_manager.py", "calendar_manager.py",
+            "mail_cache.py", "perf_manager.py", "backup_manager.py", "chat_manager.py", "notes_manager.py", "pro_manager.py",
+        ):
+            fp = os.path.join(BIN_DIR, pyf)
+            if os.path.isfile(fp):
+                os.chmod(fp, 0o750)
+        for shf in ("smb-dfree.sh", "samba-manager", "publish-release.sh", "firefox_portal.py"):
+            fp = os.path.join(BIN_DIR, shf)
+            if os.path.isfile(fp):
+                os.chmod(fp, 0o755)
+        for svc in ("isrbox-webdav.service", "isrbox-wopi.service"):
+            try:
+                if run(["systemctl", "is-active", svc]).stdout.strip() == "active":
+                    run(["systemctl", "restart", svc])
+            except Exception:
+                pass
+
+        new_v = get_local_version()
+        core_updated = True
+        log_audit(conn, "UPDATE", f"v{new_v}", f"Updated from {repo}")
+
+    pro_updated = False
+    pro_version = chk.get("pro_current_version") or ""
+    pro_error = ""
+    if pro_needed:
+        try:
+            pm = _get_pro_mod()
+            pres = pm.update_pro_online(conn=conn)
+            pro_updated = True
+            pro_version = str(pres.get("pro_version") or pro_version)
+            log_audit(conn, "PRO_UPDATE_ONLINE", f"v{pro_version}", "Unified 1-click Pro update")
+        except Exception as e:
+            pro_error = str(e)
+            if not core_updated:
+                raise RuntimeError(f"Échec mise à jour Pack Pro : {pro_error}")
+
+    try:
+        _get_pro_mod().apply_pro_autoupdate_timer()
+    except Exception:
+        pass
+
+    if core_updated:
+        subprocess.Popen(
+            ["/bin/bash", "-c", "sleep 1.5 && systemctl restart samba-manager-api.service"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True
+        )
+    return {
+        "new_version": new_v,
+        "core_updated": core_updated,
+        "pro_updated": pro_updated,
+        "pro_version": pro_version,
+        "pro_error": pro_error,
+    }
+
+
+def run_cron_auto_update(conn, manual: bool = False) -> dict:
+    """Automatic background updater for IsrBox Pro (updates Pro pack and optionally IsrBox Core)."""
+    pm = _get_pro_mod()
+    cfg = pm.read_update_config()
+    lic = pm.verify_license_key(pm.read_stored_license())
+    if not lic.get("valid"):
+        pm.apply_pro_autoupdate_timer()
+        return pm.write_autoupdate_status({
+            "status": "skipped",
+            "pro_updated": False,
+            "core_updated": False,
+            "message": "Aucune licence Pro active.",
+            "error": "",
+        })
+    if not manual and not cfg.get("auto_update"):
+        pm.apply_pro_autoupdate_timer()
+        return pm.write_autoupdate_status({
+            "status": "disabled",
+            "pro_updated": False,
+            "core_updated": False,
+            "message": "Mises à jour automatiques désactivées.",
+            "error": "",
+        })
+
+    pro_updated = False
+    pro_ver = ""
+    core_updated = False
+    core_ver = get_local_version()
+    errs = []
+
+    # 1. Check & apply Pro pack update
+    try:
+        pchk = pm.check_pro_update(conn=conn)
+        pro_ver = str(pchk.get("current_version") or "")
+        if pchk.get("error"):
+            errs.append(f"Pro check: {pchk['error']}")
+        elif pchk.get("update_available"):
+            pres = pm.update_pro_online(conn=conn)
+            pro_updated = True
+            pro_ver = str(pres.get("pro_version") or pchk.get("remote_version") or pro_ver)
+            log_audit(conn, "PRO_AUTO_UPDATE", f"v{pro_ver}", "Automatic Pro pack update")
+    except Exception as e:
+        errs.append(f"Pro update: {e}")
+
+    # 2. Optionally check & apply IsrBox Core update
+    if cfg.get("auto_update_core", True):
+        try:
+            cchk = api_check_update(conn)
+            if cchk.get("core_update_available"):
+                cres = api_do_update(conn, include_pro=False, force_core=True)
+                core_updated = bool(cres.get("core_updated"))
+                core_ver = str(cres.get("new_version") or core_ver)
+                log_audit(conn, "CORE_AUTO_UPDATE", f"v{core_ver}", "Automatic IsrBox Core update")
+        except Exception as e:
+            errs.append(f"Core update: {e}")
+
+    parts = []
+    if core_updated:
+        parts.append(f"IsrBox v{core_ver}")
+    if pro_updated:
+        parts.append(f"Pack Pro v{pro_ver}")
+    if parts:
+        msg = "Mis à jour : " + " + ".join(parts)
+        status = "updated"
+    elif errs:
+        msg = "Erreur lors de la vérification"
+        status = "error"
+    else:
+        msg = f"Déjà à jour (Core v{core_ver}" + (f" · Pro v{pro_ver})" if pro_ver else ")")
+        status = "up_to_date"
+
+    res = pm.write_autoupdate_status({
+        "status": status,
+        "pro_updated": pro_updated,
+        "pro_version": pro_ver,
+        "core_updated": core_updated,
+        "core_version": core_ver,
+        "message": msg,
+        "error": " | ".join(errs),
+    })
+    res["ok"] = True
+    return res
 BIN_DIR = f"{APP_DIR}/bin"
 CFG_FILE = f"{APP_DIR}/config/mariadb.cnf"
 UPLOAD_TMP_DIR = f"{APP_DIR}/tmp"
@@ -1457,6 +1612,10 @@ def apply_systemd_timers(conn):
     run(["systemctl", "daemon-reload"])
     run(["systemctl", "enable", "--now", "samba-auto-backup.timer"])
     run(["systemctl", "restart", "samba-auto-backup.timer"])
+    try:
+        _get_pro_mod().apply_pro_autoupdate_timer()
+    except Exception:
+        pass
 
 def refresh_latest_symlink(backup_dir):
     if not os.path.isdir(backup_dir):
@@ -4537,6 +4696,8 @@ def dispatch_command(argv, conn):
     elif cmd == "--cron-backup":
         run_full_backup(conn, "auto")
         return "OK"
+    elif cmd == "--cron-auto-update":
+        return json.dumps(run_cron_auto_update(conn, manual=False))
     elif cmd == "--cron-ai-tasks":
         aim = _get_ai_mod()
         st_ai = aim.get_ai_admin_status(conn)
@@ -5751,6 +5912,10 @@ def dispatch_command(argv, conn):
             res = pm.update_pro_online(conn=conn)
             log_audit(conn, "PRO_UPDATE_ONLINE", f"v{res.get('pro_version', '')}", "Online Pro update")
             return json.dumps(res)
+        elif cmd == "--api-pro-check-update":
+            return json.dumps(pm.check_pro_update(conn=conn))
+        elif cmd == "--api-pro-autoupdate-run":
+            return json.dumps(run_cron_auto_update(conn, manual=True))
         elif cmd == "--api-pro-exec":
             subcmd = argv[2] if len(argv) > 2 else ""
             out = pm.exec_pro_handler(conn, subcmd, argv[3:])

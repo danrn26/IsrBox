@@ -74,7 +74,7 @@ NOTES_MUTATING_CMDS = {
 PRO_MUTATING_CMDS = {
     "--api-pro-license-save", "--api-pro-license-clear",
     "--api-pro-pack-install", "--api-pro-pack-remove",
-    "--api-pro-update-cfg", "--api-pro-update-online", "--api-pro-exec",
+    "--api-pro-update-cfg", "--api-pro-update-online", "--api-pro-autoupdate-run", "--api-pro-exec",
 }
 
 # Read-only high-frequency commands eligible for short-TTL RAM caching:

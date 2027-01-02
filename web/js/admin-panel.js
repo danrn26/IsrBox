@@ -1820,15 +1820,33 @@ async function checkAppUpdate(meta, silent = false) {
       return;
     }
     if (verBadge && j.current_version) verBadge.textContent = 'v' + j.current_version;
-    if (j.update_available && bar && msgEl) {
-      msgEl.innerHTML = `🚀 <strong>${escHtml(t('upd_new_avail'))} : v${escHtml(j.remote_version)}</strong> (${escHtml(t('upd_current'))} : v${escHtml(j.current_version)})`;
+    const coreUpd = !!(j.core_update_available !== undefined ? j.core_update_available : (j.update_available && !j.pro_update_available));
+    const proUpd = !!j.pro_update_available;
+    if ((coreUpd || proUpd) && bar && msgEl) {
+      const parts = [];
+      if (coreUpd && j.remote_version) {
+        parts.push(`IsrBox <strong>v${escHtml(j.remote_version)}</strong> (${escHtml(t('upd_current'))} : v${escHtml(j.current_version)})`);
+      }
+      if (proUpd && j.pro_remote_version) {
+        const curP = j.pro_current_version ? `v${escHtml(j.pro_current_version)}` : 'non installé';
+        parts.push(`👑 Pack Pro <strong>v${escHtml(j.pro_remote_version)}</strong> (${escHtml(t('upd_current'))} : ${curP})`);
+      }
+      msgEl.innerHTML = `🚀 <strong>${escHtml(t('upd_new_avail'))} :</strong> ${parts.join(' &nbsp;+&nbsp; ')}`;
       bar.style.display = 'flex';
-      if (!silent) showToast(`${t('upd_new_avail')} : v${j.remote_version}`, 'ok');
+      if (!silent) {
+        const shortParts = [];
+        if (coreUpd && j.remote_version) shortParts.push(`IsrBox v${j.remote_version}`);
+        if (proUpd && j.pro_remote_version) shortParts.push(`Pro v${j.pro_remote_version}`);
+        showToast(`${t('upd_new_avail')} : ${shortParts.join(' + ')}`, 'ok');
+      }
     } else {
       if (bar) bar.style.display = 'none';
       if (!silent) {
         if (j.error) showToast(j.error, 'err');
-        else showToast(`${t('upd_uptodate')} (v${j.current_version})`, 'ok');
+        else {
+          const proTxt = (j.pro_licensed && j.pro_current_version) ? ` · Pro v${j.pro_current_version}` : '';
+          showToast(`${t('upd_uptodate')} (v${j.current_version}${proTxt})`, 'ok');
+        }
       }
     }
   } catch (e) {
@@ -6585,17 +6603,59 @@ async function renderAdminProTab(box, meta) {
       </div>
 
       <div class="adm-card" style="padding:16px;">
-        <h3 style="margin:0 0 4px;">☁️ ${escHtml(fwTri('Pro Update Server (isrgo.com)', 'Serveur de mises à jour Pro (isrgo.com)', 'Servidor de actualizaciones Pro (isrgo.com)'))}</h3>
-        <div style="font-size:.8rem;color:var(--win-muted);margin-bottom:10px;">${escHtml(fwTri('Pull official IsrBox Pro modules & updates in 1 click using your active Pro license key.', 'Téléchargez et mettez à jour vos modules IsrBox Pro en 1 clic depuis isrgo.com avec votre clé de licence.', 'Descarga y actualiza los módulos IsrBox Pro en 1 clic desde isrgo.com.'))}</div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:6px;">
+          <div>
+            <h3 style="margin:0 0 4px;">☁️ ${escHtml(fwTri('Automatic & Online Updates (isrgo.com)', 'Mises à jour automatiques & en ligne (isrgo.com)', 'Actualizaciones automáticas y en línea'))}</h3>
+            <div style="font-size:.8rem;color:var(--win-muted);">${escHtml(fwTri('Pro updates are checked automatically in the Admin bar and can also install silently in the background.', 'Les mises à jour Pro sont détectées automatiquement comme IsrBox et peuvent s’installer en arrière-plan.', 'Actualizaciones automáticas de Pro e IsrBox Core.'))}</div>
+          </div>
+          ${st.license_valid ? (
+            st.autoupdate_timer_active
+              ? `<span class="tag" style="background:rgba(34,197,94,.16);color:#4ade80;border:1px solid rgba(34,197,94,.38);font-weight:700;">🟢 ${escHtml(fwTri('Auto-update timer active', 'Mise à jour auto active', 'Auto-actualización activa'))}</span>`
+              : `<span class="tag" style="background:rgba(148,163,184,.16);color:var(--win-muted);border:1px solid var(--win-border);">${escHtml(fwTri('Auto-update paused', 'Mise à jour auto en pause', 'En pausa'))}</span>`
+          ) : ''}
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px;">
           <input type="url" id="adm-pro-upd-url" value="${escHtml(ucfg.update_url || 'https://isrgo.com/api/pro/latest.tar.gz')}" placeholder="https://isrgo.com/api/pro/latest.tar.gz" style="flex:1;min-width:240px;padding:7px 10px;border-radius:8px;border:1px solid var(--win-border);background:var(--win-bg);color:var(--win-text);font-size:.83rem;">
           <select id="adm-pro-upd-ch" style="padding:7px 10px;border-radius:8px;border:1px solid var(--win-border);background:var(--win-bg);color:var(--win-text);font-size:.83rem;">
             <option value="stable" ${ucfg.channel === 'stable' ? 'selected' : ''}>Stable</option>
             <option value="beta" ${ucfg.channel === 'beta' ? 'selected' : ''}>Beta</option>
           </select>
-          <button type="button" class="cmd-btn" id="adm-pro-upd-save">💾 ${escHtml(fwTri('Save', 'Enregistrer', 'Guardar'))}</button>
-          ${ucfg.update_url ? `<button type="button" class="cmd-btn primary" id="adm-pro-upd-run">🔄 ${escHtml(fwTri('Update Pro now', 'Mettre à jour Pro', 'Actualizar Pro'))}</button>` : ''}
         </div>
+
+        <div style="margin-top:12px;padding:12px;border-radius:10px;border:1px solid var(--win-border);background:var(--win-layer);display:flex;flex-direction:column;gap:8px;">
+          <label style="display:flex;align-items:center;gap:8px;font-size:.84rem;font-weight:600;cursor:pointer;">
+            <input type="checkbox" id="adm-pro-auto-en" ${ucfg.auto_update !== false ? 'checked' : ''} ${!st.license_valid ? 'disabled' : ''}>
+            <span>🔄 ${escHtml(fwTri('Enable automatic background updates (Pro pack)', 'Activer les mises à jour automatiques en arrière-plan (Pack Pro)', 'Activar actualizaciones automáticas (Pack Pro)'))}</span>
+          </label>
+          <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;padding-left:22px;">
+            <label style="display:flex;align-items:center;gap:7px;font-size:.82rem;color:var(--win-muted);cursor:pointer;">
+              <input type="checkbox" id="adm-pro-auto-core" ${ucfg.auto_update_core !== false ? 'checked' : ''} ${!st.license_valid ? 'disabled' : ''}>
+              <span>${escHtml(fwTri('Also auto-update IsrBox Core', 'Inclure aussi les mises à jour IsrBox Core', 'Incluir IsrBox Core'))}</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:.82rem;color:var(--win-muted);">
+              <span>${escHtml(fwTri('Check every:', 'Fréquence :', 'Frecuencia:'))}</span>
+              <select id="adm-pro-auto-iv" ${!st.license_valid ? 'disabled' : ''} style="padding:4px 8px;border-radius:7px;border:1px solid var(--win-border);background:var(--win-bg);color:var(--win-text);font-size:.8rem;">
+                <option value="6h" ${(ucfg.auto_update_interval || '6h') === '6h' ? 'selected' : ''}>${escHtml(fwTri('Every 6 hours', 'Toutes les 6 heures', 'Cada 6 horas'))}</option>
+                <option value="12h" ${ucfg.auto_update_interval === '12h' ? 'selected' : ''}>${escHtml(fwTri('Every 12 hours', 'Toutes les 12 heures', 'Cada 12 horas'))}</option>
+                <option value="daily" ${ucfg.auto_update_interval === 'daily' ? 'selected' : ''}>${escHtml(fwTri('Daily (03:30)', 'Quotidienne (03h30)', 'Diaria (03:30)'))}</option>
+              </select>
+            </label>
+          </div>
+          ${st.autoupdate_status && st.autoupdate_status.checked_at ? `
+            <div style="font-size:.77rem;color:var(--win-muted);padding-left:22px;">
+              🕒 ${escHtml(fwTri('Last check:', 'Dernière vérification :', 'Última comprobación:'))} <strong>${escHtml(st.autoupdate_status.checked_at)}</strong> — ${escHtml(st.autoupdate_status.message || st.autoupdate_status.status || '')}
+              ${st.autoupdate_status.error ? `<span style="color:#f87171;"> (${escHtml(st.autoupdate_status.error)})</span>` : ''}
+            </div>
+          ` : ''}
+        </div>
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px;">
+          <button type="button" class="cmd-btn" id="adm-pro-upd-save">💾 ${escHtml(fwTri('Save settings', 'Enregistrer', 'Guardar'))}</button>
+          ${st.license_valid ? `<button type="button" class="cmd-btn" id="adm-pro-upd-chk">🔍 ${escHtml(fwTri('Check for Pro update', 'Vérifier MAJ Pro', 'Comprobar'))}</button>` : ''}
+          ${ucfg.update_url && st.license_valid ? `<button type="button" class="cmd-btn primary" id="adm-pro-upd-run">🔄 ${escHtml(fwTri('Update Pro now', 'Mettre à jour Pro maintenant', 'Actualizar Pro'))}</button>` : ''}
+          ${st.license_valid ? `<button type="button" class="cmd-btn" id="adm-pro-auto-now">⚡ ${escHtml(fwTri('Run auto-update now', 'Lancer MAJ auto (Core + Pro)', 'Ejecutar ahora'))}</button>` : ''}
+        </div>
+        <div id="adm-pro-upd-check-msg" style="display:none;margin-top:10px;padding:9px 12px;border-radius:8px;font-size:.82rem;"></div>
       </div>
     </div>
   `;
@@ -6650,12 +6710,49 @@ async function renderAdminProTab(box, meta) {
   box.querySelector('#adm-pro-upd-save')?.addEventListener('click', async () => {
     const url = (box.querySelector('#adm-pro-upd-url')?.value || '').trim();
     const ch = box.querySelector('#adm-pro-upd-ch')?.value || 'stable';
-    const r = await admProApi('update_cfg', { update_url: url, channel: ch });
+    const autoEn = box.querySelector('#adm-pro-auto-en')?.checked ? '1' : '0';
+    const autoCore = box.querySelector('#adm-pro-auto-core')?.checked ? '1' : '0';
+    const autoIv = box.querySelector('#adm-pro-auto-iv')?.value || '6h';
+    const r = await admProApi('update_cfg', {
+      update_url: url,
+      channel: ch,
+      auto_update: autoEn,
+      auto_update_core: autoCore,
+      auto_update_interval: autoIv,
+    });
     if (r && r.ok) {
-      showToast(fwTri('Pro update config saved.', 'Configuration mise à jour Pro enregistrée.', 'Guardado.'), 'ok');
+      showToast(fwTri('Pro update config & timer saved.', 'Configuration et planificateur enregistrés.', 'Guardado.'), 'ok');
       renderAdminProTab(box, meta);
     } else {
       showToast((r && r.error) || 'Erreur', 'err');
+    }
+  });
+
+  box.querySelector('#adm-pro-upd-chk')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const msgBox = box.querySelector('#adm-pro-upd-check-msg');
+    btn.disabled = true;
+    try {
+      const r = await admProApi('check_update');
+      if (msgBox) {
+        msgBox.style.display = 'block';
+        if (!r || !r.ok || r.error) {
+          msgBox.style.background = 'rgba(239,68,68,.14)';
+          msgBox.style.color = '#f87171';
+          msgBox.textContent = '⚠️ ' + ((r && r.error) || 'Erreur vérification');
+        } else if (r.update_available) {
+          msgBox.style.background = 'rgba(34,197,94,.16)';
+          msgBox.style.color = '#4ade80';
+          msgBox.innerHTML = `🚀 <strong>Pack Pro v${escHtml(r.remote_version)} disponible</strong> (actuelle : ${r.current_version ? 'v' + escHtml(r.current_version) : 'non installé'})${r.notes ? ' — ' + escHtml(r.notes) : ''}`;
+        } else {
+          msgBox.style.background = 'rgba(56,189,248,.14)';
+          msgBox.style.color = '#38bdf8';
+          msgBox.textContent = `✅ Pack Pro à jour (v${r.current_version || r.remote_version || '?'})`;
+        }
+      }
+      if (meta) checkAppUpdate(meta, true);
+    } finally {
+      btn.disabled = false;
     }
   });
 
@@ -6667,8 +6764,29 @@ async function renderAdminProTab(box, meta) {
       if (r && r.ok) {
         showToast(fwTri('Pro updated! Reload page to apply.', 'IsrBox Pro mis à jour ! Rechargez la page.', 'Actualizado.'), 'ok');
         renderAdminProTab(box, meta);
+        if (meta) checkAppUpdate(meta, true);
       } else {
         showToast((r && r.error) || 'Erreur mise à jour Pro', 'err');
+      }
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  box.querySelector('#adm-pro-auto-now')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      const r = await admProApi('autoupdate_run');
+      if (r && r.ok) {
+        showToast(r.message || fwTri('Auto-update check complete.', 'Vérification terminée.', 'Listo.'), r.error ? 'err' : 'ok');
+        if (r.core_updated || r.pro_updated) {
+          setTimeout(() => window.location.reload(), 2500);
+        } else {
+          renderAdminProTab(box, meta);
+        }
+      } else {
+        showToast((r && r.error) || 'Erreur', 'err');
       }
     } finally {
       btn.disabled = false;

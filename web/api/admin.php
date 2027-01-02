@@ -472,12 +472,30 @@ if ($sub === 'add_user') {
     $decoded['ok'] = true;
     api_json($decoded);
 } elseif ($sub === 'do_update') {
-    [$rc, $out] = call_mgr(['--api-do-update']);
+    [$rc, $out] = call_mgr(['--api-do-update'], 120);
     $decoded = json_decode($out, true) ?: [];
+    $parts = [];
+    if (!empty($decoded['core_updated']) && !empty($decoded['new_version'])) {
+        $parts[] = 'IsrBox v' . $decoded['new_version'];
+    }
+    if (!empty($decoded['pro_updated']) && !empty($decoded['pro_version'])) {
+        $parts[] = 'Pack Pro v' . $decoded['pro_version'];
+    }
+    if (empty($parts) && !empty($decoded['new_version'])) {
+        $parts[] = 'v' . $decoded['new_version'];
+    }
+    $okSummary = 'Mise à jour ' . implode(' + ', $parts) . ' installée. Rechargement...';
+    if (!empty($decoded['pro_error'])) {
+        $okSummary .= ' (Note Pro : ' . $decoded['pro_error'] . ')';
+    }
     api_json([
         'ok' => $rc === 0,
         'new_version' => $decoded['new_version'] ?? '',
-        'message' => $rc === 0 ? ('Mise à jour v' . ($decoded['new_version'] ?? '') . ' installée. Rechargement...') : $out,
+        'core_updated' => !empty($decoded['core_updated']),
+        'pro_updated' => !empty($decoded['pro_updated']),
+        'pro_version' => $decoded['pro_version'] ?? '',
+        'pro_error' => $decoded['pro_error'] ?? '',
+        'message' => $rc === 0 ? $okSummary : $out,
         'error' => $rc === 0 ? '' : $out
     ]);
 } elseif ($sub === 'set_admins') {

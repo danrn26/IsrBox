@@ -155,19 +155,45 @@ switch ($action) {
     case 'update_cfg': {
         api_require_admin();
         if (session_status() === PHP_SESSION_ACTIVE) { @session_write_close(); }
-        $payload = json_encode([
+        $cfgData = [
             'update_url' => trim((string)($_POST['update_url'] ?? '')),
             'channel'    => trim((string)($_POST['channel'] ?? 'stable')),
-        ], JSON_UNESCAPED_UNICODE);
-        [$rc, $out] = call_mgr(['--api-pro-update-cfg', $payload], 15);
+        ];
+        if (isset($_POST['auto_update'])) {
+            $cfgData['auto_update'] = in_array(strtolower(trim((string)$_POST['auto_update'])), ['1', 'true', 'yes', 'on'], true);
+        }
+        if (isset($_POST['auto_update_core'])) {
+            $cfgData['auto_update_core'] = in_array(strtolower(trim((string)$_POST['auto_update_core'])), ['1', 'true', 'yes', 'on'], true);
+        }
+        if (isset($_POST['auto_update_interval'])) {
+            $cfgData['auto_update_interval'] = trim((string)$_POST['auto_update_interval']);
+        }
+        $payload = json_encode($cfgData, JSON_UNESCAPED_UNICODE);
+        [$rc, $out] = call_mgr(['--api-pro-update-cfg', $payload], 20);
         if ($rc !== 0) api_json(['ok' => false, 'error' => $out]);
         api_json(json_decode($out, true) ?: ['ok' => true]);
+    }
+
+    case 'check_update': {
+        api_require_admin();
+        if (session_status() === PHP_SESSION_ACTIVE) { @session_write_close(); }
+        [$rc, $out] = call_mgr(['--api-pro-check-update'], 15);
+        if ($rc !== 0) api_json(['ok' => false, 'error' => $out]);
+        api_json(json_decode($out, true) ?: ['ok' => false, 'error' => 'Invalid response']);
     }
 
     case 'update_online': {
         api_require_admin();
         if (session_status() === PHP_SESSION_ACTIVE) { @session_write_close(); }
         [$rc, $out] = call_mgr(['--api-pro-update-online'], 90);
+        if ($rc !== 0) api_json(['ok' => false, 'error' => $out]);
+        api_json(json_decode($out, true) ?: ['ok' => false, 'error' => 'Invalid response']);
+    }
+
+    case 'autoupdate_run': {
+        api_require_admin();
+        if (session_status() === PHP_SESSION_ACTIVE) { @session_write_close(); }
+        [$rc, $out] = call_mgr(['--api-pro-autoupdate-run'], 120);
         if ($rc !== 0) api_json(['ok' => false, 'error' => $out]);
         api_json(json_decode($out, true) ?: ['ok' => false, 'error' => 'Invalid response']);
     }
