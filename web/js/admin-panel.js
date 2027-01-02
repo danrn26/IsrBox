@@ -90,18 +90,18 @@ function admGetTabMeta(tab) {
       sub: fwTri('Local messaging & peer-to-peer federation between paired IsrBox servers.', 'Messagerie locale et fédération sécurisée entre serveurs IsrBox appairés.', 'Mensajería local y federación entre servidores IsrBox emparejados.')
     },
     monitoring: {
-      ico: '📈', catKey: 'adm_cat_apps',
+      ico: '📈', catKey: 'adm_cat_system',
       sub: fwTri('Live CPU, RAM, SMB sessions, network traffic, Fail2ban jails and audit trail.', 'CPU, RAM, sessions SMB actives, trafic réseau, jails Fail2ban et journal d\'audit en direct.', 'CPU, RAM, sesiones SMB activas, tráfico de red, jails Fail2ban y registro de auditoría en vivo.')
     },
     pro: {
-      ico: '👑', catKey: 'adm_cat_apps',
+      ico: '👑', catKey: 'adm_cat_system',
       sub: fwTri('Manage IsrBox Community / Pro edition, Ed25519 license key and modular Pro packs.', 'Gérez l\'édition IsrBox Community / Pro, votre clé de licence signée Ed25519 et vos modules Pro.', 'Gestiona la edición IsrBox Pro, la clave de licencia Ed25519 y los módulos Pro.')
     },
   };
   if (map[tab]) return map[tab];
   const proTabs = (window.ISRBOX_PRO && Array.isArray(window.ISRBOX_PRO.admin_tabs)) ? window.ISRBOX_PRO.admin_tabs : [];
   const pt = proTabs.find(x => x.id === tab);
-  if (pt) return { ico: pt.icon || '👑', catKey: 'adm_cat_apps', sub: pt.label || pt.id, customTitle: pt.label || pt.id };
+  if (pt) return { ico: pt.icon || '👑', catKey: 'adm_cat_pro', sub: pt.label || pt.id, customTitle: pt.label || pt.id };
   return map.overview;
 }
 
@@ -176,6 +176,33 @@ function syncAdminSidebarBadges(b, d) {
   setDot('.adm-dot-firefox', ffEn === null ? '' : (ffEn ? 'on' : 'off'));
 }
 
+function admGetSubTabDefs(tab) {
+  if (tab === 'security') return [
+    { id: 'network',  ico: '🌍', key: 'sub_sec_network',  kw: 'mode reseau lan internet wan port https domaine exposition' },
+    { id: 'policy',   ico: '🔐', key: 'sub_sec_policy',   kw: 'politique 2fa totp auth fail2ban brute force hsts apache durcir' },
+    { id: 'ssl',      ico: '🔒', key: 'sub_sec_ssl',      kw: 'ssl tls certificat letsencrypt https domaine renouveler' },
+    { id: 'firewall', ico: '🔥', key: 'sub_sec_firewall', kw: 'firewall pare-feu iptables ports regles rules strict standard cartes reseau nic' },
+  ];
+  if (tab === 'vpn') return [
+    { id: 'quickconnect', ico: '⚡', key: 'sub_vpn_qc',     kw: 'quickconnect hub tunnel distant mobile qr code' },
+    { id: 'wg',           ico: '🔒', key: 'sub_vpn_wg',     kw: 'wireguard wg0 vpn peers clients qr conf' },
+    { id: 'webdav',       ico: '🌐', key: 'sub_vpn_webdav', kw: 'webdav lecteur reseau https windows drive macos linux' },
+  ];
+  if (tab === 'ai') return [
+    { id: 'engine',  ico: '⚙️', key: 'sub_ai_engine',  kw: 'ollama moteur modeles cpu ram threads telecharger' },
+    { id: 'tasks',   ico: '🤖', key: 'sub_ai_tasks',   kw: 'taches automatiques planifiees cron briefing audit sentinelle alertes' },
+    { id: 'reports', ico: '📋', key: 'sub_ai_reports', kw: 'rapports ai ia historique markdown briefing audit' },
+  ];
+  if (tab === 'monitoring') return [
+    { id: 'dashboard', ico: '🎛️', key: 'sub_mon_dashboard', kw: 'tableau bord compteurs jauges cpu ram disque swap charge temperature sante uptime' },
+    { id: 'services',  ico: '🔌', key: 'sub_mon_services',  kw: 'services led smbd apache mariadb api ssh fail2ban wireguard collabora wopi etat' },
+    { id: 'network',   ico: '📡', key: 'sub_mon_network',   kw: 'smb sessions partages reseau interfaces rx tx wireguard peers trafic' },
+    { id: 'fail2ban',  ico: '🛡️', key: 'sub_mon_fail2ban',  kw: 'fail2ban jails ip bannies ban unban brute force tentatives' },
+    { id: 'audit',     ico: '📜', key: 'sub_mon_audit',     kw: 'audit logs journaux historique actions admin' },
+  ];
+  return [];
+}
+
 function renderOverviewAdminTab(d) {
   const mon = d.monitoring || {};
   const cpuPct = parseFloat(mon.cpu_pct || 0);
@@ -190,9 +217,8 @@ function renderOverviewAdminTab(d) {
   const wd = d.webdav || {};
   const wdOn = !!(wd.active || wd.enabled);
   const off = d.office || {};
+  const ai = d.ai || {};
   const ff = d.firefox || {};
-  const ffEn = ff.limits ? (ff.limits.enabled !== false) : true;
-  const ffLive = (ff.sessions || []).length;
   const fwIn = d.firewall?.chains?.INPUT;
   const fwPolicy = String(fwIn?.policy || d.firewall?.policy || 'ACCEPT').toUpperCase();
   const fwOn = fwPolicy === 'DROP';
@@ -204,6 +230,23 @@ function renderOverviewAdminTab(d) {
   const f2bOn = !!(sec.fail2ban?.active || sec.settings?.fail2ban_enabled);
   const tfaCount = (sec.users_2fa || []).filter(u => u.enabled).length;
   const lastBkp = backups[0]?.name || fwTri('None yet', 'Aucune', 'Ninguna');
+  const net = d.network || {};
+  const netMode = String(net.mode || 'lan').toLowerCase();
+  const isWan = (netMode === 'internet' || netMode === 'gateway');
+
+  // Evaluate global server health for Hero strip
+  const warnings = [];
+  if (!smbOn) warnings.push(fwTri('Samba (SMB) stopped', 'Samba (SMB) arrêté', 'Samba detenido'));
+  if (diskPct >= 90) warnings.push(fwTri(`Disk ${diskPct}% full`, `Disque plein à ${diskPct}%`, `Disco al ${diskPct}%`));
+  if (isWan && !fwOn) warnings.push(fwTri('Firewall open in Internet mode', 'Pare-feu ouvert en mode Internet', 'Firewall abierto'));
+  const heroState = !smbOn || diskPct >= 95 ? 'is-crit' : (warnings.length ? 'is-warn' : '');
+  const heroIco = heroState === 'is-crit' ? '🔴' : (heroState === 'is-warn' ? '🟠' : '🟢');
+  const heroTitle = warnings.length
+    ? fwTri(`${warnings.length} item(s) need attention`, `${warnings.length} point(s) d’attention`, `${warnings.length} aviso(s)`)
+    : fwTri('All core services are healthy', 'Tous les services essentiels sont opérationnels', 'Todos los servicios funcionan bien');
+  const heroSub = warnings.length
+    ? warnings.join(' · ')
+    : `${d.hostname || 'IsrBox'} · ${d.ip || ''} ${mon.uptime ? '· Uptime ' + mon.uptime : ''} · ${isWan ? '🌍 Internet' : '🏠 LAN'}`;
 
   const svcCard = (tab, ico, name, pillCls, pillTxt, desc, subTab = '') => `
     <button type="button" class="adm-svc-card" onclick="admNavTo('${tab}'${subTab ? `,'${subTab}'` : ''})">
@@ -212,23 +255,71 @@ function renderOverviewAdminTab(d) {
         <span class="sec-pill ${pillCls}">${escHtml(pillTxt)}</span>
       </div>
       <div class="adm-svc-desc">${escHtml(desc)}</div>
-      <div class="adm-svc-foot"><span>${escHtml(fwTri('Configure', 'Configurer', 'Configurar'))}</span><span>→</span></div>
+      <div class="adm-svc-foot"><span>${escHtml(fwTri('Manage', 'Gérer', 'Gestionar'))}</span><span>→</span></div>
     </button>`;
 
   const logRows = logs.length
     ? logs.map(l => `<tr>
-        <td style="white-space:nowrap"><small style="color:var(--win-muted)">${escHtml(l.dt || '')}</small></td>
-        <td><span class="tag">${escHtml(l.action || '')}</span></td>
-        <td><strong>${escHtml(l.target || '')}</strong><br><small style="color:var(--win-muted)">${escHtml(l.details || '')}</small></td>
+        <td style="white-space:nowrap;width:1%"><small style="color:var(--win-muted)">${escHtml(l.dt || '')}</small></td>
+        <td style="width:1%"><span class="tag">${escHtml(l.action || '')}</span></td>
+        <td><strong>${escHtml(l.target || '')}</strong>${l.details ? `<br><small style="color:var(--win-muted)">${escHtml(l.details)}</small>` : ''}</td>
       </tr>`).join('')
-    : `<tr><td colspan="3" style="text-align:center;color:var(--win-muted);padding:14px">${escHtml(fwTri('No recent activity.', 'Aucune activité récente.', 'Sin actividad reciente.'))}</td></tr>`;
+    : `<tr><td colspan="3" style="text-align:center;color:var(--win-muted);padding:16px">${escHtml(fwTri('No recent activity.', 'Aucune activité récente.', 'Sin actividad reciente.'))}</td></tr>`;
+
+  const mods = d.optional_modules || {};
+  const ffInst = mods.firefox ? !!mods.firefox.installed : (ff.installed !== false);
+  const calInst = !!(mods.calibre && mods.calibre.installed);
+  const offInst = mods.office ? !!mods.office.installed : !!off.installed;
+  const modRow = (key, ico, name, installed, desc, cfgTab) => `
+    <div class="adm-mod-row">
+      <div class="adm-mod-info">
+        <span style="font-size:1.15rem">${ico}</span>
+        <div>
+          <strong>${escHtml(name)}</strong>
+          <small>${escHtml(desc)}</small>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+        <span class="sec-pill ${installed ? 'ok' : 'warn'}">${installed ? fwTri('Installed', 'Installé', 'Instalado') : fwTri('Optional', 'Optionnel', 'Opcional')}</span>
+        ${installed
+          ? (cfgTab ? `<button type="button" class="btn-win sec" style="padding:4px 9px;font-size:.74rem" onclick="admNavTo('${cfgTab}')">⚙️</button>` : '')
+          : `<button type="button" class="btn-win" style="padding:4px 9px;font-size:.74rem" onclick="admInstallOptionalModule('${key}')">📥 ${escHtml(fwTri('Install', 'Installer', 'Instalar'))}</button>`}
+      </div>
+    </div>`;
+
+  const qc = d.quickconnect || {};
+  const qcCl = qc.client || {};
+  const qcHub = qc.hub || {};
+  const vpnTag = qcHub.active
+    ? `Hub (${qcHub.online_count || 0})`
+    : (qcCl.enabled ? (qcCl.online ? `⚡ ${qcCl.slug}` : 'QuickConnect…') : (wgOn ? fwTri('Active', 'Actif', 'Activo') : 'OFF'));
+  const vpnAnyOn = wgOn || qcHub.active || qcCl.online;
 
   return `
+    <div class="adm-hero ${heroState}">
+      <div class="adm-hero-left">
+        <div class="adm-hero-dot">${heroIco}</div>
+        <div>
+          <div class="adm-hero-title">${escHtml(heroTitle)}</div>
+          <div class="adm-hero-sub">${escHtml(heroSub)}</div>
+        </div>
+      </div>
+      <div class="adm-hero-actions">
+        <button type="button" class="adm-quick-btn" onclick="admNavTo('users')">👤 ${escHtml(fwTri('Users', 'Utilisateurs', 'Usuarios'))}</button>
+        <form onsubmit="handleAdminForm(event, this)" style="display:contents">
+          <input type="hidden" name="sub_action" value="backup_manual">
+          <button type="submit" class="adm-quick-btn">💾 ${escHtml(t('btn_bkp_now'))}</button>
+        </form>
+        <button type="button" class="adm-quick-btn" onclick="admNavTo('security','firewall')">🔥 ${escHtml(t('tab_firewall'))}</button>
+        <button type="button" class="adm-quick-btn" onclick="admNavTo('security','network')">🌍 ${escHtml(fwTri('Network', 'Réseau', 'Red'))}</button>
+      </div>
+    </div>
+
     <div class="kpi-grid">
       <div class="kpi">
         <span>CPU (${escHtml(mon.cores || 1)} vCPU)</span>
         <strong>${cpuPct}%</strong>
-        <small style="color:var(--win-muted)">${escHtml(mon.uptime ? 'Uptime: ' + mon.uptime : 'Load: ' + (mon.load || '—'))}</small>
+        <small style="color:var(--win-muted)">Load: ${escHtml(mon.load || '—')}</small>
         <div class="bar ${cpuPct >= 90 ? 'crit' : (cpuPct >= 75 ? 'warn' : '')}"><div style="width:${Math.min(100, cpuPct)}%"></div></div>
       </div>
       <div class="kpi">
@@ -244,119 +335,58 @@ function renderOverviewAdminTab(d) {
         <div class="bar ${diskPct >= 95 ? 'crit' : (diskPct >= 80 ? 'warn' : '')}"><div style="width:${diskPct}%"></div></div>
       </div>
       <div class="kpi">
-        <span>${escHtml(t('adm_cat_accounts'))}</span>
+        <span>${escHtml(fwTri('Accounts & Snapshots', 'Comptes & Sauvegardes', 'Cuentas y Copias'))}</span>
         <strong>${users.length} ${escHtml(fwTri('users', 'utilisateurs', 'usuarios'))} · ${groups.length} ${escHtml(fwTri('groups', 'groupes', 'grupos'))}</strong>
         <small style="color:var(--win-muted)">${backups.length} ${escHtml(fwTri('backups', 'sauvegardes', 'copias'))} · ${tfaCount} 2FA</small>
       </div>
     </div>
 
-    <div class="sec-card" style="margin-bottom:14px">
+    <div class="sec-card">
       <div class="sec-card-head">
-        <h3>🧩 ${escHtml(fwTri('Services & Protection Status', 'État des services & protections', 'Estado de servicios y protecciones'))}</h3>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-          ${(() => {
-            const net = d.network || {};
-            const m = String(net.mode || 'lan').toLowerCase();
-            const isWan = (m === 'internet' || m === 'gateway');
-            const mLabel = m === 'gateway' ? '🛡️ GATEWAY' : (m === 'internet' ? '🌍 INTERNET' : '🏠 LAN');
-            const wp = net.web_port || (d.firewall && d.firewall.detected_ports ? d.firewall.detected_ports.web : 8088);
-            return `<button type="button" class="sec-pill ${isWan ? 'ok' : ''}" style="cursor:pointer;border:1px solid var(--win-border)" onclick="admNavTo('security','network')" title="${escHtml(fwTri('Configure Network Mode & Domain', 'Configurer le mode réseau & le domaine', 'Configurar modo de red y dominio'))}">${mLabel} · :${escHtml(String(wp))}</button>`;
-          })()}
-          <span class="sec-pill ${smbOn ? 'ok' : 'err'}">SMB: ${smbOn ? 'OK' : 'OFF'}</span>
-        </div>
+        <h3>🧩 ${escHtml(fwTri('Services & Protections', 'Services & Protections', 'Servicios y Protecciones'))}</h3>
+        <button type="button" class="btn-win sec" style="padding:4px 9px;font-size:.74rem" onclick="admNavTo('monitoring','services')">🔌 ${escHtml(fwTri('All LEDs →', 'Tous les voyants →', 'Todos →'))}</button>
       </div>
-      <div class="adm-ov-services" style="margin-bottom:0">
+      <div class="adm-ov-services">
         ${svcCard('monitoring', '📁', 'Samba (SMB)', smbOn ? 'ok' : 'err', smbOn ? fwTri('Active', 'Actif', 'Activo') : 'OFF',
-          `${smbSessions} ${fwTri('active SMB session(s)', 'session(s) SMB active(s)', 'sesión(es) SMB activa(s)')}`, 'network')}
-        ${svcCard('vpn', '🌐', 'WebDAV HTTPS', wdOn ? 'ok' : 'warn', wdOn ? fwTri('Active', 'Actif', 'Activo') : fwTri('Disabled', 'Désactivé', 'Desactivado'),
-          fwTri('Network drive over HTTPS & App Passwords', 'Lecteur réseau HTTPS & mots de passe d\'application', 'Unidad de red HTTPS y contraseñas de aplicación'), 'webdav')}
-        ${svcCard('office', '📊', 'IsrBox Office', off.ready ? 'ok' : (off.installed ? 'warn' : ''), off.ready ? fwTri('Ready', 'Actif', 'Activo') : (off.installed ? fwTri('Stopped', 'Arrêté', 'Detenido') : fwTri('Not installed', 'Non installé', 'No instalado')),
-          fwTri('Collabora Online (DOCX, XLSX, PPTX)', 'Collabora Online (DOCX, XLSX, PPTX)', 'Collabora Online (DOCX, XLSX, PPTX)'))}
-        ${svcCard('firefox', '🦊', 'Firefox', (ff.installed === false) ? '' : (ffEn ? 'ok' : 'err'), (ff.installed === false) ? fwTri('Not installed', 'Non installé', 'No instalado') : (ffEn ? `${ffLive} ${fwTri('active', 'actif(s)', 'activo(s)')}` : fwTri('Disabled', 'Désactivé', 'Desactivado')),
-          fwTri('Isolated remote browser & usage limits', 'Navigateur distant isolé & quotas', 'Navegador remoto aislado y cuotas'))}
-        ${svcCard('security', '🔥', 'Firewall', fwOn ? 'ok' : 'err', fwOn ? fwTri('Protected', 'Protégé', 'Protegido') : fwTri('Open', 'Ouvert', 'Abierto'),
-          `${fwCount} ${fwTri('active rule(s) · INPUT =', 'règle(s) active(s) · INPUT =', 'regla(s) activa(s) · INPUT =')} ${fwPolicy}`, 'firewall')}
-        ${(() => {
-          const qc = d.quickconnect || {};
-          const qcCl = qc.client || {};
-          const qcHub = qc.hub || {};
-          const tag = qcHub.active
-            ? `QuickConnect Hub (${qcHub.online_count || 0})`
-            : (qcCl.enabled
-                ? (qcCl.online ? `⚡ ${qcCl.slug}` : 'QuickConnect…')
-                : (wgOn ? fwTri('Active', 'Actif', 'Activo') : 'OFF'));
-          const anyOn = wgOn || qcHub.active || qcCl.online;
-          return svcCard('vpn', '⚡', 'QuickConnect & VPN', anyOn ? 'ok' : 'warn', tag,
-            qcCl.public_url ? qcCl.public_url : (qcHub.active ? `*.${qcHub.base_domain} · ${(qcHub.clients || []).length} box` : `${wgPeers} WireGuard · QuickConnect`), 'quickconnect');
-        })()}
+          `${smbSessions} ${fwTri('active session(s)', 'session(s) active(s)', 'sesión(es) activa(s)')}`, 'network')}
+        ${svcCard('security', '🔥', 'Pare-feu', fwOn ? 'ok' : 'err', fwOn ? fwTri('Protected', 'Protégé', 'Protegido') : fwTri('Open', 'Ouvert', 'Abierto'),
+          `${fwCount} ${fwTri('rule(s) · INPUT =', 'règle(s) · INPUT =', 'regla(s) · INPUT =')} ${fwPolicy}`, 'firewall')}
         ${svcCard('security', '🛡️', 'Fail2ban & 2FA', f2bOn ? 'ok' : 'warn', f2bOn ? 'Fail2ban ON' : 'Fail2ban OFF',
-          `${tfaCount} ${fwTri('user(s) protected by 2FA', 'compte(s) protégé(s) par 2FA', 'usuario(s) protegidos con 2FA')}`, 'policy')}
+          `${tfaCount} ${fwTri('user(s) with 2FA', 'compte(s) protégé(s) 2FA', 'usuario(s) 2FA')}`, 'policy')}
+        ${svcCard('vpn', '⚡', 'VPN & QuickConnect', vpnAnyOn ? 'ok' : 'warn', vpnTag,
+          qcCl.public_url ? qcCl.public_url : `${wgPeers} WireGuard · QuickConnect`, 'quickconnect')}
         ${svcCard('backups', '💾', t('tab_backups'), backups.length ? 'ok' : 'warn', `${backups.length} snap.`,
           `${fwTri('Latest:', 'Dernière :', 'Última:')} ${lastBkp}`)}
+        ${svcCard('vpn', '🌐', 'WebDAV HTTPS', wdOn ? 'ok' : 'warn', wdOn ? fwTri('Active', 'Actif', 'Activo') : fwTri('Off', 'Inactif', 'Inactivo'),
+          fwTri('HTTPS network drive & App Passwords', 'Lecteur réseau HTTPS & mots de passe d’app', 'Unidad de red HTTPS'), 'webdav')}
+        ${svcCard('office', '📊', 'IsrBox Office', off.ready ? 'ok' : (off.installed ? 'warn' : ''), off.ready ? fwTri('Ready', 'Actif', 'Activo') : (off.installed ? fwTri('Stopped', 'Arrêté', 'Detenido') : fwTri('Not installed', 'Non installé', 'No instalado')),
+          'Collabora Online (DOCX, XLSX, PPTX)')}
+        ${svcCard('ai', '✨', fwTri('Local AI', 'IA Locale', 'IA Local'), ai.ready ? 'ok' : (ai.installed ? 'warn' : ''), ai.ready ? fwTri('Ready', 'Actif', 'Activo') : (ai.installed ? fwTri('Idle', 'En veille', 'Inactivo') : fwTri('Not installed', 'Non installé', 'No instalado')),
+          fwTri('100% local Ollama assistant & tasks', 'Assistant Ollama local & tâches auto', 'Asistente Ollama local'), 'engine')}
       </div>
     </div>
-
-    ${(() => {
-      const mods = d.optional_modules || {};
-      const ffInst = mods.firefox ? !!mods.firefox.installed : (ff.installed !== false);
-      const calInst = !!(mods.calibre && mods.calibre.installed);
-      const offInst = mods.office ? !!mods.office.installed : !!off.installed;
-      const modCard = (key, ico, name, installed, desc, cfgTab) => `
-        <div class="adm-svc-card" style="cursor:default">
-          <div class="adm-svc-top">
-            <span class="adm-svc-name"><span>${ico}</span>${escHtml(name)}</span>
-            <span class="sec-pill ${installed ? 'ok' : 'warn'}">${installed ? '✅ ' + escHtml(fwTri('Installed', 'Installé', 'Instalado')) : '⬜ ' + escHtml(fwTri('Not installed', 'Non installé', 'No instalado'))}</span>
-          </div>
-          <div class="adm-svc-desc">${escHtml(desc)}</div>
-          <div style="display:flex;gap:6px;margin-top:8px;justify-content:flex-end">
-            ${installed
-              ? (cfgTab ? `<button type="button" class="btn-win sec" style="padding:4px 10px;font-size:.75rem" onclick="admNavTo('${cfgTab}')">⚙️ ${escHtml(fwTri('Configure', 'Configurer', 'Configurar'))}</button>` : `<span style="font-size:.75rem;color:var(--win-muted)">${escHtml(fwTri('Ready to use', 'Prêt à l\'emploi', 'Listo para usar'))}</span>`)
-              : `<button type="button" class="btn-win" style="padding:4px 10px;font-size:.75rem" onclick="admInstallOptionalModule('${key}')">📥 ${escHtml(fwTri('Install now', 'Installer', 'Instalar'))}</button>`}
-          </div>
-        </div>`;
-      return `
-      <div class="sec-card" style="margin-bottom:14px">
-        <div class="sec-card-head">
-          <h3>📦 ${escHtml(fwTri('Optional Modules (Install Anytime)', 'Modules optionnels (Installables à tout moment)', 'Módulos opcionales (Instalables en cualquier momento)'))}</h3>
-          <span class="sec-pill">${[ffInst, calInst, offInst].filter(Boolean).length} / 3</span>
-        </div>
-        <div class="adm-ov-services" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr));margin-bottom:0">
-          ${modCard('firefox', '🦊', 'Firefox + TigerVNC/noVNC', ffInst,
-            fwTri('Remote web browser inside IsrBox with dynamic window resizing & quotas.', 'Navigateur web distant isolé dans IsrBox avec redimensionnement natif et quotas.', 'Navegador web remoto aislado en IsrBox con ajuste dinámico y cuotas.'), 'firefox')}
-          ${modCard('calibre', '📖', 'Calibre (EPUB Converter)', calInst,
-            fwTri('Converts EPUB books to/from DOCX, MOBI and PDF directly from File Explorer.', 'Convertit les livres EPUB ↔ DOCX, MOBI et PDF directement depuis l\'Explorateur.', 'Convierte libros EPUB ↔ DOCX, MOBI y PDF directamente desde el Explorador.'), null)}
-          ${modCard('office', '📊', 'IsrBox Office (Collabora)', offInst,
-            fwTri('Full web office suite for editing DOCX, XLSX, PPTX and ODF documents (~450 MB).', 'Suite bureautique web complète pour éditer DOCX, XLSX, PPTX et ODF (~450 Mo).', 'Suite ofimática web completa para editar DOCX, XLSX, PPTX y ODF (~450 MB).'), 'office')}
-        </div>
-      </div>`;
-    })()}
 
     <div class="sec-grid-2">
       <div class="sec-card">
         <div class="sec-card-head">
-          <h3>⚡ ${escHtml(fwTri('Quick Actions', 'Actions rapides', 'Acciones rápidas'))}</h3>
-        </div>
-        <div class="adm-quick-grid">
-          <button type="button" class="adm-quick-btn" onclick="admNavTo('users')">👤 ${escHtml(fwTri('Manage Users', 'Gérer utilisateurs', 'Gestionar usuarios'))}</button>
-          <button type="button" class="adm-quick-btn" onclick="admNavTo('groups')">👥 ${escHtml(fwTri('Manage Groups', 'Gérer groupes', 'Gestionar grupos'))}</button>
-          <form onsubmit="handleAdminForm(event, this)" style="display:contents">
-            <input type="hidden" name="sub_action" value="backup_manual">
-            <button type="submit" class="adm-quick-btn">💾 ${escHtml(t('btn_bkp_now'))}</button>
-          </form>
-          <button type="button" class="adm-quick-btn" onclick="admNavTo('disk')">💿 ${escHtml(t('tab_disk'))}</button>
-          <button type="button" class="adm-quick-btn" onclick="admNavTo('security','firewall')">🔥 ${escHtml(t('tab_firewall'))}</button>
-          <button type="button" class="adm-quick-btn" onclick="admNavTo('security','network')">🌍 ${escHtml(fwTri('LAN / Internet', 'Mode LAN / Internet', 'Modo LAN / Internet'))}</button>
-        </div>
-      </div>
-
-      <div class="sec-card">
-        <div class="sec-card-head">
           <h3>📜 ${escHtml(fwTri('Recent Activity', 'Activité récente', 'Actividad reciente'))}</h3>
-          <button type="button" class="btn-win sec" style="padding:4px 9px;font-size:.75rem" onclick="admNavTo('monitoring','audit')">${escHtml(fwTri('Full log →', 'Tout voir →', 'Ver todo →'))}</button>
+          <button type="button" class="btn-win sec" style="padding:4px 9px;font-size:.74rem" onclick="admNavTo('monitoring','audit')">${escHtml(fwTri('Full log →', 'Journal complet →', 'Ver todo →'))}</button>
         </div>
         <table class="win-table" style="margin:0">
           <tbody>${logRows}</tbody>
         </table>
+      </div>
+
+      <div class="sec-card">
+        <div class="sec-card-head">
+          <h3>📦 ${escHtml(fwTri('Modules & Extensions', 'Modules & Extensions', 'Módulos y Extensiones'))}</h3>
+          <button type="button" class="btn-win sec" style="padding:4px 9px;font-size:.74rem" onclick="admNavTo('store')">🏪 ${escHtml(fwTri('App Store →', 'App Store →', 'App Store →'))}</button>
+        </div>
+        <div class="adm-mod-list">
+          ${modRow('firefox', '🦊', 'Firefox + noVNC', ffInst, fwTri('Isolated remote browser', 'Navigateur distant isolé'), 'firefox')}
+          ${modRow('calibre', '📖', 'Calibre (EPUB)', calInst, fwTri('EPUB / DOCX / PDF converter', 'Convertisseur EPUB ↔ DOCX / PDF'), null)}
+          ${modRow('office', '📊', 'IsrBox Office (Collabora)', offInst, fwTri('Full web office suite', 'Suite bureautique complète'), 'office')}
+        </div>
       </div>
     </div>`;
 }
@@ -368,7 +398,7 @@ function openAdminWindow(initialTab = 'overview', subTab = null) {
     title: t('desk_admin'),
     icon: '🛡️',
     width: 1180,
-    height: 730,
+    height: 740,
     type: 'admin',
     singletonKey: 'admin_hub'
   });
@@ -376,7 +406,6 @@ function openAdminWindow(initialTab = 'overview', subTab = null) {
     const tpl = document.getElementById('tpl-admin-hub');
     if (tpl) meta.bodyEl.appendChild(tpl.content.cloneNode(true));
     meta.adminActiveTab = norm.tab;
-    meta._openTrees = new Set(['security', 'vpn', 'ai', 'monitoring']);
     if (norm.tab === 'security' && norm.subTab) meta.secSubTab = norm.subTab;
     if (norm.tab === 'vpn' && norm.subTab) meta.vpnSubTab = norm.subTab;
     if (norm.tab === 'ai' && norm.subTab) meta.aiSubTab = norm.subTab;
@@ -392,79 +421,90 @@ function openAdminWindow(initialTab = 'overview', subTab = null) {
       }
     };
     if (Array.isArray(meta.cleanups)) meta.cleanups.push(meta._stopMonPoll);
+
+    // Sidebar collapse toggle (persisted)
+    const sideEl = meta.bodyEl.querySelector('.adm-sidebar');
+    const colBtn = meta.bodyEl.querySelector('.adm-collapse-btn');
+    if (sideEl && localStorage.getItem('isrbox_adm_collapsed') === '1') {
+      sideEl.classList.add('is-collapsed');
+    }
+    if (colBtn && sideEl) {
+      colBtn.onclick = () => {
+        const isCol = sideEl.classList.toggle('is-collapsed');
+        localStorage.setItem('isrbox_adm_collapsed', isCol ? '1' : '0');
+      };
+    }
+
+    // Flat sidebar clicks
     meta.bodyEl.querySelectorAll('.admin-tab-btn').forEach(btn => {
       btn.onclick = () => {
-        const targetTab = btn.dataset.atab;
-        const tree = btn.closest('.adm-nav-tree');
-        if (tree && meta._openTrees) {
-          const tKey = tree.dataset.tree;
-          if (meta.adminActiveTab === targetTab && meta._openTrees.has(tKey)) {
-            meta._openTrees.delete(tKey);
-            tree.classList.remove('open');
-            return;
-          }
-          meta._openTrees.add(tKey);
-        }
-        meta.adminActiveTab = targetTab;
+        meta.adminActiveTab = btn.dataset.atab;
         renderAdminHub(meta);
       };
     });
-    meta.bodyEl.querySelectorAll('.adm-subnav-btn').forEach(btn => {
-      btn.onclick = () => {
-        const targetTab = btn.dataset.atab;
-        const sub = btn.dataset.asub;
-        meta.adminActiveTab = targetTab;
-        if (targetTab === 'security') meta.secSubTab = sub;
-        else if (targetTab === 'vpn') meta.vpnSubTab = sub;
-        else if (targetTab === 'ai') meta.aiSubTab = sub;
-        else if (targetTab === 'monitoring') meta.monSubTab = sub;
-        if (meta._openTrees) meta._openTrees.add(targetTab);
-        renderAdminHub(meta);
-      };
-    });
+
+    // Smart global search across ALL tabs & sub-tabs
     const navSearch = meta.bodyEl.querySelector('.adm-nav-search');
-    if (navSearch) {
+    const srBox = meta.bodyEl.querySelector('.adm-search-results');
+    const buildSearchIndex = () => {
+      const items = [];
+      meta.bodyEl.querySelectorAll('.adm-nav-list .admin-tab-btn').forEach(btn => {
+        const tabId = btn.dataset.atab;
+        const ico = btn.querySelector('.adm-nav-ico')?.textContent || '⚙️';
+        const lbl = btn.querySelector('.adm-nav-lbl')?.textContent?.trim() || tabId;
+        items.push({ tab: tabId, sub: null, ico, label: lbl, parent: '', hay: (lbl + ' ' + (btn.dataset.kw || '')).toLowerCase() });
+        admGetSubTabDefs(tabId).forEach(sd => {
+          const slbl = t(sd.key) || sd.id;
+          items.push({ tab: tabId, sub: sd.id, ico: sd.ico, label: slbl, parent: lbl, hay: (slbl + ' ' + lbl + ' ' + sd.kw).toLowerCase() });
+        });
+      });
+      return items;
+    };
+    if (navSearch && srBox) {
+      const closeResults = () => { srBox.style.display = 'none'; srBox.innerHTML = ''; };
       navSearch.addEventListener('input', () => {
         const q = navSearch.value.trim().toLowerCase();
-        meta.bodyEl.querySelectorAll('.adm-nav-group').forEach(grp => {
-          let visCount = 0;
-          grp.querySelectorAll('.adm-nav-tree').forEach(tree => {
-            const parentBtn = tree.querySelector('.adm-nav-parent');
-            const pHay = ((parentBtn?.textContent || '') + ' ' + (parentBtn?.dataset.kw || '')).toLowerCase();
-            let subVis = 0;
-            tree.querySelectorAll('.adm-subnav-btn').forEach(sb => {
-              const sHay = ((sb.textContent || '') + ' ' + (sb.dataset.kw || '')).toLowerCase();
-              const sShow = !q || sHay.includes(q) || pHay.includes(q);
-              sb.style.display = sShow ? '' : 'none';
-              if (sShow) subVis++;
-            });
-            const showTree = !q || pHay.includes(q) || subVis > 0;
-            tree.style.display = showTree ? '' : 'none';
-            if (parentBtn) parentBtn.style.display = showTree ? '' : 'none';
-            if (q && subVis > 0) tree.classList.add('open');
-            else if (!q && meta._openTrees) tree.classList.toggle('open', meta._openTrees.has(tree.dataset.tree));
-            if (showTree) visCount++;
-          });
-          grp.querySelectorAll(':scope > .admin-tab-btn').forEach(btn => {
-            const hay = ((btn.textContent || '') + ' ' + (btn.dataset.kw || '')).toLowerCase();
-            const show = !q || hay.includes(q);
-            btn.style.display = show ? '' : 'none';
-            if (show) visCount++;
-          });
-          grp.style.display = visCount > 0 ? '' : 'none';
+        if (!q) {
+          closeResults();
+          meta.bodyEl.querySelectorAll('.adm-nav-group, .adm-nav-list .admin-tab-btn').forEach(el => el.style.display = '');
+          return;
+        }
+        const hits = buildSearchIndex().filter(it => it.hay.includes(q)).slice(0, 10);
+        if (!hits.length) {
+          srBox.innerHTML = `<div style="padding:8px 10px;font-size:.76rem;color:var(--win-muted)">${escHtml(fwTri('No matching setting', 'Aucun réglage trouvé', 'Sin resultados'))}</div>`;
+          srBox.style.display = 'flex';
+          return;
+        }
+        srBox.innerHTML = hits.map((h, idx) => `
+          <button type="button" class="adm-sr-item" data-sr-idx="${idx}">
+            <span>${h.ico}</span>
+            <span>${escHtml(h.label)}</span>
+            ${h.parent ? `<small>${escHtml(h.parent)}</small>` : ''}
+          </button>`).join('');
+        srBox.style.display = 'flex';
+        srBox.querySelectorAll('.adm-sr-item').forEach((bEl, idx) => {
+          bEl.onclick = () => {
+            const h = hits[idx];
+            navSearch.value = '';
+            closeResults();
+            admNavTo(h.tab, h.sub);
+          };
         });
       });
       navSearch.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
-          const firstVis = Array.from(meta.bodyEl.querySelectorAll('.adm-nav-list .adm-subnav-btn, .adm-nav-list .admin-tab-btn'))
-            .find(b => b.style.display !== 'none' && b.offsetParent !== null);
-          if (firstVis) firstVis.click();
+          const first = srBox.querySelector('.adm-sr-item');
+          if (first) { e.preventDefault(); first.click(); }
         } else if (e.key === 'Escape') {
           navSearch.value = '';
-          navSearch.dispatchEvent(new Event('input'));
+          closeResults();
         }
       });
+      meta.bodyEl.addEventListener('click', (e) => {
+        if (!e.target.closest('.adm-search-wrap')) closeResults();
+      });
     }
+
     meta.bodyEl.querySelector('.admin-refresh-btn').onclick = () => refreshAdminStatus(meta);
     meta.bodyEl.querySelector('.admin-chk-upd-btn').onclick = () => checkAppUpdate(meta, false);
     meta.bodyEl.querySelector('.admin-do-upd-btn').onclick = () => runAppUpdate(meta);
@@ -475,7 +515,6 @@ function openAdminWindow(initialTab = 'overview', subTab = null) {
     if (norm.tab === 'vpn' && norm.subTab) meta.vpnSubTab = norm.subTab;
     if (norm.tab === 'ai' && norm.subTab) meta.aiSubTab = norm.subTab;
     if (norm.tab === 'monitoring' && norm.subTab) meta.monSubTab = (norm.subTab === 'all' ? 'dashboard' : norm.subTab);
-    if (meta._openTrees && (norm.tab === 'security' || norm.tab === 'vpn' || norm.tab === 'ai' || norm.tab === 'monitoring')) meta._openTrees.add(norm.tab);
   }
   applyTranslations(meta.el);
   renderAdminHub(meta);
@@ -500,12 +539,12 @@ function admGetSubMeta(tab, sub) {
   const aiMap = {
     engine: { ico: '⚙️', key: 'sub_ai_engine', sub: fwTri('Local Ollama engine, CPU thread limits, LAN remote GPU mode and CPU-friendly model catalog.', 'Moteur Ollama local, limitation des threads CPU, mode serveur LAN et catalogue de modèles sans GPU.', 'Motor Ollama local, límites de CPU, modo servidor LAN y catálogo de modelos sin GPU.') },
     tasks: { ico: '🤖', key: 'sub_ai_tasks', sub: fwTri('Schedule automatic server briefings, security audits, storage checks and 0% CPU alert watchdog.', 'Planifiez briefings santé, audits sécurité, contrôles stockage et sentinelle alertes (0 % CPU si RAS).', 'Programa resúmenes de salud, auditorías de seguridad, control de discos y vigilante de alertas.') },
-    reports: { ico: '📋', key: 'sub_ai_reports', sub: fwTri('Browse, read and export Markdown reports generated by your scheduled Admin AI tasks.', 'Consultez, lisez et exportez les rapports Markdown générés par vos tâches automatiques IA.', 'Consulta, lee y exporta los informes Markdown generados por las tareas automáticas IA.') },
+    reports: { ico: '📋', key: 'sub_ai_reports', sub: fwTri('Browse, read and export Markdown reports generated by your scheduled Admin AI tasks.', 'Consultez, lisez et exportez les rapports Markdown générés par vos tâches automatiques IA.', 'Consulta, lee y exporta los informes Markdown générés por las tareas automáticas IA.') },
   };
   const monMap = {
     dashboard: { ico: '🎛️', key: 'sub_mon_dashboard', sub: fwTri('Real-time CPU, RAM, disk, load, swap gauges and live service status LEDs.', 'Compteurs temps réel CPU, RAM, disque, charge, swap et voyants LED des services.', 'Indicadores en tiempo real de CPU, RAM, disco, carga, swap y LEDs de servicios.') },
     services: { ico: '🔌', key: 'sub_mon_services', sub: fwTri('Live LED health rack for every system, network and application service (green = OK, red = down, orange = other).', 'Tableau complet des voyants LED de tous les services système, réseau et applicatifs (vert = OK, rouge = arrêté, orange = autre).', 'Panel LED en vivo de todos los servicios del sistema, red y aplicaciones (verde = OK, rojo = detenido, naranja = otro).') },
-    network: { ico: '📡', key: 'sub_mon_network', sub: fwTri('Active SMB sessions, open shared folders, network interface counters and WireGuard peers.', 'Sessions SMB actives, partages ouverts, trafic des interfaces réseau et pairs WireGuard.', 'Sesiones SMB actives, carpetas compartidas abiertas, tráfico de red y pares WireGuard.') },
+    network: { ico: '📡', key: 'sub_mon_network', sub: fwTri('Active SMB sessions, open shared folders, network interface counters and WireGuard peers.', 'Sessions SMB actives, partages ouverts, trafic des interfaces réseau et pairs WireGuard.', 'Sesiones SMB activas, carpetas compartidas abiertas, tráfico de red y pares WireGuard.') },
     fail2ban: { ico: '🛡️', key: 'sub_mon_fail2ban', sub: fwTri('Active Fail2ban jails, currently banned IP addresses and recent authentication failures.', 'Jails Fail2ban actives, adresses IP bannies et échecs d\'authentification récents.', 'Jails Fail2ban activas, IPs bloqueadas e intentos de acceso fallidos recientes.') },
     audit: { ico: '📜', key: 'sub_mon_audit', sub: fwTri('Chronological audit trail of administrative actions performed on IsrBox.', 'Historique chronologique des actions d\'administration effectuées sur IsrBox.', 'Registro cronológico de acciones administrativas realizadas en IsrBox.') },
   };
@@ -523,8 +562,6 @@ function renderAdminHub(meta, opts = {}) {
     if (!meta.secSubTab) meta.secSubTab = 'firewall';
   }
   const tab = meta.adminActiveTab || 'overview';
-  if (!meta._openTrees) meta._openTrees = new Set(['security', 'vpn', 'ai', 'monitoring']);
-  if (tab === 'security' || tab === 'vpn' || tab === 'ai' || tab === 'monitoring') meta._openTrees.add(tab);
   const activeSecSub = ['network', 'policy', 'ssl', 'firewall'].includes(meta.secSubTab) ? meta.secSubTab : 'network';
   const activeVpnSub = ['quickconnect', 'wg', 'webdav'].includes(meta.vpnSubTab) ? meta.vpnSubTab : 'quickconnect';
   const activeAiSub = ['engine', 'tasks', 'reports'].includes(meta.aiSubTab) ? meta.aiSubTab : 'engine';
@@ -576,41 +613,76 @@ function renderAdminHub(meta, opts = {}) {
   meta.titleEl.textContent = subTitle ? `${t('desk_admin')} — ${tabTitle} · ${subTitle}` : `${t('desk_admin')} — ${tabTitle}`;
   meta.taskLabelEl.textContent = t('desk_admin');
 
+  const icoWrap = b.querySelector('.adm-page-ico-wrap');
+  if (icoWrap) icoWrap.textContent = subMeta ? subMeta.ico : (tabMeta.ico || '🛡️');
+  const bcWrap = b.querySelector('.adm-breadcrumb');
   const bcCat = b.querySelector('.adm-bc-cat');
   const bcSep2 = b.querySelector('.adm-bc-sep2');
   const bcTab = b.querySelector('.adm-bc-tab');
   const pgTitle = b.querySelector('.adm-page-title');
   const pgSub = b.querySelector('.adm-page-sub');
-  if (bcCat && bcSep2 && bcTab) {
+  if (bcWrap && bcCat && bcSep2 && bcTab) {
     if (tabMeta.catKey) {
-      bcCat.style.display = '';
-      bcSep2.style.display = '';
+      bcWrap.style.display = 'inline-flex';
       bcCat.textContent = t(tabMeta.catKey);
-      bcTab.textContent = subTitle ? `${tabTitle} › ${subTitle}` : tabTitle;
+      bcSep2.style.display = subTitle ? '' : 'none';
+      bcTab.textContent = subTitle ? tabTitle : '';
+      bcTab.style.display = subTitle ? '' : 'none';
     } else {
-      bcCat.style.display = 'none';
-      bcSep2.style.display = 'none';
-      bcTab.textContent = tabTitle;
+      bcWrap.style.display = 'none';
     }
   }
-  if (pgTitle) {
-    pgTitle.innerHTML = subMeta
-      ? `<span>${subMeta.ico}</span><span>${escHtml(subTitle)}</span>`
-      : `<span>${tabMeta.ico}</span><span>${escHtml(tabTitle)}</span>`;
-  }
+  if (pgTitle) pgTitle.textContent = subMeta ? subTitle : tabTitle;
   if (pgSub) pgSub.textContent = (subMeta && subMeta.sub) ? subMeta.sub : (tabMeta.sub || '');
 
-  b.querySelectorAll('.adm-nav-tree').forEach(tree => {
-    tree.classList.toggle('open', meta._openTrees.has(tree.dataset.tree));
-  });
+  // Render contextual horizontal sub-tab bar for multi-section tabs
+  const subBar = b.querySelector('.adm-subnav-bar');
+  if (subBar) {
+    const subDefs = admGetSubTabDefs(tab);
+    if (subDefs.length) {
+      subBar.style.display = 'flex';
+      subBar.innerHTML = subDefs.map(sd => `
+        <button type="button" class="adm-subtab-pill ${sd.id === activeSub ? 'active' : ''}" data-subpill="${sd.id}">
+          <span>${sd.ico}</span><span>${escHtml(t(sd.key) || sd.id)}</span>
+        </button>`).join('');
+      subBar.querySelectorAll('.adm-subtab-pill').forEach(pBtn => {
+        pBtn.onclick = () => {
+          const s = pBtn.dataset.subpill;
+          if (tab === 'security') meta.secSubTab = s;
+          else if (tab === 'vpn') meta.vpnSubTab = s;
+          else if (tab === 'ai') meta.aiSubTab = s;
+          else if (tab === 'monitoring') meta.monSubTab = s;
+          renderAdminHub(meta);
+        };
+      });
+    } else {
+      subBar.style.display = 'none';
+      subBar.innerHTML = '';
+    }
+  }
+
   b.querySelectorAll('.admin-tab-btn').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.atab === tab);
   });
-  b.querySelectorAll('.adm-subnav-btn').forEach(btn => {
-    btn.classList.toggle('active', btn.dataset.atab === tab && btn.dataset.asub === activeSub);
-  });
 
   const d = adminStatusData || {};
+  // Live compact health pills in topbar
+  const livePills = b.querySelector('.adm-live-pills');
+  if (livePills && d.services) {
+    const mon = d.monitoring || {};
+    const net = d.network || {};
+    const m = String(net.mode || 'lan').toLowerCase();
+    const isWan = (m === 'internet' || m === 'gateway');
+    const smbOk = !!d.services.smbd;
+    const cpu = Math.round(parseFloat(mon.cpu_pct || 0));
+    const ram = Math.round(parseFloat(mon.ram_pct || 0));
+    livePills.innerHTML = `
+      <button type="button" class="adm-live-pill ${isWan ? 'ok' : ''}" onclick="admNavTo('security','network')" title="Mode réseau">${isWan ? '🌍 WAN' : '🏠 LAN'}</button>
+      <button type="button" class="adm-live-pill ${smbOk ? 'ok' : 'err'}" onclick="admNavTo('monitoring','services')" title="Samba SMB">SMB ${smbOk ? 'OK' : 'OFF'}</button>
+      <button type="button" class="adm-live-pill ${cpu >= 85 ? 'warn' : ''}" onclick="admNavTo('monitoring','dashboard')" title="CPU / RAM">CPU ${cpu}% · RAM ${ram}%</button>
+    `;
+  }
+
   syncAdminSidebarBadges(b, d);
   const box = b.querySelector('.admin-tab-content');
   const prevScrollTop = preservePoll && box ? box.scrollTop : 0;
